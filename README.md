@@ -141,6 +141,10 @@ notifications that Windows keeps points to. Nothing is sent anywhere.
 service. Turn them off in settings. Titles from a web
 browser are not sent unless you made the browser your favourite player.
 
+**Album covers.** On Linux, a player can give the web address of a cover instead of the picture itself.
+The island then loads it from that address, which is chosen by the player. It is kept in memory only.
+On Windows and macOS the system hands over the picture, so nothing is loaded.
+
 ## Build
 
 You need [Rust](https://rustup.rs), and:
