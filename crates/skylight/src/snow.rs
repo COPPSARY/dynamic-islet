@@ -3,7 +3,7 @@
 //! be drawn all the time on Linux and a Mac.
 
 use crate::ui::{ms, Ui};
-use crate::views::EXPANDED_WIDTH;
+use crate::views::SONG_WIDTH;
 use windows::core::Result;
 use windows::Foundation::Numerics::Vector2;
 use windows::UI::Composition::*;
@@ -17,16 +17,18 @@ const CLOSE: f32 = 700.0;
 /// Sides of the drawn flakes, which are shown at this size or smaller.
 const DOT: f32 = 6.0;
 const STAR: f32 = 13.0;
-/// Wide enough for a spring that overshoots.
-const WIDE: f32 = EXPANDED_WIDTH + 40.0;
+/// Wide enough for the widest card, and a spring that overshoots.
+const WIDE: f32 = SONG_WIDTH + 40.0;
 /// Height of the snow on the ground. Text ends above it.
 pub const DEEP: f32 = 8.0;
 const WHITE: (f32, f32, f32) = (0.95, 0.97, 1.0);
 /// An even layer on the ground, and the hills on it: middle, radius and height.
 const LAYER: f32 = 1.8;
-const HILLS: [(f32, f32, f32); 9] = [
-    (10.0, 90.0, 6.5), (74.0, 120.0, 4.0), (138.0, 80.0, 6.0), (196.0, 130.0, 4.5), (256.0, 110.0, 6.0),
-    (318.0, 120.0, 4.0), (372.0, 70.0, 5.5), (430.0, 130.0, 4.5), (492.0, 80.0, 7.0),
+const HILLS: [(f32, f32, f32); 13] = [
+    (12.0, 80.0, 6.0), (70.0, 120.0, 4.5),
+    (130.0, 90.0, 6.5), (194.0, 120.0, 4.0), (258.0, 80.0, 6.0), (316.0, 130.0, 4.5), (376.0, 110.0, 6.0),
+    (438.0, 120.0, 4.0), (492.0, 70.0, 5.5), (550.0, 130.0, 4.5), (612.0, 80.0, 7.0),
+    (674.0, 120.0, 4.5), (728.0, 90.0, 6.0),
 ];
 
 pub struct Snow {
