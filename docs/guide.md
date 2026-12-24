@@ -42,8 +42,10 @@ Open the island and click the gear beside it. Everything you change shows on the
 - **Edgerunners, Spider-Man and Hunter x Hunter:** themes with a picture, an outline and corners of their own. With
   **Choose a picture** you can use another one, which the theme remembers. **Use the original picture**
   brings the first one back. Your own corners return when you choose another theme.
-- **Christmas:** a red theme with snow. Under **Snow** you can let it snow in any other theme too, until you
-  choose another one. It falls while the island is open, and lies still while it is closed.
+- **Christmas:** a red snow globe with a string of lights along the top and Christmas trees in the snow. The snow
+  lies in a pile until you open the island, swipe to another card or pull it. Then it swirls up, falls and piles up
+  again. More falls while the island is open, and the pile grows up to a limit. Under **Christmas** you can have the
+  snow, or the tree and lights, in any other theme too, until you choose another one.
 - **Corners:** round, cut straight across, or **Slash**, which cuts two opposite ones. The size goes
   from square to 42 pixels.
 - **Outline:** its strength, width and colour. The light from above takes the same colour.
@@ -53,8 +55,8 @@ Open the island and click the gear beside it. Everything you change shows on the
   several if you choose so. If animations are switched
   off in Windows, turn them on here for the island only.
 
-Glass blurs what is behind the island. To see that without seeing itself, the island is
-left out of screenshots and screen sharing while a glass theme is on. [Linux](linux.md#the-gnome-extension)
+Glass blurs what is behind the island. It never sees itself, so it can be in
+screenshots and screen sharing with every theme. [Linux](linux.md#the-gnome-extension)
 and [macOS](macos.md#what-is-different) do this differently.
 
 On a Mac with a notch there is [more to choose](macos.md#on-a-mac-with-a-notch).
@@ -93,12 +95,15 @@ settings. The system may still show its own banner as well.
 ### Messages from a chat app
 
 Of a supported chat app the island shows the photo, the name and "Sent a message", never the text.
+"Calls" in settings says whether it is connected. On Windows, **Set up** there opens a guide with
+moving drawings of the steps below.
+
 It reads what the app hands to Windows, so notifications have to stay on, without their pop-up:
 
 1. In the chat app's notification settings, turn on **Desktop notifications** and
    **Use Windows notifications**.
 2. Turn the app on under "Alerts" in settings.
-3. Click **Hide the pop-up** below it. In the Windows settings that open, click the app, turn off
+3. Click **Hide the … pop-up** below it. In the Windows settings that open, click the app, turn off
    **Show notification banners** and leave **Show notifications in notification center** on.
 
 On Linux there is no photo, and the desktop decides whether it shows a pop-up. macOS does not allow it.
