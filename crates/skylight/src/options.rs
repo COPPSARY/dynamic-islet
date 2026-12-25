@@ -375,6 +375,12 @@ impl App {
                     options: vec![tr("Off"), tr("When open"), tr("Always")], at: MEMORY.iter().position(|m| *m == c.memory), what: Which::Memory,
                 });
             }
+            Page::Pet => {
+                items.push(Item::Pets(c.pet));
+                if c.pet.is_some() {
+                    items.push(on(tr("Pops up now and then"), c.visits, Pick::Visits, tr("About every 45 minutes, to say hi. Not in calls or focus rounds")));
+                }
+            }
             Page::Notices => {
                 items.push(on(tr("Charging and power mode"), c.power, Pick::Power, tr("Also low battery and energy saver")));
                 if c.power {
@@ -727,6 +733,8 @@ impl App {
             Pick::Edge => c.edge ^= true,
             Pick::Alerts => c.alerts ^= true,
             Pick::Stretchy => c.stretchy ^= true,
+            Pick::Pet(pet) => c.pet = pet,
+            Pick::Visits => c.visits ^= true,
             Pick::Power => c.power ^= true,
             Pick::Devices => c.devices ^= true,
             Pick::Focus => c.focus_card ^= true,
@@ -966,6 +974,16 @@ impl App {
         }
         if now.hide != before.hide {
             self.look()?;
+        }
+        if now.pet != before.pet {
+            self.keep_pet()?;
+        }
+        if (now.pet, now.visits) != (before.pet, before.visits) {
+            self.plan_visit();
+            // It comes at once, so that one sees what was chosen.
+            if now.pet.is_some() && now.visits {
+                self.visit(true)?;
+            }
         }
         if now.memory != before.memory {
             self.measure()?;

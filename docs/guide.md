@@ -4,6 +4,7 @@
 
 - [Use](#use)
 - [Look](#look)
+- [Pet](#pet)
 - [Players and sound](#players-and-sound)
 - [Lyrics](#lyrics)
 - [Alerts](#alerts)
@@ -72,6 +73,27 @@ and [macOS](macos.md#what-is-different) do this differently.
 On a Mac with a notch there is [more to choose](macos.md#on-a-mac-with-a-notch).
 
 ![The settings window with fourteen themes and colour sliders](images/settings.png)
+
+## Pet
+
+![The Pet page of the settings, with eleven animals to choose from](images/pets.png)
+
+Choose one on the **Pet** page of the settings, and it moves in at the right end of the closed bar: a
+capybara, fox, owl, cat, dog, panda, pig, red panda, penguin, bear or otter. The bar gets a little wider for it, so it
+never covers anything.
+
+- It dances while music plays.
+- It cheers when a build or test you started with [`sky`](#builds-and-tests) passes, and sulks when it fails. The
+  card with the result shows first, and the pet once that has closed.
+- Point at it and it is glad. The island opens when you click it, or move on along the bar.
+- It yawns and falls asleep when nothing has happened for 20 seconds.
+- About every 45 minutes it pops up in a small card to say hi. It does not in a call, in a round of the focus timer, or
+  over a fullscreen app. **Pops up now and then**, on the same page, turns that off.
+- Every few minutes it wakes up and plays by itself. It runs after a butterfly, kicks a ball, goes for a stroll, eats
+  a strawberry, dances, pops soap bubbles, or takes a walk with a duckling. With something else on the bar there is no
+  room to run, so it only does what it can on the spot. The naps get longer when nobody is there for a while.
+
+It holds still when animations are off. While **Hide when nothing is active** is on, it goes away with the bar.
 
 ## Players and sound
 
@@ -193,6 +215,7 @@ Click the gear beside the open island, or open Skylight again from your apps.
 | **To-do** | Its card |
 | **Plugins** | Cards made by others. [More about them](plugins.md) |
 | **Bar** | Time, date, battery, tasks left and your own icon |
+| **Pet** | Which [pet](#pet) lives on the bar, if any |
 | **Shortcuts** | On or off, and which keys |
 | **General** | Opening at sign-in, screenshots (not on Linux), language, font, version, support, quit |
 

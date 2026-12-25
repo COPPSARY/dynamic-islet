@@ -3,6 +3,7 @@
 use super::parts::icon;
 use super::{left, Activity, Column, Form, Pointer, EXPANDED_WIDTH as W, PILL};
 use crate::guide::Step;
+use crate::pets::Animal;
 use crate::render::icons;
 use crate::render::text::{style, Align};
 use crate::shape::Shape;
@@ -30,6 +31,7 @@ pub enum Page {
     Todo,
     Plugins,
     Bar,
+    Pet,
     Keys,
     Music,
     Ai,
@@ -99,6 +101,9 @@ pub enum Pick {
     Edge,
     Alerts,
     Stretchy,
+    /// Another pet, or none.
+    Pet(Option<Animal>),
+    Visits,
     Power,
     Devices,
     Page(Page),
