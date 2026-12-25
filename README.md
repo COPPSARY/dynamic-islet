@@ -36,8 +36,8 @@ when you point at it, and gets out of the way of your windows.
   Hunter x Hunter, each with a picture of its own. Choose a floating island or a notch, round or cut corners,
   the colour and width of the outline, and your own picture, zoomed and placed as you like.
 - **A pet:** choose one of eleven pixel animals, among them a capybara, a fox and a red panda, to live on the bar. It
-  dances to your music, cheers or sulks after a build, naps when nothing happens, and now and then chases a butterfly
-  or kicks a ball. Off until you choose one.
+  dances to your music, cheers or sulks after a build, naps when nothing happens, and now and then plays a game
+  that only it knows: the capybara takes a bath, the otter juggles. Off until you choose one.
 - **Out of the way:** it can hide while an app window is where it sits, and comes back when that is gone.
 
 | Edgerunners | Spider-Man | Hunter x Hunter |
