@@ -4,20 +4,36 @@ use super::*;
 
 impl Settings {
     pub(super) fn draw_tabs(&self, c: &Canvas) -> Result<()> {
+        let areas = tab_areas(self.page);
+        let (Some(first), Some(last)) = (areas.first(), areas.last()) else { return Ok(()) };
+        c.pill((first.0, first.1, last.0 + last.2 - first.0, first.3), &c.white(0.09)?);
+        for (area, (page, name)) in areas.iter().zip(tabs(self.page)) {
+            let here = *page == self.page;
+            if here {
+                c.pill((area.0 + 2.0, area.1 + 2.0, area.2 - 4.0, area.3 - 4.0), &c.white(0.22)?);
+            }
+            let over = self.at.is_some_and(|at| inside(*area, at));
+            let ink = c.white(if here { 1.0 } else if over { 0.85 } else { 0.65 })?;
+            c.text.draw(c.dc, tr(name), style(13.5, 580.0, Align::Center), *area, &ink)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn draw_side(&self, c: &Canvas) -> Result<()> {
         c.card((0.0, 0.0, SIDE, SIZE.1), 0.0, &c.color((0.085, 0.085, 0.095), 1.0)?);
         c.card((18.0, 20.0, 25.0, 25.0), 6.5, &c.color(SKY, 1.0)?);
         icon(c, &icons::LOGO, (30.5, 32.5), 18.0, 1.0)?;
         c.text.draw(c.dc, "Skylight", style(16.0, 680.0, Align::Left), (52.0, 19.0, SIDE - 62.0, 27.0), &c.white(0.95)?)?;
-        for (i, (page, name, glyph, tint)) in TABS.iter().enumerate() {
-            let y = TABS_Y + i as f32 * TAB;
+        for (i, s) in SECTIONS.iter().enumerate() {
+            let y = SIDE_Y + i as f32 * TAB;
             let over = self.at.is_some_and(|(x, at)| x < SIDE && (y..y + TAB).contains(&at));
-            let here = *page == self.page || (*page, self.page) == (Page::Plugins, Page::Store);
+            let here = i == section(self.page);
             if here || over {
                 c.card((10.0, y + 2.0, SIDE - 20.0, TAB - 4.0), 9.0, &c.white(if here { 0.14 } else { 0.06 })?);
             }
-            c.card((19.0, y + 8.0, 22.0, 22.0), 6.0, &c.color(*tint, 1.0)?);
-            icon(c, glyph, (30.0, y + TAB / 2.0), 15.0, 1.0)?;
-            c.text.draw(c.dc, tr(name), style(14.0, 560.0, Align::Left), (51.0, y, SIDE - 66.0, TAB), &c.white(0.95)?)?;
+            c.card((19.0, y + TAB / 2.0 - 12.0, 24.0, 24.0), 7.0, &c.color(s.tint, 1.0)?);
+            icon(c, s.icon, (31.0, y + TAB / 2.0), 15.0, 1.0)?;
+            c.text.draw(c.dc, tr(s.name), style(14.5, 560.0, Align::Left), (53.0, y, SIDE - 66.0, TAB), &c.white(0.95)?)?;
         }
         Ok(())
     }

@@ -27,8 +27,10 @@ use windows::core::Result;
 use windows::UI::Composition::ContainerVisual;
 
 mod draw;
+mod map;
 mod studio;
 mod themes;
+use map::*;
 use studio::*;
 use themes::*;
 
@@ -46,8 +48,11 @@ const DELETE: u32 = 0x2e;
 
 const SIZE: (f32, f32) = (820.0, 600.0);
 const SIDE: f32 = 196.0;
-const TAB: f32 = 38.0;
-const TABS_Y: f32 = 62.0;
+const TAB: f32 = 44.0;
+const SIDE_Y: f32 = 66.0;
+/// The tabs of a section, beside its title.
+const TABS_AT: f32 = 17.0;
+const TABS_H: f32 = 32.0;
 const PAD: f32 = 26.0;
 /// Where the page starts, and how wide it is.
 const X: f32 = SIDE + PAD;
@@ -91,23 +96,6 @@ const SWITCH: (f32, f32) = (42.0, 25.0);
 /// A click this soon after the page turned by itself was meant for the page
 /// before. Coming back to the window turns it, often with that same click.
 const SETTLE: Duration = Duration::from_millis(350);
-type Tab = (Page, &'static str, &'static Icon, Rgb);
-
-const TABS: [Tab; 13] = [
-    (Page::Look, "Appearance", &icons::DROP, (0.35, 0.34, 0.84)),
-    (Page::Island, "Island", &icons::ISLAND, (0.3, 0.3, 0.33)),
-    (Page::Bar, "Bar", &icons::STAR, (0.93, 0.42, 0.62)),
-    (Page::Pet, "Pet", &icons::PAW, (0.72, 0.48, 0.3)),
-    (Page::Notices, "Alerts", &icons::BELL, (1.0, 0.27, 0.23)),
-    (Page::Music, "Music", &icons::NOTE, (0.98, 0.18, 0.38)),
-    (Page::Ai, "AI tools", &icons::PROMPT, (0.85, 0.47, 0.2)),
-    (Page::Talk, "Calls", &icons::MIC, (0.19, 0.72, 0.35)),
-    (Page::Focus, "Focus timer", &icons::TIMER, (1.0, 0.58, 0.0)),
-    (Page::Todo, "To-do", &icons::CHECK, (0.0, 0.6, 0.65)),
-    (Page::Plugins, "Plugins", &icons::BOLT, (0.55, 0.36, 0.9)),
-    (Page::Keys, "Shortcuts", &icons::KEYBOARD, (0.2, 0.55, 0.95)),
-    (Page::General, "General", &icons::MIXER, (0.45, 0.45, 0.5)),
-];
 
 pub enum Item {
     /// Starts a new group, with a small title above it.
@@ -179,6 +167,11 @@ impl Item {
             _ => 46.0,
         }
     }
+}
+
+/// The section at a place on the side.
+fn beside(x: f32, y: f32) -> Option<usize> {
+    (x < SIDE && y >= SIDE_Y).then(|| ((y - SIDE_Y) / TAB) as usize).filter(|i| *i < SECTIONS.len())
 }
 
 /// Width of a button, from the text in it.
@@ -293,6 +286,8 @@ pub struct Settings {
     pub frame: Frame,
     root: ContainerVisual,
     pub page: Page,
+    /// The tab that was open last in each section.
+    last: [Page; SECTIONS.len()],
     title: &'static str,
     items: Vec<Item>,
     theme: Theme,
@@ -336,7 +331,7 @@ impl Settings {
         let frame = Frame::open(ui, proc, SIZE, &root)?;
         let tile = |piece| picture::cut(piece, (TILE.1 - 24.0) / TILE.0, 10.0 / TILE.0);
         Ok(Self {
-            frame, root, page: Page::Look, title: "", items: vec![], theme: Theme::default(), scroll: 0.0,
+            frame, root, page: Page::Look, last: std::array::from_fn(|i| SECTIONS[i].tabs[0].0), title: "", items: vec![], theme: Theme::default(), scroll: 0.0,
             at: None, held: None, listening: None, trouble: None, layer, art: None, turned: None,
             samples: Kit::ALL.map(|kit| picture::sample(kit).map(tile)),
             sky: picture::sky().map(tile),
@@ -427,11 +422,13 @@ impl Settings {
             self.rename_all_selected = false;
         }
         self.page = page;
+        if !tabs(page).is_empty() {
+            self.last[section(page)] = page;
+        }
         self.title = match page {
-            Page::Store => tr("Browse plugins"),
             Page::Studio => tr("Custom Theme Studio"),
             Page::Editor => tr("Edit Custom Theme"),
-            _ => TABS.iter().find(|t| t.0 == page).map_or("", |t| tr(t.1)),
+            _ => tr(SECTIONS[section(page)].name),
         };
         self.items = items;
         self.theme = theme.clone();
@@ -521,14 +518,15 @@ impl Settings {
         Ok(None)
     }
 
-    /// What the pointer lights up: a tab, a row, or a button in it.
-    fn lit(&self) -> (Option<usize>, Option<usize>, Option<usize>) {
-        let Some((x, y)) = self.at else { return (None, None, None) };
-        let tab = (x < SIDE && y >= TABS_Y).then(|| ((y - TABS_Y) / TAB) as usize).filter(|i| *i < TABS.len());
+    /// What the pointer lights up: a section, a tab, a row, or a button in it.
+    fn lit(&self) -> (Option<usize>, Option<usize>, Option<usize>, Option<usize>) {
+        let Some((x, y)) = self.at else { return (None, None, None, None) };
+        let section = beside(x, y);
+        let tab = tab_areas(self.page).into_iter().position(|a| inside(a, (x, y)));
         let over = self.held.is_none() && y > HEAD_Y - 14.0 && (X..X + W).contains(&x);
         let row = over.then(|| self.placed().find(|(_, _, r)| r.contains(&y)).map(|p| p.0)).flatten();
         let button = self.placed().find_map(|(_, i, r)| buttons(i, r.start).iter().position(|b| inside(b.0, (x, y))));
-        (tab, row, button)
+        (section, tab, row, button)
     }
 
     pub fn up(&mut self, x: f32) -> Option<Pick> {
@@ -585,8 +583,10 @@ impl Settings {
             return Some(Pick::SetCustomName(target, name));
         }
         if x < SIDE {
-            let i = ((y - TABS_Y) / TAB).floor();
-            return TABS.get(i as usize).filter(|_| i >= 0.0).map(|t| Pick::Page(t.0));
+            return beside(x, y).map(|i| Pick::Page(self.last[i]));
+        }
+        if let Some(i) = tab_areas(self.page).into_iter().position(|a| inside(a, (x, y))) {
+            return Some(Pick::Page(tabs(self.page)[i].0));
         }
         if y < HEAD_Y - 12.0 || !(X..X + W).contains(&x) {
             return None;
@@ -759,6 +759,7 @@ impl Settings {
             c.card((SIDE, 0.0, SIZE.0 - SIDE, HEAD_Y - 14.0), 0.0, &c.color((0.115, 0.115, 0.125), 1.0)?);
             c.text.draw(c.dc, self.title, style(22.0, 700.0, Align::Left), (X, 18.0, W, 30.0), &c.white(1.0)?)?;
             self.draw_tabs(c)?;
+            self.draw_side(c)?;
             if self.delete_modal.is_some() {
                 self.draw_delete_modal(c)?;
             }
@@ -776,14 +777,6 @@ fn pet(tile: usize) -> Option<Animal> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_page_has_one_tab() {
-        for (i, tab) in TABS.iter().enumerate() {
-            assert!(TABS[i + 1..].iter().all(|t| t.0 != tab.0));
-        }
-        assert!(TABS_Y + TABS.len() as f32 * TAB < SIZE.1);
-    }
 
     #[test]
     fn a_step_fits_without_scrolling() {

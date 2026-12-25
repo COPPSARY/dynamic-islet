@@ -30,7 +30,12 @@ pub enum Page {
     Studio,
     Editor,
     /// Only in the window, like the ones below it.
+    Colours,
+    Extras,
     Island,
+    Showing,
+    Movement,
+    System,
     Focus,
     Todo,
     Plugins,

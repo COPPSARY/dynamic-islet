@@ -191,7 +191,7 @@ impl App {
                 rows.push(switch(tr("Show replies"), c.replies, Pick::Replies));
                 rows
             }
-            Page::Notices => {
+            Page::System => {
                 let apps = self.notices.choices();
                 let mut rows = vec![];
                 for (app, on) in apps {
@@ -266,7 +266,7 @@ impl App {
             more(tr("Themes"), Page::Look),
             more(tr("Music"), Page::Music),
             more(tr("AI tools"), Page::Ai),
-            more(tr("Notifications"), Page::Notices),
+            more(tr("Notifications"), Page::System),
             more(tr("Calls"), Page::Talk),
             Row::new(tr("All settings"), End::More, Pick::Window),
             Row::new(tr("Quit"), End::Nothing, Pick::Quit),
@@ -295,7 +295,7 @@ impl App {
             }
             Page::Music => (tr("Music"), self.rows(page, trouble)),
             Page::Ai => (tr("AI tools"), self.rows(page, trouble)),
-            Page::Notices => (tr("Notifications"), self.rows(page, trouble)),
+            Page::System => (tr("Notifications"), self.rows(page, trouble)),
             Page::Talk => (tr("Calls"), self.rows(page, trouble)),
             _ => (tr("Quick settings"), self.first_rows()),
         };
@@ -324,6 +324,8 @@ impl App {
                     active_custom: c.active_custom.clone(),
                     custom: self.custom_store.tiles(),
                 });
+            }
+            Page::Colours => {
                 items.push(Item::Head(tr("Colour")));
                 let [(h, s, v), (line, rich, _)] = self.shades;
                 items.push(slide(tr("Hue"), "\u{b0}", (0, 360), (h * 360.0).round() as u32, Slide::Hue));
@@ -355,6 +357,8 @@ impl App {
                 items.push(slide(tr("Hue"), "\u{b0}", (0, 360), (line * 360.0).round() as u32, Slide::LineHue));
                 items.push(slide(tr("Richness"), "%", (0, 100), (rich * 100.0).round() as u32, Slide::LineRich));
                 items.push(slide(tr("Light from above"), "%", (0, 100), t.shine, Slide::Shine));
+            }
+            Page::Extras => {
                 items.push(Item::Head(tr("Christmas")));
                 items.push(on(tr("Snow globe"), t.snow, Pick::Snow, tr("With any theme. Open, swipe or pull the island to shake it")));
                 items.push(on(tr("Tree and lights"), t.tree, Pick::Tree, tr("With any theme. The trees show while the island is open")));
@@ -498,7 +502,8 @@ impl App {
                 if !(camera && c.notch_split) {
                     items.push(on(tr("Wide bar"), c.wide, Pick::Wide, tr("Music and AI usage side by side")));
                 }
-                items.push(Item::Head(tr("When it shows")));
+            }
+            Page::Showing => {
                 #[cfg(target_os = "linux")]
                 let hiding = if crate::desk::missing() { tr("Sees all apps once its GNOME extension runs. Sign out and in") } else { tr("Over apps, or until you call it") };
                 #[cfg(not(target_os = "linux"))]
@@ -514,7 +519,8 @@ impl App {
                 }
                 items.push(on(tr("Show over fullscreen apps"), c.fullscreen, Pick::Fullscreen, tr("Such as games and videos")));
                 items.push(on(tr("Hide when nothing is active"), c.hide_when_idle, Pick::Idle, ""));
-                items.push(Item::Head(tr("Movement")));
+            }
+            Page::Movement => {
                 let note = if os::animations_on() { "" } else { tr(UNANIMATED) };
                 items.push(Item::Choice {
                     label: tr("Animations"), note: note.into(), options: vec![tr(LIKE_SYSTEM), tr("On"), tr("Off")],
@@ -525,11 +531,6 @@ impl App {
                     options: vec![tr("One card"), tr("Several")], at: Some(!c.single as usize), what: Which::Swipe,
                 });
                 items.push(on(tr("Stretch when pulled"), c.stretchy, Pick::Stretchy, tr("Follows your fingers and springs back")));
-                items.push(Item::Head(tr("Memory")));
-                items.push(Item::Choice {
-                    label: tr("Memory use"), note: tr("Shows by itself when memory runs low").into(),
-                    options: vec![tr("Off"), tr("When open"), tr("Always")], at: MEMORY.iter().position(|m| *m == c.memory), what: Which::Memory,
-                });
             }
             Page::Pet => {
                 items.push(Item::Pets(c.pet));
@@ -545,12 +546,19 @@ impl App {
                     }
                 }
             }
-            Page::Notices => {
+            Page::System => {
                 items.push(on(tr("Charging and power mode"), c.power, Pick::Power, tr("Also low battery and energy saver")));
                 if c.power {
                     items.push(slide(tr("Low battery at"), "%", (5, 50), c.low, Slide::Low));
                 }
                 items.push(on(tr("Bluetooth devices"), c.devices, Pick::Devices, tr("Headphones, earbuds, keyboards and more")));
+                items.push(Item::Head(tr("Memory")));
+                items.push(Item::Choice {
+                    label: tr("Memory use"), note: tr("Shows by itself when memory runs low").into(),
+                    options: vec![tr("Off"), tr("When open"), tr("Always")], at: MEMORY.iter().position(|m| *m == c.memory), what: Which::Memory,
+                });
+            }
+            Page::Notices => {
                 items.push(Item::Head(if cfg!(target_os = "macos") {
                     tr("Notifications from apps")
                 } else {
@@ -584,7 +592,6 @@ impl App {
                 }
                 items.extend(all.into_iter().map(|p| Item::Plugin(Box::new(p))));
                 items.push(Item::Head(""));
-                items.push(Item::Row(Row::new(tr("Browse plugins"), End::More, Pick::Page(Page::Store))));
                 items.push(Item::Row(Row::new(tr("Open the plugins folder"), End::More, Pick::PluginFolder)));
                 if store::any() {
                     items.push(Item::Head(tr("Updates")));
@@ -596,7 +603,6 @@ impl App {
             }
             Page::Store => {
                 let plain = |label: &str, note: &str| Item::Row(Row { label: label.into(), note: note.into(), end: End::Nothing, pick: None });
-                items.push(Item::Back(Pick::Page(Page::Plugins)));
                 if let Some(trouble) = &trouble {
                     items.push(plain(tr("Changes were not saved"), trouble));
                 }
@@ -1782,7 +1788,7 @@ impl App {
     pub(super) fn pictured(&mut self, got: std::result::Result<Picture, String>) -> Result<()> {
         let picture = match got {
             Ok(picture) => picture,
-            Err(trouble) => return self.fill_settings(Some(Page::Look), Some(trouble)),
+            Err(trouble) => return self.fill_settings(Some(Page::Extras), Some(trouble)),
         };
         let theme = &mut self.config.theme;
         if let (Some(slot), Art::File(path)) = (picture.chosen, &picture.art) {
@@ -1806,7 +1812,7 @@ impl App {
             self.loaded = Some((picture.art, aspect));
         }
         self.dress()?;
-        self.fill_settings(Some(Page::Look), None)
+        self.fill_settings(None, None)
     }
 
     pub(super) fn set_keys(&mut self) {

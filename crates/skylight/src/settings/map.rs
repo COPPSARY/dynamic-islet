@@ -1,0 +1,86 @@
+//! Where everything is: the sections on the side, and the tabs of each.
+
+use super::*;
+
+pub(super) struct Section {
+    pub name: &'static str,
+    pub icon: &'static Icon,
+    pub tint: Rgb,
+    /// Its pages, with what the tab of each says.
+    pub tabs: &'static [(Page, &'static str)],
+}
+
+pub(super) const SECTIONS: [Section; 7] = [
+    Section {
+        name: "Look", icon: &icons::DROP, tint: (0.35, 0.34, 0.84),
+        tabs: &[(Page::Look, "Themes"), (Page::Colours, "Colours"), (Page::Extras, "Extras")],
+    },
+    Section {
+        name: "Island", icon: &icons::ISLAND, tint: (0.3, 0.3, 0.33),
+        tabs: &[(Page::Island, "Shape"), (Page::Showing, "Showing"), (Page::Bar, "Bar"), (Page::Movement, "Movement")],
+    },
+    Section {
+        name: "Notifications", icon: &icons::BELL, tint: (1.0, 0.27, 0.23),
+        tabs: &[(Page::Notices, "Apps"), (Page::System, "System")],
+    },
+    Section {
+        name: "Connections", icon: &icons::PLUG, tint: (0.19, 0.72, 0.35),
+        tabs: &[(Page::Talk, "Chat"), (Page::Ai, "AI tools")],
+    },
+    Section {
+        name: "Cards", icon: &icons::STAR, tint: (1.0, 0.58, 0.0),
+        tabs: &[(Page::Music, "Music"), (Page::Focus, "Focus"), (Page::Todo, "To-do"), (Page::Pet, "Pet")],
+    },
+    Section {
+        name: "Plugins", icon: &icons::BOLT, tint: (0.55, 0.36, 0.9),
+        tabs: &[(Page::Plugins, "Installed"), (Page::Store, "Browse")],
+    },
+    Section {
+        name: "General", icon: &icons::MIXER, tint: (0.45, 0.45, 0.5),
+        tabs: &[(Page::General, "General"), (Page::Keys, "Shortcuts")],
+    },
+];
+
+/// The section that a page is in. The studio is reached from the themes.
+pub(super) fn section(page: Page) -> usize {
+    let page = if matches!(page, Page::Studio | Page::Editor) { Page::Look } else { page };
+    SECTIONS.iter().position(|s| s.tabs.iter().any(|t| t.0 == page)).unwrap_or(0)
+}
+
+/// The tabs above a page, which the studio has none of.
+pub(super) fn tabs(page: Page) -> &'static [(Page, &'static str)] {
+    if matches!(page, Page::Studio | Page::Editor) { &[] } else { SECTIONS[section(page)].tabs }
+}
+
+/// Where each tab is. They end where the page does.
+pub(super) fn tab_areas(page: Page) -> Vec<Area> {
+    let widths: Vec<f32> = tabs(page).iter().map(|t| units(tr(t.1)) * 7.4 + 28.0).collect();
+    let mut x = X + W - widths.iter().sum::<f32>();
+    widths.into_iter().map(|w| { x += w; (x - w, TABS_AT, w, TABS_H) }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_page_has_one_tab() {
+        let all: Vec<Page> = SECTIONS.iter().flat_map(|s| s.tabs).map(|t| t.0).collect();
+        for (i, page) in all.iter().enumerate() {
+            assert!(!all[i + 1..].contains(page), "{page:?}");
+            assert!(SECTIONS[section(*page)].tabs.iter().any(|t| t.0 == *page));
+        }
+        // All but the quick menu, and the studio with its editor.
+        assert_eq!(all.len(), 19);
+        assert!(SIDE_Y + SECTIONS.len() as f32 * TAB < SIZE.1);
+    }
+
+    #[test]
+    fn tabs_leave_room_for_the_title() {
+        for s in &SECTIONS {
+            let areas = tab_areas(s.tabs[0].0);
+            assert!(areas[0].0 >= X + units(s.name) * 13.0, "{}", s.name);
+            assert!(areas.windows(2).all(|a| (a[0].0 + a[0].2 - a[1].0).abs() < 0.01));
+        }
+    }
+}
