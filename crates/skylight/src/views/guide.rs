@@ -209,8 +209,8 @@ fn ask_name(c: &Canvas) -> Result<()> {
     c.card((170.0, 108.0, 232.0, 30.0), 6.0, &c.color(FIELD, 1.0)?);
     c.frame((172.0, 155.0, 14.0, 14.0), 4.0, 1.4, &c.white(0.5)?);
     dull(c, (196.0, 158.5), 150.0, 0.18)?;
-    word(c, tr("Cancel"), 12.0, 560.0, Align::Center, (270.0, 191.0, 60.0, 28.0), 0.7)?;
-    press(c, tr("Create"), (340.0, 191.0, 64.0, 28.0), VIOLET)
+    word(c, tr_ctx("Cancel", "discord"), 12.0, 560.0, Align::Center, (270.0, 191.0, 60.0, 28.0), 0.7)?;
+    press(c, tr_ctx("Create", "discord"), (340.0, 191.0, 64.0, 28.0), VIOLET)
 }
 
 fn named(c: &Canvas) -> Result<()> {
@@ -232,7 +232,7 @@ fn about(c: &Canvas) -> Result<()> {
     dull(c, (226.0, 106.0), 250.0, 0.09)?;
     word(c, tr("APPLICATION ID"), 10.0, 660.0, Align::Left, (170.0, 138.0, 200.0, 16.0), 0.65)?;
     word(c, NUMBER, 13.0, 500.0, Align::Left, (170.0, 153.0, 260.0, 20.0), 0.95)?;
-    press(c, tr("Copy"), (170.0, 176.0, 74.0, 26.0), VIOLET)?;
+    press(c, tr_ctx("Copy", "discord"), (170.0, 176.0, 74.0, 26.0), VIOLET)?;
     dull(c, (170.0, 222.0), 210.0, 0.09)
 }
 

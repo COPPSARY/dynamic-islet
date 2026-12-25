@@ -1,16 +1,21 @@
 //! Interface language. English words at each call site are the keys; Chinese
-//! replaces them only when chosen, and anything missing stays in English.
+//! or Turkish replaces them only when chosen, and anything missing stays in English.
+
+mod turkish;
 
 use std::fmt::{self, Write};
 use std::sync::atomic::{AtomicU8, Ordering};
+use turkish::TR;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
-    /// Simplified Chinese when the desktop is in it, else English.
+    /// Simplified Chinese or Turkish when the desktop is in it, else English.
     System,
     English,
     /// Simplified Chinese (简体中文).
     Chinese,
+    /// Turkish (Türkçe).
+    Turkish,
 }
 
 impl Default for Lang {
@@ -26,6 +31,7 @@ impl Lang {
             Self::System => "system",
             Self::English => "english",
             Self::Chinese => "chinese",
+            Self::Turkish => "turkish",
         }
     }
 
@@ -33,50 +39,72 @@ impl Lang {
         match code {
             "english" => Self::English,
             "chinese" => Self::Chinese,
+            "turkish" => Self::Turkish,
             _ => Self::System,
         }
     }
 
-    fn zh(self) -> bool {
+    fn number(self) -> u8 {
         match self {
-            Self::English => false,
-            Self::Chinese => true,
-            Self::System => system_locale().is_some_and(|l| locale_is_chinese(&l)),
+            Self::English => 0,
+            Self::Chinese => 1,
+            Self::Turkish => 2,
+            Self::System => match system_locale() {
+                Some(l) if locale_is_chinese(&l) => 1,
+                Some(l) if locale_is_turkish(&l) => 2,
+                _ => 0,
+            },
         }
     }
 }
 
-/// 0 for English, 1 for Chinese. Read whenever text is drawn or laid out.
-static CHINESE: AtomicU8 = AtomicU8::new(0);
+/// 0 for English, 1 for Chinese, 2 for Turkish. Read whenever text is drawn or laid out.
+static SHOWN: AtomicU8 = AtomicU8::new(0);
 
 pub fn set(lang: Lang) {
-    CHINESE.store(lang.zh() as u8, Ordering::Relaxed);
+    SHOWN.store(lang.number(), Ordering::Relaxed);
 }
 
 pub fn chinese() -> bool {
-    CHINESE.load(Ordering::Relaxed) == 1
+    SHOWN.load(Ordering::Relaxed) == 1
+}
+
+pub fn turkish() -> bool {
+    SHOWN.load(Ordering::Relaxed) == 2
 }
 
 /// The hook's sandbox notice prefix, localized only where it is drawn.
 pub fn sandbox_text(s: &str) -> std::borrow::Cow<'_, str> {
-    if chinese() {
-        if let Some(rest) = s.strip_prefix("Outside the sandbox:\n") {
-            return std::borrow::Cow::Owned(format!("在沙箱外执行：\n{rest}"));
-        }
+    let prefix = match SHOWN.load(Ordering::Relaxed) {
+        1 => "在沙箱外执行：",
+        2 => "Korumalı alanın dışında:",
+        _ => return std::borrow::Cow::Borrowed(s),
+    };
+    if let Some(rest) = s.strip_prefix("Outside the sandbox:\n") {
+        return std::borrow::Cow::Owned(format!("{prefix}\n{rest}"));
     }
     std::borrow::Cow::Borrowed(s)
 }
 
-/// The Chinese for `s`, or `s` itself when English is on or `s` is not in the table.
+/// `s` in the chosen language, or `s` itself when that is English or `s` is not in its table.
 pub fn tr(s: &str) -> &str {
-    if !chinese() {
-        return s;
+    match SHOWN.load(Ordering::Relaxed) {
+        1 => lookup_zh(s).unwrap_or(s),
+        2 => lookup_tr(s).unwrap_or(s),
+        _ => s,
     }
-    lookup_zh(s).unwrap_or(s)
 }
 
 /// Like `tr`, for the few English words that mean different things in two places.
 pub fn tr_ctx<'a>(s: &'a str, ctx: &str) -> &'a str {
+    if turkish() {
+        return match (ctx, s) {
+            ("theme", "On") => "Kullanımda",
+            // The page itself is in English.
+            ("discord", _) => s,
+            _ => tr(s),
+        };
+    }
     if !chinese() {
         return s;
     }
@@ -135,6 +163,10 @@ fn locale_is_chinese(locale: &str) -> bool {
         || l.starts_with("zh_cn") || l.starts_with("zh_sg")
 }
 
+fn locale_is_turkish(locale: &str) -> bool {
+    locale.split(['-', '_', '.', '@']).next().is_some_and(|l| l.eq_ignore_ascii_case("tr"))
+}
+
 /// The first of the display languages. The user's locale follows the region
 /// the formats are set to, which may be another.
 #[cfg(windows)]
@@ -181,6 +213,10 @@ fn system_locale() -> Option<String> {
 
 fn lookup_zh(s: &str) -> Option<&'static str> {
     ZH.binary_search_by(|&(k, _)| k.cmp(s)).ok().map(|i| ZH[i].1)
+}
+
+fn lookup_tr(s: &str) -> Option<&'static str> {
+    TR.binary_search_by(|&(k, _)| k.cmp(s)).ok().map(|i| TR[i].1)
 }
 
 // BEGIN_ZH
@@ -754,13 +790,30 @@ mod tests {
 
     #[test]
     fn every_translation_keeps_its_placeholders() {
-        assert!(ZH.windows(2).all(|w| w[0].0 < w[1].0), "ZH must be sorted with no duplicates");
-        for &(en, zh) in ZH {
-            assert!(!zh.trim().is_empty(), "{en}");
-            assert_eq!(placeholders(en), placeholders(zh), "{en} -> {zh}");
-            for p in placeholders(en) {
-                assert!(!p.contains(':'), "format specs are preformatted, not in ZH: {en}");
+        for (name, table) in [("ZH", ZH), ("TR", TR)] {
+            assert!(table.windows(2).all(|w| w[0].0 < w[1].0), "{name} must be sorted with no duplicates");
+            for &(en, own) in table {
+                assert!(!own.trim().is_empty(), "{en}");
+                assert_eq!(placeholders(en), placeholders(own), "{en} -> {own}");
+                for p in placeholders(en) {
+                    assert!(!p.contains(':'), "format specs are preformatted, not in {name}: {en}");
+                }
             }
+        }
+    }
+
+    #[test]
+    fn turkish_has_every_word_chinese_has() {
+        assert!(ZH.iter().map(|w| w.0).eq(TR.iter().map(|w| w.0)));
+    }
+
+    #[test]
+    fn locales_pick_turkish() {
+        for own in ["tr", "tr-TR", "tr-CY", "tr_TR.UTF-8", "tr_TR@euro", "TR"] {
+            assert!(locale_is_turkish(own), "{own}");
+        }
+        for other in ["en-TR", "trv-TW", "az-Latn-AZ", "zh-CN", ""] {
+            assert!(!locale_is_turkish(other), "{other}");
         }
     }
 
@@ -796,7 +849,7 @@ mod tests {
 
     #[test]
     fn language_names_round_trip() {
-        for (code, lang) in [("system", Lang::System), ("english", Lang::English), ("chinese", Lang::Chinese)] {
+        for (code, lang) in [("system", Lang::System), ("english", Lang::English), ("chinese", Lang::Chinese), ("turkish", Lang::Turkish)] {
             assert_eq!(Lang::from_code(code), lang);
             assert_eq!(Lang::from_code(code).code(), code);
         }
