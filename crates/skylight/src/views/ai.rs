@@ -829,6 +829,7 @@ impl Ai {
             Form::Hidden => self.bubble.redraw(ui, |c| {
                 ring(c, middle, 11.5, 2.6, used.unwrap_or(0.0))?;
                 match glyph {
+                    Some((_, ORANGE)) => badge(c, middle, 7.5),
                     Some((glyph, tint)) => tinted(c, glyph, middle, 14.0, tint, 1.0),
                     None => mascot::draw(c, front, middle, 13.0, 1.0),
                 }
@@ -836,7 +837,7 @@ impl Ai {
             Form::Compact | Form::Wings(..) => {
                 self.mark.redraw(ui, |c| match glyph {
                     // The tick draws itself.
-                    Some((glyph, tint)) if tint != GREEN => tinted(c, glyph, middle, 21.0, tint, 1.0),
+                    Some((_, ORANGE)) => badge(c, middle, 10.0),
                     _ => Ok(()),
                 })?;
                 // A number is that of the tool whose mark is beside it.
@@ -1212,12 +1213,25 @@ fn news_y(news: &News) -> f32 {
     if news.reply.is_some() { 38.0 } else { 42.0 }
 }
 
+/// Says that a tool needs the user, where there is only room for that.
+fn badge(c: &Canvas, at: (f32, f32), radius: f32) -> Result<()> {
+    c.disc(at, radius, &c.color(ORANGE, 1.0)?);
+    tinted(c, &icons::ALERT, at, radius * 1.7, (0.16, 0.08, 0.0), 1.0)
+}
+
+/// The mark of the tool that needs the user, with a badge on its corner.
+fn needs_you(c: &Canvas, tool: usize, at: (f32, f32), size: f32) -> Result<()> {
+    mascot::draw(c, tool, at, size, 1.0)?;
+    let (corner, radius) = ((at.0 + size * 0.36, at.1 + size * 0.34), size * 0.25);
+    // Keeps the two apart, as they are much the same colour.
+    c.disc(corner, radius + 1.8, &c.color(crate::theme::inverse(), 0.75)?);
+    badge(c, corner, radius)
+}
+
 fn draw_news(c: &Canvas, news: &News, lines: u32, width: f32) -> Result<()> {
     let title = if news.waiting { tr("needs your permission") } else { tr("finished") };
     if news.waiting {
-        let at = (PAD + 21.0, news_y(news));
-        c.disc(at, 21.0, &c.color(ORANGE, 0.2)?);
-        tinted(c, &icons::ALERT, at, 24.0, ORANGE, 1.0)?;
+        needs_you(c, news.tool, (PAD + 21.0, news_y(news)), HERO)?;
     }
     let (x, w) = (NEWS_X, width - NEWS_X - PAD);
     if let Some(reply) = &news.reply {
@@ -1258,8 +1272,7 @@ fn draw_gauge(c: &Canvas, numbers: bool, i: usize, tool: &Tool, now: i64, (numbe
     let old = phase.is_none() && i != AGENT && tool.limits.is_none_or(|l| now - l.at > OLD);
     match phase {
         Some(Phase::Waiting) => {
-            c.disc(at, 8.5, &c.color(ORANGE, 0.25)?);
-            tinted(c, &icons::ALERT, at, 15.0, ORANGE, 1.0)?;
+            badge(c, at, 8.5)?;
         }
         // The mark and the tick are layers of their own.
         _ => {}
@@ -1275,9 +1288,7 @@ fn draw_gauge(c: &Canvas, numbers: bool, i: usize, tool: &Tool, now: i64, (numbe
 
 fn draw_ask(c: &Canvas, card: &Card, waiting: usize, typing: bool, width: f32) -> Result<()> {
     let ask = &card.ask;
-    let at = (PAD + 17.0, 34.0);
-    c.disc(at, 17.0, &c.color(ORANGE, 0.2)?);
-    tinted(c, &icons::ALERT, at, 21.0, ORANGE, 1.0)?;
+    needs_you(c, ask.from, (PAD + 17.0, 34.0), 33.0)?;
     let (x, w) = (PAD + 46.0, width - PAD * 2.0 - 46.0 - 30.0);
     let more = if waiting > 1 { fill(tr(" · {} more"), &[("", &(waiting - 1))]) } else { String::new() };
     let title = format!("{} \u{b7} {}", label(ask.from), ask.folder);

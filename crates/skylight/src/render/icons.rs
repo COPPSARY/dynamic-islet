@@ -67,7 +67,7 @@ pub const BELL: Icon = Icon {
 };
 pub const CHECK: Icon = Icon { fill: "", line: "M5.5 12.8 L10 17.2 L18.5 7.2", pen: (0.0, 2.6) };
 pub const ALERT: Icon = Icon {
-    fill: "M12 17.9 L12.01 17.9 L12 17.91 Z", line: "M12 5.6 L12 13.4", pen: (2.8, 2.6),
+    fill: "M12 18.7 L12.01 18.7 L12 18.71 Z", line: "M12 5.2 L12 13", pen: (3.9, 3.5),
 };
 pub const NOTE: Icon = Icon {
     fill: "M9.4 17.4 C9.4 20 4.8 20.4 4.8 17.8 C4.8 15.6 9.4 15 9.4 17.4 Z \
