@@ -103,6 +103,10 @@ pub trait Activity {
     fn ball(&self) -> f32 {
         PILL
     }
+    /// What answers a press on its buttons.
+    fn bead(&self) -> Option<&touch::Bead> {
+        None
+    }
     /// Expanded view only, relative to its top-left. True if used.
     fn pointer(&mut self, ui: &Ui, what: Pointer, x: f32, y: f32) -> Result<bool>;
     /// Moves content that is longer than the view. False when it cannot move.

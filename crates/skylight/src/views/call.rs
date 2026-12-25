@@ -2,6 +2,7 @@
 
 use super::parts::{tinted, Slider};
 use super::menu::Pick;
+use super::touch::Bead;
 use super::{left, Activity, Column, Form, Pointer, EXPANDED_WIDTH as W, PILL};
 use crate::guide::Stage;
 use crate::i18n::tr;
@@ -15,7 +16,8 @@ use crate::sources::calls::{Call as Data, Mic};
 use crate::sources::mixer::{sounds, Sound};
 use crate::sources::voice;
 use crate::ui::{Layer, Ui};
-use windows::core::Result;
+use windows::core::{Interface, Result};
+use windows::UI::Composition::ContainerVisual;
 
 const PAD: f32 = 22.0;
 const TALL: f32 = 138.0;
@@ -44,6 +46,9 @@ pub struct Call {
     sound: Option<Sound>,
     grab: bool,
     form: Form,
+    /// Mute and connect.
+    keys: [Bead; 2],
+    from: f32,
     card: Layer,
     pill: Layer,
     bubble: Layer,
@@ -59,6 +64,8 @@ pub struct Call {
 
 impl Call {
     pub fn new(ui: &Ui, main: &Shape, bubble: &Shape, data: Data, stage: Stage) -> Result<Self> {
+        let card = ui.layer((W, OFFER), |_| Ok(()))?;
+        let on: ContainerVisual = card.visual.cast()?;
         let mut me = Self {
             wide_card: W,
             mic: Mic::of(&data.path),
@@ -70,7 +77,9 @@ impl Call {
             sound: None,
             grab: false,
             form: Form::Hidden,
-            card: ui.layer((W, OFFER), |_| Ok(()))?,
+            keys: [Bead::button(ui, &on)?, Bead::button(ui, &on)?],
+            from: left(W),
+            card,
             pill: ui.layer((COMPACT, PILL), |_| Ok(()))?,
             bubble: ui.layer((PILL, PILL), |_| Ok(()))?,
             loud: Slider::new(ui, LOUD)?,
@@ -134,7 +143,41 @@ impl Call {
         Ok(self.data.pids.iter().any(|p| app(*p).as_ref() == Some(&self.data.path)))
     }
 
-    fn draw(&self, ui: &Ui) -> Result<()> {
+    /// Mute, and what to do about connecting.
+    fn draw_keys(&mut self, ui: &Ui, muted: bool) -> Result<()> {
+        let link = self.link();
+        let [mute, pick] = &mut self.keys;
+        if self.mic.found() {
+            mute.write(ui, self.from, MUTE, |c| {
+                if muted {
+                    c.pill((0.0, 0.0, MUTE.2, MUTE.3), &c.white(0.95)?);
+                }
+                let ink = if muted { RED } else { crate::theme::ink() };
+                tinted(c, if muted { &icons::MIC_OFF } else { &icons::MIC }, (38.0, MUTE.3 / 2.0), 20.0, ink, 1.0)?;
+                c.text.draw(c.dc, tr("Mute"), style(15.0, 620.0, Align::Left), (54.0, 0.0, MUTE.2 - 60.0, MUTE.3), &c.color(ink, 1.0)?)
+            })?;
+        } else {
+            mute.hide()?;
+        }
+        if !self.offer {
+            return pick.hide();
+        }
+        let button = self.stage.say().1;
+        pick.write(ui, self.from, link, |c| {
+            let area = (0.0, 0.0, link.2, link.3);
+            if button.main {
+                c.pill(area, &c.color(BLUE, 1.0)?);
+            }
+            let ink = if button.main { c.color((1.0, 1.0, 1.0), 1.0)? } else { c.white(1.0)? };
+            c.text.draw(c.dc, &button.text, style(14.0, 640.0, Align::Center), area, &ink)
+        })
+    }
+
+    fn draw(&mut self, ui: &Ui) -> Result<()> {
+        if self.form == Form::Expanded {
+            let muted = self.mic.muted();
+            self.draw_keys(ui, muted)?;
+        }
         let muted = self.mic.muted();
         let (glyph, tint) = if muted { (&icons::MIC_OFF, RED) } else { (&icons::MIC, GREEN) };
         let long = (now() - self.data.since).max(0);
@@ -163,17 +206,8 @@ impl Call {
                 c.text.draw(c.dc, what, style(14.0, 500.0, Align::Left), (x, TOP + 22.0, w, 20.0), &c.color(tint, 1.0)?)?;
                 let area = (self.wide_card - PAD - 90.0, TOP, 90.0, ICON);
                 c.text.draw(c.dc, &time, style(20.0, 600.0, Align::Right), area, &c.white(1.0)?)?;
-                if self.mic.found() {
-                    c.pill(MUTE, &if muted { c.white(0.95)? } else { c.white(0.16)? });
-                    let ink = if muted { RED } else { crate::theme::ink() };
-                    let y = MUTE.1 + MUTE.3 / 2.0;
-                    tinted(c, glyph, (MUTE.0 + 38.0, y), 20.0, ink, 1.0)?;
-                    let word = tr("Mute");
-                    let area = (MUTE.0 + 54.0, MUTE.1, MUTE.2 - 60.0, MUTE.3);
-                    c.text.draw(c.dc, word, style(15.0, 620.0, Align::Left), area, &c.color(ink, 1.0)?)?;
-                }
                 if self.offer {
-                    let (text, button) = self.stage.say();
+                    let text = self.stage.say().0;
                     let mut x = PAD;
                     if self.stage.trouble().is_some() {
                         c.disc((x + 9.0, LINK_Y + LINK_H / 2.0), 9.0, &c.color(AMBER, 1.0)?);
@@ -183,8 +217,6 @@ impl Call {
                     let area = self.link();
                     let room = area.0 - x - 10.0;
                     c.text.draw(c.dc, &text, style(14.0, 540.0, Align::Left), (x, LINK_Y, room, LINK_H), &c.white(0.85)?)?;
-                    c.pill(area, &if button.main { c.color(BLUE, 1.0)? } else { c.white(0.16)? });
-                    c.text.draw(c.dc, &button.text, style(14.0, 640.0, Align::Center), area, &if button.main { c.color((1.0, 1.0, 1.0), 1.0)? } else { c.white(1.0)? })?;
                 }
                 if self.sound.is_some() {
                     tinted(c, &icons::SPEAKER, (self.loud_x() - 18.0, LOUD_Y), 20.0, crate::theme::ink(), 0.6)?;
@@ -222,10 +254,15 @@ impl Activity for Call {
             return Ok(());
         }
         self.wide_card = col.width;
+        self.from = col.from;
         self.card.resize(ui, (col.width, OFFER))?;
         self.card.visual.SetOffset(ui.v3((col.from, 0.0)))?;
         self.loud.root.SetOffset(ui.v3((col.from + self.loud_x(), LOUD_Y - LOUD.1 / 2.0)))?;
         self.draw(ui)
+    }
+
+    fn bead(&self) -> Option<&Bead> {
+        self.keys.iter().find(|k| k.held())
     }
 
     fn bubble(&self) -> &Layer {
@@ -240,12 +277,16 @@ impl Activity for Call {
             }
             if self.offer && (LINK_Y..=LINK_Y + LINK_H).contains(&y) {
                 // Beside the button nothing happens, not even a jump elsewhere.
-                let (bx, _, bw, _) = self.link();
-                self.pick = (bx..=bx + bw).contains(&x).then(|| self.stage.say().1.pick);
+                let area = self.link();
+                if (area.0..=area.0 + area.2).contains(&x) {
+                    self.keys[1].press_on(ui, area)?;
+                    self.pick = Some(self.stage.say().1.pick);
+                }
                 return Ok(true);
             }
             let (bx, by, bw, bh) = MUTE;
             if self.mic.found() && (bx..=bx + bw).contains(&x) && (by..=by + bh).contains(&y) {
+                self.keys[0].press_on(ui, MUTE)?;
                 let on = !self.mic.muted();
                 self.mic.mute(on);
                 self.draw(ui)?;

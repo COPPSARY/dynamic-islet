@@ -7,7 +7,7 @@ use crate::i18n::{Lang, fill, tr, tr_ctx};
 use crate::settings::Item;
 use crate::sources::voice::BACK;
 use crate::sources::picture::{self, Picture};
-use crate::theme::{set_accent, angel, cute, set_angel, set_cute, on_paper, set_paper, from_hsv, Art, Back, Corner, BLUR, COVER, LIGHT, PEN, PRESETS, ROUND, VIVID, ZOOM, Theme};
+use crate::theme::{set_accent, set_busy, angel, cute, set_angel, set_cute, on_paper, set_paper, from_hsv, Art, Back, Corner, BLUR, COVER, LIGHT, PEN, PRESETS, ROUND, VIVID, ZOOM, Theme};
 use crate::render::text::Text;
 use crate::shape::Under;
 use crate::views::menu::{End, Pick, Row, Slide, Which};
@@ -1169,6 +1169,7 @@ impl App {
         set_cute(theme.ribbon);
         set_angel(theme.angel);
         set_accent(theme.line);
+        set_busy(theme.tree || theme.back == Back::Picture);
         let glass = theme.back == Back::Glass;
         // Glass must not see itself where it looks at the whole screen.
         self.windows.private(self.config.private || (glass && behind::hides()));

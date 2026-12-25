@@ -4,6 +4,7 @@ use super::draft::{self, Draft, Key, FIELD};
 use super::mascot::{self, Mascot};
 use super::parts::tinted;
 use super::tick::Tick;
+use super::touch::Bead;
 use crate::i18n::{fill, tr};
 use crate::theme::ink;
 use super::{left, Activity, Column, Form, Pointer, EXPANDED_WIDTH as W, PILL};
@@ -15,7 +16,8 @@ use crate::sources::ai::{self, Answer, Ask, Desk, Limit, Limits, Phase, Question
 use crate::ui::{Canvas, Layer, Ui};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
-use windows::core::Result;
+use windows::core::{Interface, Result};
+use windows::UI::Composition::ContainerVisual;
 
 use super::clock::moment;
 
@@ -66,6 +68,8 @@ const OPTION: f32 = 46.0;
 const SHEET: f32 = 520.0;
 /// Clicks this soon were meant for something else.
 const SETTLE: Duration = Duration::from_millis(500);
+/// How far beside its button a finger may be let go.
+const NEAR: f32 = 16.0;
 const NEWS_X: f32 = PAD + 56.0;
 
 type Rgb = (f32, f32, f32);
@@ -386,12 +390,19 @@ pub struct Ai {
     widths: [f32; TOOLS],
     /// Where the open view is.
     col: Column,
+    /// Deny and allow.
+    keys: [Bead; 2],
+    /// Since when the question was on screen whose button is held, and whether
+    /// that is the one that allows.
+    held: Option<(Option<Instant>, bool)>,
 }
 
 impl Ai {
     pub fn new(ui: &Ui, main: &Shape, bubble: &Shape) -> Result<Self> {
         let blank = |size| ui.layer(size, |_| Ok(()));
         let figures = |size| each(|i| Mascot::new(ui, main, i, size));
+        let rows = blank((W, SHEET))?;
+        let on: ContainerVisual = rows.visual.cast()?;
         let me = Self {
             model: Model::default(),
             news: None,
@@ -408,7 +419,7 @@ impl Ai {
             numbers: false,
             mark: blank((PILL, PILL))?,
             ring: blank((PILL, PILL))?,
-            rows: blank((W, SHEET))?,
+            rows,
             banner: blank((W, 142.0))?,
             bubble: blank((PILL, PILL))?,
             gauges: each(|_| blank((GAUGE, PILL)))?,
@@ -420,6 +431,8 @@ impl Ai {
             cheered: false,
             widths: [0.0; TOOLS],
             col: Column::card(),
+            keys: [Bead::button(ui, &on)?, Bead::button(ui, &on)?],
+            held: None,
         };
         let put = main.content.Children()?;
         for (layer, x) in [
@@ -739,7 +752,58 @@ impl Ai {
         !self.model.known().is_empty()
     }
 
+    /// The buttons of the question on screen.
+    fn draw_keys(&mut self, ui: &Ui) -> Result<()> {
+        let from = self.col.from;
+        let shown = self.asks.front().and_then(|card| match card.ask.want {
+            Want::Leave { whole, plan, .. } => Some((card, whole, plan)),
+            _ => None,
+        });
+        let Some((card, whole, plan)) = shown else { return self.keys.iter().try_for_each(Bead::hide) };
+        let areas = keys(card, self.col.width);
+        let bold = style(15.0, 620.0, Align::Center);
+        let [deny, allow] = &mut self.keys;
+        deny.write(ui, from, areas[0], |c| {
+            let area = (0.0, 0.0, areas[0].2, BUTTON);
+            c.text.draw(c.dc, if plan { tr("Keep planning") } else { tr("Deny") }, bold, area, &c.white(1.0)?)
+        })?;
+        let ready = card.can_allow();
+        let text = match (ready, whole) {
+            (true, _) => if plan { tr("Start") } else { tr("Allow") },
+            (_, true) => if plan { tr("Scroll to start") } else { tr("Scroll to allow") },
+            _ => if plan { tr("Too long to start here") } else { tr("Too long to allow") },
+        };
+        allow.write(ui, from, areas[1], |c| {
+            let area = (0.0, 0.0, areas[1].2, BUTTON);
+            if ready {
+                c.pill(area, &c.white(0.95)?);
+            }
+            let front = if ready { c.color(crate::theme::inverse(), 1.0)? } else { c.white(0.5)? };
+            c.text.draw(c.dc, text, bold, area, &front)
+        })
+    }
+
+    /// Answers if the button is let go where it was pressed, so that one can
+    /// still think better of it. Only the question it was pressed for.
+    fn let_go(&mut self, ui: &Ui, x: f32, y: f32) -> Result<bool> {
+        let Some((shown, allow)) = self.held.take() else { return Ok(false) };
+        let w = self.col.width;
+        let Some(card) = self.asks.front().filter(|c| c.shown == shown && c.question().is_none()) else { return Ok(true) };
+        if !lets_go_on(keys(card, w)[allow as usize], allow, w, x, y) || (allow && !card.can_allow()) {
+            return Ok(true);
+        }
+        if let Some(card) = self.asks.pop_front() {
+            self.resume(card.ask.from, &card.ask.session);
+            card.ask.answer(allow);
+        }
+        self.front(ui)?;
+        Ok(true)
+    }
+
     fn draw(&mut self, ui: &Ui) -> Result<()> {
+        if self.form == Form::Expanded {
+            self.draw_keys(ui)?;
+        }
         let now = ai::now();
         if self.open_reply().is_none() {
             self.reading = None;
@@ -1036,12 +1100,20 @@ impl Activity for Ai {
         self.draw(ui)
     }
 
+    fn bead(&self) -> Option<&Bead> {
+        self.keys.iter().find(|k| k.held())
+    }
+
     fn pointer(&mut self, ui: &Ui, what: Pointer, x: f32, y: f32) -> Result<bool> {
+        if what == Pointer::Up {
+            return self.let_go(ui, x, y);
+        }
         if what != Pointer::Down {
             return Ok(false);
         }
         let w = self.col.width;
         self.aim = None;
+        self.held = None;
         if let Some(card) = self.asks.front() {
             let early = card.shown.is_none_or(|s| s.elapsed() < SETTLE);
             let top = card.height() - 16.0 - BUTTON;
@@ -1060,11 +1132,9 @@ impl Activity for Ai {
             if allow && !card.can_allow() {
                 return Ok(true);
             }
-            if let Some(card) = self.asks.pop_front() {
-                self.resume(card.ask.from, &card.ask.session);
-                card.ask.answer(allow);
-            }
-            self.front(ui)?;
+            let area = keys(card, w)[allow as usize];
+            self.held = Some((card.shown, allow));
+            self.keys[allow as usize].press_on(ui, area)?;
             return Ok(true);
         }
         if self.news.is_some() {
@@ -1228,24 +1298,23 @@ fn draw_ask(c: &Canvas, card: &Card, waiting: usize, typing: bool, width: f32) -
     if let Some(q) = card.question() {
         return draw_options(c, card, q, typing, width);
     }
-    let (whole, plan) = match ask.want {
-        Want::Leave { whole, plan, .. } => (whole, plan),
-        _ => return Ok(()),
-    };
+    // The buttons lie on top of it.
+    Ok(())
+}
+
+/// Where deny and allow are.
+fn keys(card: &Card, width: f32) -> [(f32, f32, f32, f32); 2] {
     let top = card.height() - 16.0 - BUTTON;
     let wide = (width - PAD * 2.0 - 10.0) / 2.0;
-    let bold = style(15.0, 620.0, Align::Center);
-    let deny = (PAD, top, wide, BUTTON);
-    c.pill(deny, &c.white(0.16)?);
-    c.text.draw(c.dc, if plan { tr("Keep planning") } else { tr("Deny") }, bold, deny, &c.white(1.0)?)?;
-    let allow = (PAD + wide + 10.0, top, wide, BUTTON);
-    let (text, back, front) = match (card.can_allow(), whole) {
-        (true, _) => (if plan { tr("Start") } else { tr("Allow") }, 0.95, c.color(crate::theme::inverse(), 1.0)?),
-        (_, true) => (if plan { tr("Scroll to start") } else { tr("Scroll to allow") }, 0.1, c.white(0.5)?),
-        _ => (if plan { tr("Too long to start here") } else { tr("Too long to allow") }, 0.1, c.white(0.5)?),
-    };
-    c.pill(allow, &c.white(back)?);
-    c.text.draw(c.dc, text, bold, allow, &front)
+    [(PAD, top, wide, BUTTON), (PAD + wide + 10.0, top, wide, BUTTON)]
+}
+
+/// A finger is not exact, but it never gets as far as the other button.
+fn lets_go_on(area: (f32, f32, f32, f32), allow: bool, width: f32, x: f32, y: f32) -> bool {
+    let (left, top, wide, high) = area;
+    (x > width / 2.0) == allow
+        && (left - NEAR..=left + wide + NEAR).contains(&x)
+        && (top - NEAR..=top + high + NEAR).contains(&y)
 }
 
 fn draw_options(c: &Canvas, card: &Card, q: &Question, typing: bool, width: f32) -> Result<()> {
@@ -1488,5 +1557,18 @@ mod tests {
         let leave = |whole| card(Want::Leave { tool: "Shell".into(), detail: "ls".into(), whole, plan: false });
         assert!(leave(true).can_allow() && !leave(false).can_allow());
         assert_eq!(leave(true).press(W / 2.0, 100.0, W), Press::Nothing);
+    }
+
+    #[test]
+    fn letting_go_beside_a_button_answers_nothing() {
+        let (w, wide) = (400.0, (400.0 - PAD * 2.0 - 10.0) / 2.0);
+        let (deny, allow) = ((PAD, 200.0, wide, BUTTON), (PAD + wide + 10.0, 200.0, wide, BUTTON));
+        assert!(lets_go_on(deny, false, w, PAD + 5.0, 210.0) && lets_go_on(allow, true, w, w - PAD - 5.0, 210.0));
+        // A little beside it is meant, but never the other button.
+        assert!(lets_go_on(allow, true, w, w - PAD + 10.0, 190.0));
+        assert!(!lets_go_on(allow, true, w, w / 2.0 - 1.0, 210.0) && !lets_go_on(deny, false, w, w / 2.0 + 1.0, 210.0));
+        for (x, y) in [(300.0, 150.0), (300.0, 200.0 + BUTTON + 30.0), (w + 60.0, 210.0)] {
+            assert!(!lets_go_on(allow, true, w, x, y), "{x} {y}");
+        }
     }
 }

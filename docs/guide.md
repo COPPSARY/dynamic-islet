@@ -65,7 +65,8 @@ Open the island and click the gear beside it. Everything you change shows on the
   several if you choose so. If animations are switched
   off in Windows, turn them on here for the island only.
 
-Glass blurs what is behind the island. It never sees itself, so it can be in
+Glass blurs what is behind the island. On Windows it also bends it along the edge, like thick
+glass, unless the corners are cut. The island never sees itself, so it can be in
 screenshots and screen sharing with every theme. [Linux](linux.md#the-gnome-extension)
 and [macOS](macos.md#what-is-different) do this differently.
 

@@ -143,6 +143,18 @@ pub fn angel() -> bool {
     ANGEL.load(Relaxed)
 }
 
+/// Whether a picture or a tree is behind what is drawn, where clear buttons
+/// would be hard to read.
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+pub fn set_busy(on: bool) {
+    BUSY.store(on, Relaxed);
+}
+
+pub fn busy() -> bool {
+    BUSY.load(Relaxed)
+}
+
 /// The colour of the outline, as last set.
 pub fn line() -> (f32, f32, f32) {
     let [_, r, g, b] = ACCENT.load(Relaxed).to_be_bytes();

@@ -1741,8 +1741,15 @@ impl App {
     /// Offers a pointer event to the open view.
     fn offer(&mut self, what: Pointer, x: f32, y: f32) -> Result<bool> {
         let View::Expanded(kind) = self.state.view() else { return Ok(false) };
-        let (x, y) = (x - self.inset(kind), y - self.below());
-        let used = self.views.get(kind).map_or(Ok(false), |a| a.pointer(&self.ui, what, x, y))?;
+        let from = self.inset(kind);
+        let (x, y) = (x - from, y - self.below());
+        let view = self.views.get(kind);
+        let used = view.map_or(Ok(false), |a| a.pointer(&self.ui, what, x, y))?;
+        if what != Pointer::Up {
+            if let Some(bead) = self.views.get(kind).and_then(|a| a.bead()) {
+                bead.follow(&self.ui, (from + x, y))?;
+            }
+        }
         if what == Pointer::Down && kind == Kind::Todo && self.views.todo.as_ref().is_some_and(Todo::striking) {
             self.start(Timer::Cross, CROSSED);
         }
@@ -1933,9 +1940,21 @@ impl App {
     }
 
     fn up(&mut self, x: f32, y: f32) -> Result<()> {
+        let asked = self.views.ai.as_ref().is_some_and(Ai::has_asks);
         self.offer(Pointer::Up, x, y)?;
+        // Of whichever view, as another one may be on show by now.
+        for kind in [Kind::Music, Kind::Ai, Kind::Focus, Kind::Todo, Kind::Call, Kind::Plugin] {
+            if let Some(bead) = self.views.get(kind).and_then(|a| a.bead()) {
+                bead.let_go(&self.ui)?;
+            }
+        }
         let tapped = self.pressed && !self.spent;
         self.pressed = false;
+        if asked && !self.views.ai.as_ref().is_some_and(Ai::has_asks) {
+            // That was the last question.
+            self.press = None;
+            return self.asked();
+        }
         if self.press.take().is_some() && self.pull.busy() {
             let (speed, free) = (self.pull.speed(), self.state.can_swipe());
             return match self.pull.drop(Instant::now()) {

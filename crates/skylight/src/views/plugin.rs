@@ -1,16 +1,17 @@
 //! The cards of plugins, one at a time. Scrolling leads to the others.
 
 use super::parts::{self, tinted};
+use super::touch::Bead;
 use super::{left, Activity, Column, Form, Pointer, EXPANDED_WIDTH as W, PILL};
 use crate::i18n::tr;
 use crate::render::icons::{self, Icon};
 use crate::render::text::{style, Align};
 use crate::shape::Shape;
 use crate::sources::plugins::{self, Action, Card, ACTIONS};
-use crate::theme::{from_hsv, on_paper, to_hsv};
+use crate::theme::{busy, from_hsv, on_paper, to_hsv};
 use crate::ui::{Layer, Ui};
 use std::time::{Duration, Instant};
-use windows::core::Result;
+use windows::core::{Interface, Result};
 
 const PAD: f32 = 22.0;
 const COMPACT: f32 = 220.0;
@@ -186,12 +187,14 @@ pub struct Plugins {
     card: Layer,
     pill: Layer,
     bubble: Layer,
+    /// The buttons of the card.
+    keys: Vec<Bead>,
 }
 
 impl Plugins {
     pub fn new(ui: &Ui, main: &Shape, bubble: &Shape) -> Result<Self> {
         let size = (W, PILL);
-        let me = Self {
+        let mut me = Self {
             deck: Deck::default(),
             form: Form::Hidden,
             wide_card: W,
@@ -202,7 +205,11 @@ impl Plugins {
             card: ui.layer(size, |_| Ok(()))?,
             pill: ui.layer((COMPACT, PILL), |_| Ok(()))?,
             bubble: ui.layer((PILL, PILL), |_| Ok(()))?,
+            keys: vec![],
         };
+        for _ in 0..ACTIONS {
+            me.keys.push(Bead::button(ui, &me.card.visual.cast()?)?);
+        }
         for (layer, w) in [(&me.card, W), (&me.pill, COMPACT)] {
             layer.visual.SetOffset(ui.v3((left(w), 0.0)))?;
             main.content.Children()?.InsertAtTop(&layer.visual)?;
@@ -281,8 +288,20 @@ impl Plugins {
                     self.card.visual.SetOffset(ui.v3((self.from, 0.0)))?;
                 }
                 let p = plan(card, size.0);
-                // Solid, as a tree of the theme or a picture may be behind it.
                 let deep = (tint.0 * 0.25, tint.1 * 0.25, tint.2 * 0.25);
+                for (i, key) in self.keys.iter_mut().enumerate() {
+                    let Some((action, area)) = card.actions.get(i).zip(p.buttons.get(i)) else {
+                        key.hide()?;
+                        continue;
+                    };
+                    key.write(ui, self.from, *area, |c| {
+                        if busy() {
+                            c.pill((0.0, 0.0, area.2, area.3), &c.color(deep, 0.85)?);
+                        }
+                        let inner = (10.0, 0.0, area.2 - 20.0, area.3);
+                        c.text.draw(c.dc, &action.label, style(13.0, 600.0, Align::Center), inner, &c.white(0.95)?)
+                    })?;
+                }
                 // In a theme as light as paper, what is written has to be dark.
                 let ink = if on_paper() { (tint.0 * 0.5, tint.1 * 0.5, tint.2 * 0.5) } else { tint };
                 let all = &self.deck.cards;
@@ -309,11 +328,6 @@ impl Plugins {
                     }
                     for (line, area) in card.lines.iter().zip(&p.lines) {
                         c.text.draw(c.dc, line, style(13.0, 480.0, Align::Left), *area, &c.white(0.62)?)?;
-                    }
-                    for (action, area) in card.actions.iter().zip(&p.buttons) {
-                        c.pill(*area, &c.color(deep, 1.0)?);
-                        let inner = (area.0 + 10.0, area.1, area.2 - 20.0, area.3);
-                        c.text.draw(c.dc, &action.label, style(13.0, 600.0, Align::Center), inner, &c.color(tint, 1.0)?)?;
                     }
                     // Dots down the right side tell of the others.
                     if (2..=8).contains(&all.len()) {
@@ -359,10 +373,20 @@ impl Activity for Plugins {
         &self.bubble
     }
 
-    fn pointer(&mut self, _: &Ui, what: Pointer, x: f32, y: f32) -> Result<bool> {
+    fn bead(&self) -> Option<&Bead> {
+        self.keys.iter().find(|k| k.held())
+    }
+
+    fn pointer(&mut self, ui: &Ui, what: Pointer, x: f32, y: f32) -> Result<bool> {
         Ok(match what {
             // Everywhere else it can be dragged.
-            Pointer::Down => self.deck.press(self.wide_card, x, y),
+            Pointer::Down => {
+                let all = self.deck.card().map_or(vec![], |c| plan(c, self.wide_card).buttons);
+                if let Some(at) = all.iter().position(|b| inside(*b, x, y)) {
+                    self.keys[at].press_on(ui, all[at])?;
+                }
+                self.deck.press(self.wide_card, x, y)
+            }
             Pointer::Move => false,
             Pointer::Up => match self.deck.release(self.wide_card, x, y) {
                 Some((id, action)) => {

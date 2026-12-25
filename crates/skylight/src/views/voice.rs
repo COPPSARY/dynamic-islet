@@ -1,7 +1,7 @@
 //! A voice channel: who is in it, who is talking, mute and deafen.
 
 use super::parts::{tinted, Slider};
-use super::touch::Ripple;
+use super::touch::Bead;
 use super::{left, Activity, Column, Form, Pointer, EXPANDED_WIDTH as W, PILL};
 use crate::i18n::{fill, tr};
 use crate::launch;
@@ -14,7 +14,7 @@ use crate::sources::mixer::{sounds, Sound};
 use crate::sources::voice::{self, Person, Remote, Room};
 use crate::ui::{Canvas, Layer, Ui};
 use std::time::{Duration, Instant};
-use windows::core::Result;
+use windows::core::{Interface, Result};
 use windows::UI::Composition::ContainerVisual;
 
 type Rgb = (f32, f32, f32);
@@ -91,7 +91,9 @@ pub struct Voice {
     pill: Layer,
     card: Layer,
     loud: Slider,
-    ripple: Ripple,
+    /// Mute and deafen.
+    keys: [Bead; 2],
+    from: f32,
     sound: Option<Sound>,
     grab: bool,
     form: Form,
@@ -100,7 +102,9 @@ pub struct Voice {
 impl Voice {
     pub fn new(ui: &Ui, main: &Shape, bubble: &Shape, room: Room, remote: Option<Remote>) -> Result<Self> {
         let tall = LIST_Y + ROW * MAX_ROWS as f32 + FOOT;
-        let me = Self {
+        let card = ui.layer((W, tall), |_| Ok(()))?;
+        let on: ContainerVisual = card.visual.cast()?;
+        let mut me = Self {
             wide_card: W,
             room, remote,
             floor: Floor::default(),
@@ -110,9 +114,10 @@ impl Voice {
             side: bubble.left_box(ui)?,
             picture: ui.layer((PILL, PILL), |_| Ok(()))?,
             pill: ui.layer((COMPACT, PILL), |_| Ok(()))?,
-            card: ui.layer((W, tall), |_| Ok(()))?,
+            card,
             loud: Slider::new(ui, LOUD)?,
-            ripple: Ripple::new(ui, &main.content)?,
+            keys: [Bead::button(ui, &on)?, Bead::button(ui, &on)?],
+            from: left(W),
             sound: None,
             grab: false,
             form: Form::Hidden,
@@ -136,7 +141,6 @@ impl Voice {
         put.Remove(&self.card.visual)?;
         put.Remove(&self.pill.visual)?;
         put.Remove(&self.loud.root)?;
-        self.ripple.remove(&put)?;
         bubble.content.Children()?.Remove(&self.side)
     }
 
@@ -259,7 +263,30 @@ impl Voice {
         tinted(c, glyph, (x, y), size * 0.74, (1.0, 1.0, 1.0), 1.0)
     }
 
-    fn draw(&self, ui: &Ui) -> Result<()> {
+    fn draw_keys(&mut self, ui: &Ui) -> Result<()> {
+        let (y, deaf) = (self.foot(), self.room.deaf);
+        let all = [
+            (PAD, self.room.muted || deaf, [&icons::MIC, &icons::MIC_OFF], tr("Mute")),
+            (DEAFEN_X, deaf, [&icons::HEADPHONES, &icons::HEADPHONES_OFF], tr("Deafen")),
+        ];
+        for (key, (x, on, glyphs, word)) in self.keys.iter_mut().zip(all) {
+            key.write(ui, self.from, (x, y, BUTTON.0, BUTTON.1), |c| {
+                if on {
+                    c.pill((0.0, 0.0, BUTTON.0, BUTTON.1), &c.white(0.95)?);
+                }
+                let ink = if on { RED } else { crate::theme::ink() };
+                tinted(c, glyphs[on as usize], (22.0, BUTTON.1 / 2.0), 19.0, ink, 1.0)?;
+                let area = (37.0, 0.0, BUTTON.0 - 40.0, BUTTON.1);
+                c.text.draw(c.dc, word, style(14.0, 620.0, Align::Left), area, &c.color(ink, 1.0)?)
+            })?;
+        }
+        Ok(())
+    }
+
+    fn draw(&mut self, ui: &Ui) -> Result<()> {
+        if self.form == Form::Expanded {
+            self.draw_keys(ui)?;
+        }
         let long = (now() - self.room.since).max(0);
         let time = match long / 3600 {
             0 => format!("{}:{:02}", long / 60, long % 60),
@@ -326,15 +353,6 @@ impl Voice {
         }
 
         let y = self.foot();
-        let switch = |x: f32, on: bool, glyphs: [&icons::Icon; 2], word: &str| -> Result<()> {
-            c.pill((x, y, BUTTON.0, BUTTON.1), &if on { c.white(0.95)? } else { c.white(0.16)? });
-            let ink = if on { RED } else { crate::theme::ink() };
-            tinted(c, glyphs[on as usize], (x + 22.0, y + BUTTON.1 / 2.0), 19.0, ink, 1.0)?;
-            let area = (x + 37.0, y, BUTTON.0 - 40.0, BUTTON.1);
-            c.text.draw(c.dc, word, style(14.0, 620.0, Align::Left), area, &c.color(ink, 1.0)?)
-        };
-        switch(PAD, room.muted || room.deaf, [&icons::MIC, &icons::MIC_OFF], tr("Mute"))?;
-        switch(DEAFEN_X, room.deaf, [&icons::HEADPHONES, &icons::HEADPHONES_OFF], tr("Deafen"))?;
         if self.sound.is_some() {
             tinted(c, &icons::SPEAKER, (self.loud_x() - 17.0, y + BUTTON.1 / 2.0), 19.0, crate::theme::ink(), 0.6)?;
         }
@@ -393,9 +411,14 @@ impl Activity for Voice {
             return Ok(());
         }
         self.wide_card = col.width;
+        self.from = col.from;
         self.card.resize(ui, (col.width, LIST_Y + ROW * MAX_ROWS as f32 + FOOT))?;
         self.card.visual.SetOffset(ui.v3((col.from, 0.0)))?;
         self.draw(ui)
+    }
+
+    fn bead(&self) -> Option<&Bead> {
+        self.keys.iter().find(|k| k.held())
     }
 
     fn bubble(&self) -> &Layer {
@@ -412,8 +435,7 @@ impl Activity for Voice {
             }
             for (from, deafen) in [(PAD, false), (DEAFEN_X, true)] {
                 if row && (from..=from + BUTTON.0).contains(&x) {
-                    let middle = (left(self.wide_card) + from + 22.0, top + BUTTON.1 / 2.0);
-                    self.ripple.press(ui, middle, 24.0)?;
+                    self.keys[deafen as usize].press_on(ui, (from, top, BUTTON.0, BUTTON.1))?;
                     if let Some(remote) = &self.remote {
                         if deafen { remote.deafen() } else { remote.mute() }
                     }

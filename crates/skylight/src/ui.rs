@@ -66,6 +66,15 @@ impl Ui {
         start(on, what, &s)
     }
 
+    /// For things that answer a finger, which swing a little more.
+    pub fn lively<T: Param<CompositionObject>>(&self, on: T, what: &str, to: Vector3) -> Result<()> {
+        let s = self.c.CreateSpringVector3Animation()?;
+        s.SetPeriod(ms(if self.motion { PERIOD } else { 10 }))?;
+        s.SetDampingRatio(if self.motion { 0.58 } else { 1.0 })?;
+        s.SetFinalValue(&IReference::from(to))?;
+        start(on, what, &s)
+    }
+
     /// Like `spring`, but starting with a speed, in pixels a second.
     pub fn spring_on<T: Param<CompositionObject>>(&self, on: T, what: &str, to: f32, speed: f32) -> Result<()> {
         let s = self.c.CreateSpringScalarAnimation()?;

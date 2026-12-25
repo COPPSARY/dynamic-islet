@@ -1,6 +1,7 @@
 //! The island's body, morphed by compositor springs, and what it is made of.
 
 use crate::island::pull::Bend;
+use crate::lens;
 use crate::render::{blur, path};
 use crate::angel::Angel;
 use crate::ribbon::Ribbon;
@@ -84,6 +85,12 @@ struct Paint {
     tints: Vec<CompositionColorBrush>,
     /// Blurs the picture or what is behind the glass.
     behind: Option<CompositionEffectBrush>,
+    /// What is behind as it is, for the curve along the edge of glass, and the
+    /// light in that curve.
+    clear: Option<CompositionSurfaceBrush>,
+    sheen: Vec<(CompositionColorBrush, f32)>,
+    /// Light on the edge of glass, and how strong it is.
+    glint: Vec<(CompositionColorGradientStop, f32)>,
     /// Outline from top to bottom, and the light from above.
     edge: [CompositionColorGradientStop; 2],
     /// The same around cut corners, where it is as strong all over, except
@@ -472,7 +479,7 @@ impl Shape {
         let stop = |at| c.CreateColorGradientStopWithOffsetAndColor(at, color(WHITE, 0.0));
         let mut paint = Paint {
             back, notch, behind, corner: self.corner,
-            screens: vec![],
+            screens: vec![], clear: None, sheen: vec![], glint: vec![],
             tints: vec![], ears: vec![], shine: vec![], light: vec![], beside: vec![],
             wire: [stop(0.0)?, stop(1.0)?], strokes: vec![], curves: vec![],
             edge: [stop(0.0)?, stop(1.0)?],
@@ -482,6 +489,11 @@ impl Shape {
             angel: if theme.angel { Some(Angel::new(ui, [theme.tint, theme.line])?) } else { None },
             ribbon: if theme.ribbon { Some(Ribbon::new(ui, notch, theme.line)?) } else { None },
         };
+        // Cut corners have edges like cut glass, without a curve.
+        let curved = self.corner == Corner::Round;
+        if let (Under::Screen(image), true) = (under, curved) {
+            paint.clear = lens::rings().next().map(|_| image.clone());
+        }
         let put = self.skin.Children()?;
         let fill = c.CreateContainerVisual()?;
         fill.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
@@ -509,6 +521,21 @@ impl Shape {
             shape.SetStrokeBrush(&line)?;
             outline.Shapes()?.Append(&shape)?;
             paint.strokes.push(shape);
+            if back == Back::Glass {
+                // The light comes from above on the left, and some goes right through.
+                let light = c.CreateLinearGradientBrush()?;
+                light.SetStartPoint(Vector2 { x: 0.0, y: 0.0 })?;
+                light.SetEndPoint(Vector2 { x: 1.0, y: 1.0 })?;
+                for (at, part) in lens::GLINT {
+                    let stop = stop(at)?;
+                    light.ColorStops()?.Append(&stop)?;
+                    paint.glint.push((stop, part));
+                }
+                let shape = c.CreateSpriteShapeWithGeometry(&rim)?;
+                shape.SetStrokeBrush(&light)?;
+                outline.Shapes()?.Append(&shape)?;
+                paint.strokes.push(shape);
+            }
         } else {
             self.wire(ui, &outline, &line, &mut paint)?;
         }
@@ -563,6 +590,49 @@ impl Shape {
         Ok(paint)
     }
 
+    /// Shows what is behind the glass once for each part of the curve along the
+    /// edge, one inside the other.
+    fn curve(&self, ui: &Ui, put: &VisualCollection, paint: &mut Paint) -> Result<()> {
+        let c = &ui.c;
+        let all = Vector2 { x: 1.0, y: 1.0 };
+        let (Some(clear), Some(blurred)) = (&paint.clear, &paint.behind) else { return Ok(()) };
+        for ring in lens::rings() {
+            let inset = ring.inset(ui.scale);
+            let outline = c.CreateRoundedRectangleGeometry()?;
+            self.follow(ui, &outline, "Size", &format!("Vector2(Max(0, b.Size.X - 2 * {inset}), Max(0, b.Size.Y - 2 * {inset}))"))?;
+            self.follow(ui, &outline, "Offset", &format!("Vector2(p.x - b.Size.X / 2 + {inset}, {inset} - p.up)"))?;
+            let round = format!("Max(0, {ROUND} - {inset})");
+            self.follow(ui, &outline, "CornerRadius", &format!("Vector2({round}, {round})"))?;
+            let holder = c.CreateContainerVisual()?;
+            holder.SetRelativeSizeAdjustment(all)?;
+            holder.SetClip(&c.CreateGeometricClipWithGeometry(&outline)?)?;
+            put.InsertAtTop(&holder)?;
+            let mut show = |brush: &CompositionBrush, much: f32| -> Result<()> {
+                let v = c.CreateSpriteVisual()?;
+                v.SetBrush(brush)?;
+                v.SetOpacity(much)?;
+                self.follow(ui, &v, "CenterPoint", "Vector3(p.x, (b.Size.Y - p.up) / 2, 0)")?;
+                self.follow(ui, &v, "Scale", &ring.zoom(ui.scale))?;
+                holder.Children()?.InsertAtTop(&v)?;
+                paint.screens.push(v);
+                Ok(())
+            };
+            if ring.veil < 1.0 {
+                show(&clear.cast()?, 1.0)?;
+            }
+            if ring.veil > 0.0 {
+                show(&blurred.cast()?, ring.veil)?;
+            }
+            let light = c.CreateSpriteVisual()?;
+            let brush = c.CreateColorBrush()?;
+            light.SetRelativeSizeAdjustment(all)?;
+            light.SetBrush(&brush)?;
+            holder.Children()?.InsertAtTop(&light)?;
+            paint.sheen.push((brush, ring.sheen));
+        }
+        Ok(())
+    }
+
     /// Layers of one part: what is behind, the colour over it, and the light.
     fn stack(&self, ui: &Ui, on: &ContainerVisual, outline: &CompositionGeometry, part: Part, paint: &mut Paint) -> Result<()> {
         let c = &ui.c;
@@ -612,7 +682,12 @@ impl Shape {
                 );
                 self.follow(ui, &v, "Offset", &at)?;
             }
-            put.InsertAtTop(&v)?;
+            if part == Part::Body && paint.clear.is_some() {
+                // It would cover this one.
+                self.curve(ui, &put, paint)?;
+            } else {
+                put.InsertAtTop(&v)?;
+            }
             let v = c.CreateSpriteVisual()?;
             v.SetRelativeSizeAdjustment(all)?;
             v.SetBrush(&tint)?;
@@ -737,6 +812,14 @@ impl Paint {
         let top = if self.camera.is_some() { 0.0 } else { edge };
         let line = rgb(theme.line);
         self.edge[0].SetColor(color(line, top))?;
+        // On a camera it would begin with a hard end.
+        let lit = if self.camera.is_some() { 0.0 } else { edge };
+        for (stop, part) in &self.glint {
+            stop.SetColor(color(line, lit * part))?;
+        }
+        for (brush, part) in &self.sheen {
+            brush.SetColor(color(line, theme.shine as f32 / 100.0 * part))?;
+        }
         self.edge[1].SetColor(color(line, edge * if self.back == Back::Solid { 1.0 } else { 0.4 }))?;
         self.wire[0].SetColor(color(line, top))?;
         self.wire[1].SetColor(color(line, edge))?;
