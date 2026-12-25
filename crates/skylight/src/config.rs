@@ -1188,7 +1188,7 @@ fn values(text: &str) -> std::collections::HashMap<&str, &str> {
 
 fn valid_value(key: &str, value: &str) -> bool {
     const BOOLS: &[&str] = &[
-        "theme_snow", "theme_tree", "notch", "notch_split", "split_long", "settings_black", "show_in_fullscreen", "stretchy", "swipe_moves_one",
+        "theme_snow", "theme_tree", "notch", "notch_split", "split_long", "show_in_fullscreen", "stretchy", "swipe_moves_one",
         "top_edge", "alerts_while_hidden", "power_alerts", "bluetooth_alerts", "hide_when_idle", "wide", "lyrics", "lyrics_beside",
         "replies", "private", "connect_ai_tool", "logged_ai_tool", "third_ai_tool", "third_ai_tool_commands", "usage",
         "start_with_windows", "usage_percent", "calls", "voice_chat_offered", "pause_music_on_break", "focus_on_island",
@@ -1204,7 +1204,7 @@ fn valid_value(key: &str, value: &str) -> bool {
         "theme_kit" => value.is_empty() || Kit::ALL.into_iter().any(|kit| kit_name(kit) == value),
         "auto_hide" => matches!(value, "off" | "apps" | "always"),
         "animations" => matches!(value, "windows" | "on" | "off"),
-        "low_battery" | "pet_minutes" | "focus_minutes" | "break_minutes" => value.parse::<u32>().is_ok(),
+        "low_battery" | "settings_black" | "pet_minutes" | "focus_minutes" | "break_minutes" => value.parse::<u32>().is_ok(),
         "memory" => matches!(value, "off" | "open" | "bar"),
         "pet" => matches!(value, "no" | "off") || Animal::named(value).is_some(),
         "language" => matches!(value, "system" | "english" | "chinese"),

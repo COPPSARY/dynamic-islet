@@ -41,6 +41,12 @@ pub(super) const SECTIONS: [Section; 7] = [
     },
 ];
 
+/// Everything a section or a tab is called.
+#[cfg(test)]
+pub fn names() -> impl std::iter::Iterator<Item = &'static str> {
+    SECTIONS.iter().flat_map(|s| std::iter::once(s.name).chain(s.tabs.iter().map(|t| t.1)))
+}
+
 /// The section that a page is in. The studio is reached from the themes.
 pub(super) fn section(page: Page) -> usize {
     let page = if matches!(page, Page::Studio | Page::Editor) { Page::Look } else { page };

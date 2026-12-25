@@ -576,7 +576,7 @@ impl Loop {
             }
             Event::ButtonPress(e) if e.event == window && e.detail == 1 => with(|a| {
                 let s = a.ui.scale;
-                a.adjust(|settings, _| Ok(settings.down(f32::from(e.event_x) / s, f32::from(e.event_y) / s)))
+                a.adjust(|settings, ui| settings.down(ui, f32::from(e.event_x) / s, f32::from(e.event_y) / s))
             }),
             Event::ButtonPress(e) if e.event == window && matches!(e.detail, 4 | 5) => {
                 let delta = if e.detail == 4 { 120.0 } else { -120.0 };
@@ -584,7 +584,7 @@ impl Loop {
             }
             Event::ButtonRelease(e) if e.event == window && e.detail == 1 => with(|a| {
                 let x = f32::from(e.event_x) / a.ui.scale;
-                a.adjust(|s, _| Ok(s.up(x)))
+                a.adjust(|s, ui| s.up(ui, x))
             }),
             Event::LeaveNotify(e) if e.event == window && e.mode == NotifyMode::NORMAL => {
                 with(|a| a.adjust(|s, ui| s.left(ui).map(|_| None)))

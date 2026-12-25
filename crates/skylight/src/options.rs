@@ -584,14 +584,12 @@ impl App {
                 if let Some(trouble) = &trouble {
                     items.push(plain(tr("Changes were not saved"), trouble));
                 }
-                items.push(plain(tr("Plugins are programs made by others"), tr("They can do all that you can. Only turn on those you trust")));
-                items.push(Item::Head(tr("Your plugins")));
                 let all = plugins::list();
-                if all.is_empty() {
-                    items.push(plain(tr("None yet"), tr("Browse those made by others, or put your own in the plugins folder")));
+                if !all.is_empty() {
+                    items.extend(all.into_iter().map(|p| Item::Plugin(Box::new(p))));
+                    items.push(Item::Head(""));
                 }
-                items.extend(all.into_iter().map(|p| Item::Plugin(Box::new(p))));
-                items.push(Item::Head(""));
+                items.push(Item::Row(Row::new(tr("Browse plugins"), End::More, Pick::Page(Page::Store))));
                 items.push(Item::Row(Row::new(tr("Open the plugins folder"), End::More, Pick::PluginFolder)));
                 if store::any() {
                     items.push(Item::Head(tr("Updates")));
@@ -600,14 +598,13 @@ impl App {
                         items.push(on(tr("Install them by themselves"), c.plugin_auto, Pick::PluginAuto, tr("Not when they run or need something else than before")));
                     }
                 }
+                items.push(Item::Hint(tr("Plugins are made by others and can do all that you can. Only turn on those you trust").into()));
             }
             Page::Store => {
                 let plain = |label: &str, note: &str| Item::Row(Row { label: label.into(), note: note.into(), end: End::Nothing, pick: None });
                 if let Some(trouble) = &trouble {
                     items.push(plain(tr("Changes were not saved"), trouble));
                 }
-                items.push(plain(tr("Someone from Skylight looked at each version here"), tr("They can miss things, and plugins can do all that you can. Only install those you trust")));
-                items.push(Item::Head(""));
                 let (stage, all) = store::offers();
                 match stage {
                     store::Stage::Reading => items.push(plain(tr("Reading the list\u{2026}"), "")),
@@ -619,6 +616,7 @@ impl App {
                 }
                 items.push(Item::Head(""));
                 items.push(Item::Row(Row::new(tr("Add your own to this list"), End::More, Pick::PluginSite(store::HOME.into()))));
+                items.push(Item::Hint(tr("Someone from Skylight looked at each version here, but can miss things. Only install those you trust").into()));
             }
             Page::Bar => {
                 // Split round a camera, it is always the wide bar.

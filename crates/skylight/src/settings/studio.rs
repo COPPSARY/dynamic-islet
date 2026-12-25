@@ -64,7 +64,7 @@ impl Settings {
 
     pub(super) fn draw_studio_bar(&self, c: &Canvas, back: Page, action: Option<&(&'static str, Pick)>, y: f32) -> Result<()> {
         let back_area = (X + 6.0, y + 7.0, 82.0, 30.0);
-        let over_back = self.at.is_some_and(|at| inside(back_area, at));
+        let over_back = self.spot().is_some_and(|at| inside(back_area, at));
         let ink = if over_back { 1.0 } else { 0.72 };
         icon(c, &icons::BACK, (back_area.0 + 10.0, back_area.1 + 15.0), 15.0, ink)?;
         let back_label = if back == Page::Studio { tr("Library") } else { tr("Themes") };
@@ -72,7 +72,7 @@ impl Settings {
         if let Some((label, _)) = action {
             let w = wide(label);
             let area = (X + W - INSET - w, y + 6.0, w, 32.0);
-            let over = self.at.is_some_and(|at| inside(area, at));
+            let over = self.spot().is_some_and(|at| inside(area, at));
             c.pill(area, &c.color(if over { (0.2, 0.61, 1.0) } else { BLUE }, 1.0)?);
             c.text.draw(c.dc, label, style(13.5, 620.0, Align::Center), area, &c.white(1.0)?)?;
         }
@@ -118,7 +118,7 @@ impl Settings {
         c.text.draw(c.dc, &sub, style(12.0, 480.0, Align::Left), (text_x, y + 36.0, 190.0, 18.0), &c.white(if active { 0.78 } else { 0.52 })?)?;
 
         for (area, _, label, is_delete) in custom_row_buttons(theme, active, y) {
-            let over = self.at.is_some_and(|at| inside(area, at));
+            let over = self.spot().is_some_and(|at| inside(area, at));
             if is_delete {
                 c.card(area, 7.0, &c.color(if over { RED_600 } else { RED_400 }, if over { 0.95 } else { 0.18 })?);
                 tinted(c, &icons::TRASH, (area.0 + area.2 / 2.0, area.1 + area.3 / 2.0), 14.0, if over { (1.0, 1.0, 1.0) } else { RED_400 }, 1.0)?;
@@ -241,7 +241,7 @@ impl Settings {
         }
 
         let btn = (X + W - INSET - 84.0, y + 12.0, 84.0, 30.0);
-        let over = self.at.is_some_and(|at| inside(btn, at));
+        let over = self.spot().is_some_and(|at| inside(btn, at));
         c.card(btn, 8.0, &if editing.is_some() { c.color(BLUE, 0.9)? } else { c.white(if over { 0.2 } else { 0.12 })? });
         c.text.draw(c.dc, if editing.is_some() { tr("Editing") } else { tr("Rename") }, style(13.0, 580.0, Align::Center), btn, &c.white(1.0)?)?;
         Ok(())

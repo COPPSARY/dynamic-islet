@@ -118,7 +118,7 @@ impl Settings {
 
             // Top-right red delete icon (user-created themes only).
             let del = delete_icon_area(area);
-            let hover_del = self.at.is_some_and(|at| inside(del, at));
+            let hover_del = self.spot().is_some_and(|at| inside(del, at));
             let del_bg = if hover_del { RED_600 } else { (0.08, 0.08, 0.1) };
             c.disc((del.0 + del.2 / 2.0, del.1 + del.3 / 2.0), del.2 / 2.0, &c.color(del_bg, if hover_del { 0.95 } else { 0.72 })?);
             let trash_color = if hover_del { (1.0, 1.0, 1.0) } else { RED_400 };
@@ -131,7 +131,7 @@ impl Settings {
         // Special Custom tile — ALWAYS LAST.
         let last = PRESETS.len() + custom.len();
         let area = theme_tile_area(y, last);
-        let over = self.at.is_some_and(|at| inside((area.0, area.1, area.2, TILE.1), at));
+        let over = self.spot().is_some_and(|at| inside((area.0, area.1, area.2, TILE.1), at));
         c.card(area, 10.0, &c.white(if over { 0.14 } else { 0.08 })?);
         c.frame(area, 10.0, 1.2, &c.white(if over { 0.35 } else { 0.18 })?);
         tinted(c, &icons::PLUS, (area.0 + area.2 / 2.0, area.1 + area.3 / 2.0), 22.0, (1.0, 1.0, 1.0), if over { 1.0 } else { 0.75 })?;

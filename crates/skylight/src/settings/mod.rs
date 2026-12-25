@@ -21,18 +21,24 @@ use crate::views::guide::{Guide, SIZE as ART};
 use crate::views::menu::{End, Page, Pick, Row, Slide, Which};
 use crate::views::pet::dot;
 use crate::views::parts::{self, icon, tinted};
+use crate::views::touch::{run1, run3, Bead, Thumb};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::time::{Duration, Instant};
-use windows::core::Result;
-use windows::UI::Composition::ContainerVisual;
+use windows::core::{Interface, Result};
+use windows::Foundation::Numerics::Vector3;
+use windows::UI::Composition::{ContainerVisual, Visual};
 
 mod draw;
 mod glass;
+mod live;
 mod map;
+#[cfg(test)]
+pub use map::names;
 mod studio;
 mod themes;
 use glass::Glass;
+use live::*;
 use map::*;
 use studio::*;
 use themes::*;
@@ -100,7 +106,7 @@ const GUIDE: f32 = 500.0;
 const LINK: f32 = 68.0;
 /// The logo of a plugin, and the switch beside it.
 const BADGE: f32 = 38.0;
-const SWITCH: (f32, f32) = (42.0, 25.0);
+const SWITCH: (f32, f32) = (46.0, 26.0);
 /// A click this soon after the page turned by itself was meant for the page
 /// before. Coming back to the window turns it, often with that same click.
 const SETTLE: Duration = Duration::from_millis(350);
@@ -145,8 +151,8 @@ pub enum Item {
     Link { label: String, note: String, good: Option<bool>, button: Button },
     /// A plugin: what it says about itself, its command, and its switch.
     Plugin(Box<Listed>),
-    /// The way back to the page before.
-    Back(Pick),
+    /// A line of plain text that explains something.
+    Hint(String),
     /// One step of the guide. It has the page to itself.
     Guide(Box<Shown>),
 }
@@ -160,7 +166,7 @@ impl Item {
             Self::Choice { note, .. } if !note.is_empty() => 58.0,
             Self::Link { .. } => LINK,
             Self::Plugin(p) => if p.about.text.is_empty() { 66.0 } else { 85.0 },
-            Self::Back(_) => 30.0,
+            Self::Hint(_) => 34.0,
             Self::Guide(_) => GUIDE,
             Self::Themes { custom, .. } => {
                 let total = PRESETS.len() + custom.len() + 1;
@@ -174,6 +180,15 @@ impl Item {
             Self::Pets(_) => INSET * 2.0 + (PET.1 + 10.0) * (Animal::ALL.len() + 1).div_ceil(PETS) as f32 + 12.0,
             _ => 46.0,
         }
+    }
+}
+
+/// Whether all of a row does something, and lights up for it.
+fn presses(item: &Item) -> bool {
+    match item {
+        Item::Row(row) => row.pick.is_some(),
+        Item::Plugin(p) => p.command.is_some(),
+        _ => false,
     }
 }
 
@@ -232,7 +247,6 @@ fn buttons(item: &Item, y: f32) -> Vec<(Area, Pick)> {
             let turn = p.command.clone().map(|c| ((X, y, W, item.height()), Pick::Plugin(p.id.clone(), c)));
             act.into_iter().chain(site).chain(turn).collect()
         }
-        Item::Back(to) => vec![((X - 8.0, y - 6.0, 76.0, 30.0), to.clone())],
         Item::Guide(s) => {
             let back = s.step.before().map_or(Pick::Unguide, Pick::Guide);
             let (main, other) = under(s, y);
@@ -292,7 +306,6 @@ fn parts(options: &[&str]) -> Vec<f32> {
 
 pub struct Settings {
     pub frame: Frame,
-    root: ContainerVisual,
     pub page: Page,
     /// The tab that was open last in each section.
     last: [Page; SECTIONS.len()],
@@ -309,7 +322,25 @@ pub struct Settings {
     glass: Glass,
     /// What is behind the window, as last seen.
     seen: Option<Box<Shot>>,
-    layer: Layer,
+    /// The page, which scrolls: what is below its text, the text, and what is above.
+    sheet: ContainerVisual,
+    under: ContainerVisual,
+    text: Layer,
+    over: ContainerVisual,
+    live: Live,
+    /// Glass on what is pressed, and a light on the row below the pointer.
+    bead: Bead,
+    wash: Layer,
+    /// The side and the title, with the thumbs below them.
+    head: Layer,
+    thumbs: [Thumb; 2],
+    /// Asks before a theme is deleted, over all else.
+    ask: Layer,
+    /// Height of the page as it was drawn last.
+    tall: f32,
+    /// Where the light is, and whether the question was drawn.
+    washed: Option<Area>,
+    asked: bool,
     /// The moving drawing of a step, only while it is seen.
     art: Option<Guide>,
     /// The page turned without a click.
@@ -334,18 +365,40 @@ pub struct Settings {
 
 impl Settings {
     pub fn open(ui: &Ui, proc: Proc, black: f32) -> Result<Self> {
-        let layer = ui.layer(SIZE, |_| Ok(()))?;
-        layer.look(ui, 1.0, 0.0, 1.0, 1)?;
         let root = ui.c.CreateContainerVisual()?;
         root.SetSize(ui.v2(SIZE))?;
         let glass = Glass::new(ui, SIZE, black)?;
         root.Children()?.InsertAtTop(&glass.root)?;
-        root.Children()?.InsertAtTop(&layer.visual)?;
+        let plain = |put: &ContainerVisual| -> Result<ContainerVisual> {
+            let v = ui.c.CreateContainerVisual()?;
+            v.SetSize(ui.v2(SIZE))?;
+            put.Children()?.InsertAtTop(&v)?;
+            Ok(v)
+        };
+        let drawn = |put: &ContainerVisual, size| -> Result<Layer> {
+            let layer = ui.layer(size, |_| Ok(()))?;
+            layer.look(ui, 1.0, 0.0, 1.0, 1)?;
+            put.Children()?.InsertAtTop(&layer.visual)?;
+            Ok(layer)
+        };
+        let window = plain(&root)?;
+        // What scrolled under the title is cut off.
+        let edge = |v: f32| v * ui.scale;
+        window.SetClip(&ui.c.CreateInsetClipWithInsets(edge(SIDE), edge(HEAD_Y - 14.0), 0.0, edge(1.0))?)?;
+        let sheet = plain(&window)?;
+        let (under, wash) = (plain(&sheet)?, drawn(&sheet, (W - 10.0, 10.0))?);
+        wash.look(ui, 0.0, 0.0, 1.0, 1)?;
+        let bead = Bead::new(ui, &plain(&sheet)?)?;
+        let text = drawn(&sheet, SIZE)?;
+        let over = plain(&sheet)?;
+        let below = plain(&root)?;
+        let thumbs = [Thumb::new(ui, &below)?, Thumb::new(ui, &below)?];
+        let (head, ask) = (drawn(&root, SIZE)?, drawn(&root, SIZE)?);
         let frame = Frame::open(ui, proc, SIZE, glass::ROUND, &root)?;
         let tile = |piece| picture::cut(piece, (TILE.1 - 24.0) / TILE.0, 10.0 / TILE.0);
         Ok(Self {
-            frame, root, glass, seen: None, page: Page::Look, last: std::array::from_fn(|i| SECTIONS[i].tabs[0].0), title: "", items: vec![], theme: Theme::default(), scroll: 0.0,
-            at: None, held: None, listening: None, trouble: None, layer, art: None, turned: None,
+            frame, glass, seen: None, page: Page::Look, last: std::array::from_fn(|i| SECTIONS[i].tabs[0].0), title: "", items: vec![], theme: Theme::default(), scroll: 0.0,
+            at: None, held: None, listening: None, trouble: None, sheet, under, text, over, live: Live::default(), bead, wash, head, thumbs, ask, tall: SIZE.1, washed: None, asked: false, art: None, turned: None,
             samples: Kit::ALL.map(|kit| picture::sample(kit).map(tile)),
             sky: picture::sky().map(tile),
             custom_thumbs: HashMap::new(),
@@ -445,7 +498,8 @@ impl Settings {
     }
 
     pub fn fill(&mut self, ui: &Ui, page: Page, items: Vec<Item>, theme: &Theme) -> Result<()> {
-        if page != self.page {
+        let turned = page != self.page;
+        if turned {
             self.scroll = 0.0;
             self.held = None;
             self.listening = None;
@@ -465,6 +519,15 @@ impl Settings {
         self.theme = theme.clone();
         self.scroll = self.scroll.min(self.longest());
         self.illustrate(ui)?;
+        self.go(ui, 0)?;
+        if turned && ui.motion {
+            // The page comes in from a little below.
+            let to = ui.v3((0.0, -self.scroll));
+            let from = Vector3 { y: to.y + 14.0 * ui.scale, ..to };
+            let sheet: Visual = self.sheet.cast()?;
+            run3(ui, &sheet, "Offset", &[(0.0, from), (1.0, to)], 300)?;
+            run1(ui, &sheet, "Opacity", &[(0.0, 0.0), (1.0, 1.0)], 200)?;
+        }
         self.draw(ui)
     }
 
@@ -475,7 +538,7 @@ impl Settings {
 
     fn sketch(&mut self, ui: &Ui) -> Result<()> {
         let step = self.items.iter().find_map(|i| if let Item::Guide(s) = i { Some(s.step) } else { None });
-        let put = self.root.Children()?;
+        let put = self.sheet.Children()?;
         if self.art.as_ref().map(|a| a.step) != step {
             if let Some(old) = self.art.take() {
                 put.Remove(&old.root)?;
@@ -511,9 +574,24 @@ impl Settings {
         (HEAD_Y + all + PAD - SIZE.1).max(0.0)
     }
 
-    /// Items with the space each takes from top to bottom.
+    /// Moves the page to where it is scrolled to, in this many milliseconds.
+    fn go(&self, ui: &Ui, time: u64) -> Result<()> {
+        let to = ui.v3((0.0, -self.scroll));
+        if time > 0 && ui.motion {
+            return run3(ui, &self.sheet.cast()?, "Offset", &[(1.0, to)], time);
+        }
+        self.sheet.StopAnimation(&"Offset".into())?;
+        self.sheet.SetOffset(to)
+    }
+
+    /// Where the pointer is on the page, which may be scrolled.
+    fn spot(&self) -> Option<(f32, f32)> {
+        self.at.filter(|at| at.0 >= SIDE && at.1 >= HEAD_Y - 14.0).map(|at| (at.0, at.1 + self.scroll))
+    }
+
+    /// Items with the space each takes from top to bottom, before any scrolling.
     fn placed(&self) -> impl Iterator<Item = (usize, &Item, Range<f32>)> {
-        let mut y = HEAD_Y - self.scroll;
+        let mut y = HEAD_Y;
         self.items.iter().enumerate().map(move |(i, item)| {
             let from = y;
             y += item.height();
@@ -527,42 +605,93 @@ impl Settings {
             return Ok(());
         }
         self.scroll = to;
-        self.illustrate(ui)?;
-        self.draw(ui)
+        // The notch of a wheel is a long way, a finger on a touchpad moves a little at a time.
+        self.go(ui, if delta.abs() >= 60.0 { 170 } else { 0 })?;
+        self.point(ui)
     }
 
     pub fn left(&mut self, ui: &Ui) -> Result<()> {
-        if self.at.take().is_some() { self.draw(ui) } else { Ok(()) }
+        let was = self.lit();
+        self.at = None;
+        self.point(ui)?;
+        if self.lit() != was { self.draw(ui) } else { Ok(()) }
     }
 
     pub fn moved(&mut self, ui: &Ui, x: f32, y: f32) -> Result<Option<Pick>> {
         let was = self.lit();
         self.at = Some((x, y));
         if let Some(i) = self.held {
+            if let Item::Choice { .. } = &self.items[i] {
+                self.live.drag(ui, &self.items[i], x)?;
+                return Ok(self.nearest(i, x));
+            }
             return Ok(self.slide(i, x, false));
         }
-        // Drawing the whole window costs on a Mac, and most moves change
-        // nothing.
-        if !cfg!(target_os = "macos") || self.lit() != was {
+        self.bead.follow(ui, (x, y + self.scroll))?;
+        self.point(ui)?;
+        // Only what changed its look has to be drawn again.
+        if self.lit() != was {
             self.draw(ui)?;
         }
         Ok(None)
     }
 
-    /// What the pointer lights up: a section, a tab, a row, or a button in it.
-    fn lit(&self) -> (Option<usize>, Option<usize>, Option<usize>, Option<usize>) {
-        let Some((x, y)) = self.at else { return (None, None, None, None) };
-        let section = beside(x, y);
-        let tab = tab_areas(self.page).into_iter().position(|a| inside(a, (x, y)));
-        let over = self.held.is_none() && y > HEAD_Y - 14.0 && (X..X + W).contains(&x);
-        let row = over.then(|| self.placed().find(|(_, _, r)| r.contains(&y)).map(|p| p.0)).flatten();
-        let button = self.placed().find_map(|(_, i, r)| buttons(i, r.start).iter().position(|b| inside(b.0, (x, y))));
-        (section, tab, row, button)
+    /// Puts the light on the row below the pointer.
+    fn point(&mut self, ui: &Ui) -> Result<()> {
+        let row = self.spot().filter(|at| self.held.is_none() && self.delete_modal.is_none() && (X..X + W).contains(&at.0)).and_then(|at| {
+            self.placed().find(|(_, _, r)| r.contains(&at.1)).filter(|(_, i, _)| presses(i)).map(|(_, _, r)| r)
+        });
+        let area = row.map(|r| (X + 5.0, r.start + 3.0, W - 10.0, r.end - r.start - 6.0));
+        if area == self.washed {
+            return Ok(());
+        }
+        if let Some((x, y, w, h)) = area {
+            if self.washed.is_none_or(|b| b.3 != h) {
+                self.wash.resize(ui, (w, h))?;
+                self.wash.redraw(ui, |c| { c.card((0.0, 0.0, w, h), 9.0, &c.white(0.07)?); Ok(()) })?;
+            }
+            self.wash.visual.SetOffset(ui.v3((x, y)))?;
+        }
+        self.washed = area;
+        ui.ease(&self.wash.visual, "Opacity", if area.is_some() { 1.0 } else { 0.0 }, if ui.motion { 110 } else { 1 })
     }
 
-    pub fn up(&mut self, x: f32) -> Option<Pick> {
-        let i = self.held.take()?;
-        self.slide(i, x, true)
+    /// The option of a choice that is closest to the finger, if it is another one.
+    fn nearest(&self, i: usize, x: f32) -> Option<Pick> {
+        let Item::Choice { options, at, what, .. } = &self.items[i] else { return None };
+        let areas = choice_areas(options, 0.0);
+        let n = areas.iter().position(|a| x < a.0 + a.2).unwrap_or(areas.len() - 1);
+        (*at != Some(n)).then_some(Pick::Choose(*what, n))
+    }
+
+    /// What looks different below the pointer: a section, a tab, a button or a
+    /// tile on the page, or anything over it.
+    fn lit(&self) -> (Option<usize>, Option<usize>, Option<(usize, usize)>, bool) {
+        let Some((x, y)) = self.at else { return (None, None, None, false) };
+        let section = beside(x, y);
+        let tab = tab_areas(self.page).into_iter().position(|a| inside(a, (x, y)));
+        let on = self.spot().and_then(|at| {
+            self.placed().find(|(_, _, r)| r.contains(&at.1)).and_then(|(n, item, r)| {
+                let mut areas: Vec<Area> = buttons(item, r.start).into_iter().map(|b| b.0).collect();
+                if let Item::Themes { custom, .. } = item {
+                    for i in 0..PRESETS.len() + custom.len() + 1 {
+                        let tile = theme_tile_area(r.start, i);
+                        areas.extend([delete_icon_area(tile), tile]);
+                    }
+                }
+                let key = matches!(item, Item::Key { .. }).then_some((n, usize::MAX));
+                areas.iter().position(|a| inside(*a, at)).map(|i| (n, i)).or(key)
+            })
+        });
+        let modal = self.delete_modal.is_some() && [modal_layout().1, modal_layout().2].iter().any(|a| inside(*a, (x, y)));
+        (section, tab, on, inside(CLOSE, (x, y)) || modal)
+    }
+
+    pub fn up(&mut self, ui: &Ui, x: f32) -> Result<Option<Pick>> {
+        self.bead.let_go(ui)?;
+        let Some(i) = self.held.take() else { return Ok(None) };
+        self.live.hold(ui, &self.items[i], false)?;
+        Ok(self.slide(i, x, true))
     }
 
     fn slide(&mut self, i: usize, x: f32, done: bool) -> Option<Pick> {
@@ -572,7 +701,31 @@ impl Settings {
         Some(Pick::Slide(*what, *at, done))
     }
 
-    pub fn down(&mut self, x: f32, y: f32) -> Option<Pick> {
+    pub fn down(&mut self, ui: &Ui, x: f32, y: f32) -> Result<Option<Pick>> {
+        let pick = self.hit(x, y);
+        if let Some(i) = self.held {
+            self.live.hold(ui, &self.items[i], true)?;
+            self.point(ui)?;
+        } else if pick.is_some() {
+            self.press(ui)?;
+        }
+        Ok(pick)
+    }
+
+    /// Glass on the button or the row below the pointer.
+    fn press(&self, ui: &Ui) -> Result<()> {
+        let Some(at) = self.spot() else { return Ok(()) };
+        let Some((_, item, r)) = self.placed().find(|(_, _, r)| r.contains(&at.1)) else { return Ok(()) };
+        // A plugin is a button as a whole, below those on it.
+        let button = buttons(item, r.start).into_iter().map(|b| b.0).find(|a| inside(*a, at));
+        let row = presses(item).then_some((X + 5.0, r.start + 3.0, W - 10.0, r.end - r.start - 6.0));
+        match button.filter(|a| a.2 < W).or(row) {
+            Some(area) => self.bead.press_on(ui, area),
+            None => Ok(()),
+        }
+    }
+
+    fn hit(&mut self, x: f32, y: f32) -> Option<Pick> {
         self.at = Some((x, y));
         self.trouble = None;
         if let Some((id, _)) = self.delete_modal.clone() {
@@ -594,12 +747,13 @@ impl Settings {
         if self.listening.take().is_some() {
             return Some(Pick::Quiet);
         }
+        let page = y + self.scroll;
         if let Some((target, name)) = self.rename_edit.take() {
             let save_hit = self.placed().find_map(|(_, item, r)| {
                 if let Item::StudioBar { action: Some((_, Pick::SaveCustom)), .. } = item {
                     buttons(item, r.start)
                         .into_iter()
-                        .find(|(area, pick)| *pick == Pick::SaveCustom && inside(*area, (x, y)))
+                        .find(|(area, pick)| *pick == Pick::SaveCustom && inside(*area, (x, page)))
                         .map(|_| Pick::SaveCustom)
                 } else {
                     None
@@ -625,10 +779,11 @@ impl Settings {
         if y < HEAD_Y - 12.0 || !(X..X + W).contains(&x) {
             return None;
         }
+        let y = page;
         let (i, from) = self.placed().find(|(_, _, r)| r.contains(&y)).map(|(i, _, r)| (i, r.start))?;
         match &self.items[i] {
             Item::Row(row) => row.pick.clone(),
-            item @ (Item::Link { .. } | Item::Plugin(_) | Item::Back(_) | Item::Guide(_) | Item::StudioBar { .. } | Item::CustomRow { .. } | Item::RenameField { .. } | Item::Shapes { .. }) => {
+            item @ (Item::Link { .. } | Item::Plugin(_) | Item::Guide(_) | Item::StudioBar { .. } | Item::CustomRow { .. } | Item::RenameField { .. } | Item::Shapes { .. }) => {
                 buttons(item, from).into_iter().find(|b| inside(b.0, (x, y))).map(|b| b.1)
             }
             Item::Slide { .. } if x >= X + W - INSET - SLIDER - 12.0 => {
@@ -636,15 +791,10 @@ impl Settings {
                 self.slide(i, x, false)
             }
             Item::Choice { options, what, .. } => {
-                let widths = parts(options);
-                let mut left = X + W - INSET - widths.iter().sum::<f32>();
-                for (n, w) in widths.iter().enumerate() {
-                    if (left..left + w).contains(&x) {
-                        return Some(Pick::Choose(*what, n));
-                    }
-                    left += w;
-                }
-                None
+                let n = choice_areas(options, 0.0).iter().position(|a| (a.0..a.0 + a.2).contains(&x))?;
+                let pick = Pick::Choose(*what, n);
+                self.held = Some(i);
+                Some(pick)
             }
             Item::Themes { custom, .. } => {
                 let total = PRESETS.len() + custom.len() + 1;
@@ -781,22 +931,44 @@ impl Settings {
         Some(Pick::Key(which, all.join("+")))
     }
 
-    fn draw(&self, ui: &Ui) -> Result<()> {
-        theme::in_the_dark(|| self.paint(ui))
+    fn draw(&mut self, ui: &Ui) -> Result<()> {
+        theme::in_the_dark(|| self.paint(ui))?;
+        self.settle(ui)
     }
 
-    fn paint(&self, ui: &Ui) -> Result<()> {
-        self.layer.redraw(ui, |c| {
-            c.within((SIDE, HEAD_Y - 14.0, SIZE.0 - SIDE, SIZE.1), |c| self.draw_items(ui, c))?;
+    fn paint(&mut self, ui: &Ui) -> Result<()> {
+        // No picture can be larger than this.
+        let tall = (HEAD_Y + self.items.iter().map(Item::height).sum::<f32>() + PAD).clamp(SIZE.1, 16000.0 / ui.scale);
+        if tall != self.tall {
+            self.text.resize(ui, (SIZE.0, tall))?;
+            self.tall = tall;
+        }
+        self.text.redraw(ui, |c| self.draw_items(ui, c))?;
+        self.head.redraw(ui, |c| {
             c.text.draw(c.dc, self.title, style(22.0, 700.0, Align::Left), (X, 18.0, W, 30.0), &c.white(1.0)?)?;
             self.draw_tabs(c)?;
             self.draw_side(c)?;
-            self.draw_close(c)?;
-            if self.delete_modal.is_some() {
-                self.draw_delete_modal(c)?;
-            }
-            Ok(())
-        })
+            self.draw_close(c)
+        })?;
+        if self.delete_modal.is_some() || self.asked {
+            self.asked = self.delete_modal.is_some();
+            self.ask.redraw(ui, |c| if self.delete_modal.is_some() { self.draw_delete_modal(c) } else { Ok(()) })?;
+        }
+        Ok(())
+    }
+
+    /// Sends what moves by itself to where it belongs now.
+    fn settle(&mut self, ui: &Ui) -> Result<()> {
+        let mut live = std::mem::take(&mut self.live);
+        let items: Vec<_> = self.placed().collect();
+        let done = live.sync(ui, (&self.under, &self.over), &items, self.held);
+        drop(items);
+        self.live = live;
+        done?;
+        let at = SIDE_Y + section(self.page) as f32 * TAB;
+        self.thumbs[0].go(ui, Some((10.0, at + 3.0, SIDE - 20.0, TAB - 6.0)))?;
+        let tab = tabs(self.page).iter().position(|t| t.0 == self.page).map(|i| within(tab_areas(self.page)[i], 2.0));
+        self.thumbs[1].go(ui, tab)
     }
 
 }

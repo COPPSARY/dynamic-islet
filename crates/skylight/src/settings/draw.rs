@@ -6,12 +6,9 @@ impl Settings {
     pub(super) fn draw_tabs(&self, c: &Canvas) -> Result<()> {
         let areas = tab_areas(self.page);
         let (Some(first), Some(last)) = (areas.first(), areas.last()) else { return Ok(()) };
-        c.pill((first.0, first.1, last.0 + last.2 - first.0, first.3), &c.white(0.09)?);
+        c.card((first.0, first.1, last.0 + last.2 - first.0, first.3), 14.0, &c.white(0.09)?);
         for (area, (page, name)) in areas.iter().zip(tabs(self.page)) {
             let here = *page == self.page;
-            if here {
-                c.pill((area.0 + 2.0, area.1 + 2.0, area.2 - 4.0, area.3 - 4.0), &c.white(0.22)?);
-            }
             let over = self.at.is_some_and(|at| inside(*area, at));
             let ink = c.white(if here { 1.0 } else if over { 0.85 } else { 0.65 })?;
             c.text.draw(c.dc, tr(name), style(13.5, 580.0, Align::Center), *area, &ink)?;
@@ -35,8 +32,8 @@ impl Settings {
             let y = SIDE_Y + i as f32 * TAB;
             let over = self.at.is_some_and(|(x, at)| x < SIDE && (y..y + TAB).contains(&at));
             let here = i == section(self.page);
-            if here || over {
-                c.card((10.0, y + 2.0, SIDE - 20.0, TAB - 4.0), 9.0, &c.white(if here { 0.14 } else { 0.06 })?);
+            if over && !here {
+                c.card((10.0, y + 3.0, SIDE - 20.0, TAB - 6.0), 13.0, &c.white(0.06)?);
             }
             c.card((19.0, y + TAB / 2.0 - 12.0, 24.0, 24.0), 7.0, &c.color(s.tint, 1.0)?);
             icon(c, s.icon, (31.0, y + TAB / 2.0), 15.0, 1.0)?;
@@ -51,7 +48,7 @@ impl Settings {
         let mut groups = vec![];
         for (_, item, r) in self.placed() {
             match item {
-                Item::Head(_) | Item::Back(_) | Item::Guide(_) => groups.extend(group.take()),
+                Item::Head(_) | Item::Hint(_) | Item::Guide(_) => groups.extend(group.take()),
                 _ => group = Some(group.map_or(r.start, |g| g.start)..r.end),
             }
         }
@@ -60,9 +57,9 @@ impl Settings {
             c.card((X, g.start, W, g.end - g.start), 12.0, &c.white(0.055)?);
         }
         let mut first = true;
-        for (i, item, r) in self.placed() {
+        for (_, item, r) in self.placed() {
             let (y, h) = (r.start, r.end - r.start);
-            if matches!(item, Item::Head(_) | Item::Back(_)) {
+            if matches!(item, Item::Head(_) | Item::Hint(_)) {
                 first = true;
             } else {
                 if !first {
@@ -70,9 +67,7 @@ impl Settings {
                 }
                 first = false;
             }
-            if r.end > 0.0 && y < SIZE.1 {
-                self.draw_item(ui, c, i, item, y, h)?;
-            }
+            self.draw_item(ui, c, item, y, h)?;
         }
         Ok(())
     }
@@ -87,28 +82,27 @@ impl Settings {
         c.text.draw(c.dc, note, style(12.0, 460.0, Align::Left), (X + INSET, top + 21.0, w, 17.0), &c.white(QUIET)?)
     }
 
-    pub(super) fn draw_item(&self, ui: &Ui, c: &Canvas, i: usize, item: &Item, y: f32, h: f32) -> Result<()> {
+    pub(super) fn draw_item(&self, ui: &Ui, c: &Canvas, item: &Item, y: f32, h: f32) -> Result<()> {
         let white = (1.0, 1.0, 1.0);
         let right = X + W - INSET;
         let middle = y + h / 2.0;
         let over = self.held.is_none()
-            && self.at.is_some_and(|(px, py)| py > HEAD_Y - 14.0 && (X..X + W).contains(&px) && (y..y + h).contains(&py));
+            && self.spot().is_some_and(|(px, py)| (X..X + W).contains(&px) && (y..y + h).contains(&py));
         match item {
             Item::Head(title) => {
                 let area = (X + INSET, y + h - 26.0, W, 20.0);
                 c.text.draw(c.dc, title, style(12.5, 600.0, Align::Left), area, &c.white(QUIET)?)
             }
+            Item::Hint(text) => {
+                let how = c.text.fit(text, style(12.5, 480.0, Align::Left), W - INSET * 2.0)?;
+                c.text.draw(c.dc, text, how, (X + INSET, y + 9.0, W - INSET * 2.0, 18.0), &c.white(QUIET)?)
+            }
             Item::Row(row) => {
-                if over && row.pick.is_some() && !matches!(row.end, End::Switch(_)) {
-                    c.card((X + 5.0, y + 3.0, W - 10.0, h - 6.0), 9.0, &c.white(0.06)?);
-                }
                 let ink = if row.pick == Some(Pick::Quit) { RED } else { white };
                 let room = W - INSET * 2.0 - if row.end == End::Nothing { 0.0 } else { 90.0 };
                 self.label(c, &row.label, &row.note, y, h, room, ink, if row.pick.is_some() { 1.0 } else { 0.5 })?;
                 match row.end {
-                    End::Switch(on) => {
-                        draw_switch(c, on, right, middle)
-                    }
+                    End::Switch(_) => draw_switch(c, right, middle),
                     End::More => icon(c, &icons::MORE, (right - 5.0, middle), 17.0, 0.45),
                     End::Word(word) => {
                         c.text.draw(c.dc, word, style(14.0, 560.0, Align::Right), (right - 90.0, y, 90.0, h), &c.white(QUIET)?)
@@ -116,13 +110,11 @@ impl Settings {
                     End::Nothing => Ok(()),
                 }
             }
-            Item::Slide { label, unit, range, at, what } => {
+            Item::Slide { label, unit, at, what, .. } => {
                 self.label(c, label, "", y, h, 190.0, white, 1.0)?;
                 let x = right - SLIDER;
                 let value = format!("{at}{unit}");
                 c.text.draw(c.dc, &value, style(13.5, 540.0, Align::Right), (x - 92.0, y, 78.0, h), &c.white(0.55)?)?;
-                let part = (at - range.0) as f32 / (range.1 - range.0).max(1) as f32;
-                let knob = x + SLIDER * part;
                 match what {
                     // Colours show what they lead to.
                     Slide::Hue | Slide::Rich | Slide::Light | Slide::LineHue | Slide::LineRich => {
@@ -143,29 +135,20 @@ impl Settings {
                         }
                     }
                     _ => {
-                        c.pill((x, middle - 2.5, SLIDER, 5.0), &c.white(0.18)?);
-                        c.pill((x, middle - 2.5, (SLIDER * part).max(5.0), 5.0), &c.color(BLUE, 1.0)?);
+                        c.pill((x, middle - TRACK / 2.0, SLIDER, TRACK), &c.white(0.2)?);
                     }
                 }
-                let size = if self.held == Some(i) { 11.0 } else { 9.0 };
-                c.disc((knob, middle + 0.8), size + 0.8, &c.color((0.0, 0.0, 0.0), 0.3)?);
-                c.disc((knob, middle), size, &c.white(1.0)?);
                 Ok(())
             }
             Item::Choice { label, note, options, at, .. } => {
-                let widths = parts(options);
-                let all: f32 = widths.iter().sum();
+                let areas = choice_areas(options, middle);
+                let all: f32 = areas.iter().map(|a| a.2).sum();
                 self.label(c, label, note, y, h, W - INSET * 3.0 - all, white, 1.0)?;
-                let mut x = right - all;
-                c.card((x, middle - 15.0, all, 30.0), 9.0, &c.white(0.1)?);
-                for (n, (w, text)) in widths.iter().zip(options).enumerate() {
+                c.card((right - all, middle - 15.0, all, 30.0), 14.0, &c.white(0.09)?);
+                for (n, (area, text)) in areas.into_iter().zip(options).enumerate() {
                     let on = *at == Some(n);
-                    if on {
-                        c.card((x + 2.0, middle - 13.0, w - 4.0, 26.0), 7.5, &c.white(0.24)?);
-                    }
                     let ink = c.white(if on { 1.0 } else { 0.65 })?;
-                    c.text.draw(c.dc, text, style(13.0, 560.0, Align::Center), (x, middle - 15.0, *w, 30.0), &ink)?;
-                    x += w;
+                    c.text.draw(c.dc, text, style(13.0, 560.0, Align::Center), area, &ink)?;
                 }
                 Ok(())
             }
@@ -175,7 +158,7 @@ impl Settings {
             Item::Shapes { options, at } => {
                 for ((area, _), (corner, _)) in buttons(item, y).into_iter().zip(options) {
                     let on = corner == at;
-                    let over = self.at.is_some_and(|p| inside(area, p));
+                    let over = self.spot().is_some_and(|p| inside(area, p));
                     c.card(area, 9.0, &c.white(if on { 0.16 } else if over { 0.12 } else { 0.06 })?);
                     if on {
                         c.frame(area, 9.0, 2.0, &c.color(BLUE, 1.0)?);
@@ -221,7 +204,6 @@ impl Settings {
                 self.draw_button(c, button, area, 13.5)
             }
             Item::Plugin(p) => self.draw_plugin(ui, c, p, buttons(item, y), y),
-            Item::Back(_) => self.draw_back(c, buttons(item, y)[0].0, y),
             Item::Guide(shown) => self.draw_guide(c, shown, y),
             Item::Key { label, value, which } => {
                 let waits = self.listening == Some(*which);
@@ -256,7 +238,7 @@ impl Settings {
         let there = matches!(p.act, Some(Act::Do { pick: Pick::PluginSite(_), .. }));
         let site = buttons.iter().find(|b| !there && matches!(b.1, Pick::PluginSite(_))).map(|b| b.0);
         if p.command.is_some() {
-            draw_switch(c, p.on, right, y + 24.0)?;
+            draw_switch(c, right, y + 24.0)?;
             room -= SWITCH.0 + 10.0;
         }
         let side = if p.command.is_some() { right - SWITCH.0 - 10.0 } else { right };
@@ -268,7 +250,7 @@ impl Settings {
             room -= area.2 + 6.0;
         }
         if let Some(area) = site {
-            let over = self.at.is_some_and(|at| inside(area, at));
+            let over = self.spot().is_some_and(|at| inside(area, at));
             icon(c, &icons::GO, (area.0 + area.2 / 2.0, area.1 + area.3 / 2.0), 20.0, if over { 1.0 } else { 0.5 })?;
             room -= area.2 + 6.0;
         }
@@ -302,7 +284,7 @@ impl Settings {
     }
 
     pub(super) fn draw_button(&self, c: &Canvas, button: &Button, area: Area, size: f32) -> Result<()> {
-        let over = self.at.is_some_and(|at| inside(area, at));
+        let over = self.spot().is_some_and(|at| inside(area, at));
         c.pill(area, &match (button.main, over) {
             (true, false) => c.color(BLUE, 1.0)?,
             (true, true) => c.color((0.2, 0.61, 1.0), 1.0)?,
@@ -312,13 +294,13 @@ impl Settings {
     }
 
     pub(super) fn draw_back(&self, c: &Canvas, area: Area, y: f32) -> Result<()> {
-        let ink = if self.at.is_some_and(|at| inside(area, at)) { 1.0 } else { 0.65 };
+        let ink = if self.spot().is_some_and(|at| inside(area, at)) { 1.0 } else { 0.65 };
         icon(c, &icons::BACK, (X + 5.0, y + 9.0), 16.0, ink)?;
         c.text.draw(c.dc, tr("Back"), style(13.5, 560.0, Align::Left), (X + 17.0, y - 2.0, 50.0, 22.0), &c.white(ink)?)
     }
 
     pub(super) fn draw_guide(&self, c: &Canvas, s: &Shown, y: f32) -> Result<()> {
-        let over = |area| self.at.is_some_and(|at| inside(area, at));
+        let over = |area| self.spot().is_some_and(|at| inside(area, at));
         self.draw_back(c, buttons(&self.items[0], y).first().map_or((0.0, 0.0, 0.0, 0.0), |b| b.0), y)?;
         let (now, all) = (s.step.number(), s.step.all().len());
         let text = fill(tr("Step {now} of {all}"), &[("now", &now), ("all", &all)]);
@@ -378,10 +360,9 @@ pub(super) fn draw_pets(ui: &Ui, c: &Canvas, now: Option<Animal>, y: f32) -> Res
     c.text.draw(c.dc, note, style(12.5, 500.0, Align::Left), (X + INSET, below, W - INSET * 2.0, 18.0), &c.white(0.55)?)
 }
 
-/// A switch that ends at `right`.
-pub(super) fn draw_switch(c: &Canvas, on: bool, right: f32, middle: f32) -> Result<()> {
+/// The track of a switch that ends at `right`. What moves in it lies on top.
+pub(super) fn draw_switch(c: &Canvas, right: f32, middle: f32) -> Result<()> {
     let ((w, h), x) = (SWITCH, right - SWITCH.0);
-    c.pill((x, middle - h / 2.0, w, h), &if on { c.color(GREEN, 1.0)? } else { c.white(0.2)? });
-    c.disc((if on { x + w - h / 2.0 } else { x + h / 2.0 }, middle), h / 2.0 - 2.0, &c.white(1.0)?);
+    c.pill((x, middle - h / 2.0, w, h), &c.white(0.2)?);
     Ok(())
 }

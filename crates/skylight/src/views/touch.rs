@@ -19,7 +19,7 @@ fn ease(ui: &Ui) -> Result<CubicBezierEasingFunction> {
 }
 
 /// Moves `what` of a visual through `steps` of (time from 0 to 1, value).
-fn run3(ui: &Ui, on: &Visual, what: &str, steps: &[(f32, Vector3)], time: u64) -> Result<()> {
+pub fn run3(ui: &Ui, on: &Visual, what: &str, steps: &[(f32, Vector3)], time: u64) -> Result<()> {
     let a = ui.c.CreateVector3KeyFrameAnimation()?;
     let ease = ease(ui)?;
     for (at, to) in steps {
@@ -29,7 +29,7 @@ fn run3(ui: &Ui, on: &Visual, what: &str, steps: &[(f32, Vector3)], time: u64) -
     on.StartAnimation(&what.into(), &a)
 }
 
-fn run1(ui: &Ui, on: &Visual, what: &str, steps: &[(f32, f32)], time: u64) -> Result<()> {
+pub fn run1(ui: &Ui, on: &Visual, what: &str, steps: &[(f32, f32)], time: u64) -> Result<()> {
     let a = ui.c.CreateScalarKeyFrameAnimation()?;
     for (at, to) in steps {
         a.InsertKeyFrame(*at, *to)?;
@@ -256,6 +256,84 @@ impl Bead {
         let large = Vector3 { x: 1.0 + SWELL * 2.0 / w, y: 1.0 + SWELL * 2.0 / h, z: 1.0 };
         run3(ui, &v, "Scale", &[(0.22, large), (0.55, even(0.985)), (1.0, even(1.0))], 520)?;
         run1(ui, &self.fades()?, "Opacity", &[(0.18, 1.0), (0.4, 0.85), (1.0, 0.0)], 560)
+    }
+}
+
+/// How much a thumb grows on each side while it is held.
+const LIFT: f32 = 3.2;
+
+/// Glass that lies on one of several things and slides to another.
+pub struct Thumb {
+    pub root: ContainerVisual,
+    body: ShapeVisual,
+    outline: CompositionRoundedRectangleGeometry,
+    /// Where it is or on its way to, once it is anywhere.
+    area: Cell<Option<(f32, f32, f32, f32)>>,
+}
+
+impl Thumb {
+    /// Lies on top of all else that is in `put` so far.
+    pub fn new(ui: &Ui, put: &ContainerVisual) -> Result<Self> {
+        let c = &ui.c;
+        let (root, body) = (c.CreateContainerVisual()?, c.CreateShapeVisual()?);
+        let outline = c.CreateRoundedRectangleGeometry()?;
+        let gradient = |stops: &[(f32, f32)], to: Point| -> Result<CompositionLinearGradientBrush> {
+            let brush = c.CreateLinearGradientBrush()?;
+            brush.SetStartPoint(Vector2 { x: 0.0, y: 0.0 })?;
+            brush.SetEndPoint(Vector2 { x: to.0, y: to.1 })?;
+            for (at, alpha) in stops {
+                brush.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(*at, color((1.0, 1.0, 1.0), *alpha))?)?;
+            }
+            Ok(brush)
+        };
+        let shape = c.CreateSpriteShapeWithGeometry(&outline)?;
+        shape.SetFillBrush(&gradient(&[(0.0, 0.25), (0.5, 0.15), (1.0, 0.19)], (0.0, 1.0))?)?;
+        shape.SetStrokeBrush(&gradient(&crate::shape::GLINT.map(|(at, part)| (at, part * 0.6)), (1.0, 1.0))?)?;
+        shape.SetStrokeThickness(ui.scale)?;
+        body.Shapes()?.Append(&shape)?;
+        root.Children()?.InsertAtTop(&body)?;
+        root.SetOpacity(0.0)?;
+        put.Children()?.InsertAtTop(&root)?;
+        Ok(Self { root, body, outline, area: Cell::default() })
+    }
+
+    /// Slides to an area, or fades away without one. The first time it is just there.
+    pub fn go(&self, ui: &Ui, area: Option<(f32, f32, f32, f32)>) -> Result<()> {
+        let before = self.area.replace(area);
+        let Some((x, y, w, h)) = area.filter(|_| before != area) else {
+            return if area.is_none() && before.is_some() { self.root.SetOpacity(0.0) } else { Ok(()) };
+        };
+        let round = (w.min(h) / 2.0).min(13.0);
+        // The shape must have room for the larger of both sizes.
+        self.root.SetCenterPoint(ui.v3((w / 2.0, h / 2.0)))?;
+        self.outline.SetCornerRadius(ui.v2((round, round)))?;
+        self.root.SetOpacity(1.0)?;
+        let slides = ui.motion && before.is_some_and(|b| (b.1 - y).abs() < 0.5 || (b.0 - x).abs() < 0.5);
+        self.body.SetSize(ui.v2(if slides { (w.max(before.unwrap_or_default().2) + 30.0, h + 4.0) } else { (w, h) }))?;
+        if slides {
+            ui.spring_v3(&self.root, "Offset", ui.v3((x, y)))?;
+            return ui.spring_v2(&self.outline, "Size", ui.v2((w, h)));
+        }
+        self.root.StopAnimation(&"Offset".into())?;
+        self.outline.StopAnimation(&"Size".into())?;
+        self.root.SetOffset(ui.v3((x, y)))?;
+        self.outline.SetSize(ui.v2((w, h)))
+    }
+
+    /// Larger while it is held.
+    pub fn lift(&self, ui: &Ui, on: bool) -> Result<()> {
+        let Some((x, y, w, h)) = self.area.get() else { return Ok(()) };
+        let more = if on && ui.motion { LIFT * 2.0 } else { 0.0 };
+        if !on {
+            ui.lively(&self.root, "Offset", ui.v3((x, y)))?;
+        }
+        ui.lively(&self.root, "Scale", Vector3 { x: 1.0 + more / w, y: 1.0 + more / h, z: 1.0 })
+    }
+
+    /// Follows a finger that pulls it, by how far that is from its middle.
+    pub fn drag(&self, ui: &Ui, x: f32) -> Result<()> {
+        let Some((left, y, w, _)) = self.area.get() else { return Ok(()) };
+        ui.spring_v3(&self.root, "Offset", ui.v3((left + rubber(x - left - w / 2.0), y)))
     }
 }
 

@@ -272,13 +272,13 @@ unsafe extern "system" fn adjust_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
             unsafe { SetCapture(h) };
             with(|a| {
                 let (x, y) = spot(a);
-                a.adjust(|s, _| Ok(s.down(x, y)))
+                a.adjust(|s, ui| s.down(ui, x, y))
             })
         }
         WM_LBUTTONUP => {
             let done = with(|a| {
                 let x = spot(a).0;
-                a.adjust(|s, _| Ok(s.up(x)))
+                a.adjust(|s, ui| s.up(ui, x))
             });
             let _ = unsafe { ReleaseCapture() };
             done
