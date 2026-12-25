@@ -1,7 +1,8 @@
 //! The pet on the closed bar. What it does in a mood is drawn once, as a strip
 //! of film behind a window as wide as one drawing. The compositor moves the
 //! film from drawing to drawing, so it costs this process nothing, and asleep
-//! nothing moves.
+//! nothing moves. On a Mac the compositor is this process, which draws again
+//! only when the drawing changes.
 
 use super::PILL;
 use crate::island::pet::{Act, Mood};
