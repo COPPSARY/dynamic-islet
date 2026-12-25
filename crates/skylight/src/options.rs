@@ -384,7 +384,10 @@ impl App {
                         items.push(slide(tr("About every"), tr(" min"), (5, 120), c.visit_minutes.min(120), Slide::Visits));
                     }
                     items.push(on(tr("Comes when an AI tool is done"), c.visit_done, Pick::VisitDone, tr("Right after the card about it")));
-                    items.push(on(tr("Comes after notifications"), c.visit_notice, Pick::VisitNotice, tr("At most once a minute")));
+                    // A Mac lets no app see the notifications of others.
+                    if !cfg!(target_os = "macos") {
+                        items.push(on(tr("Comes after notifications"), c.visit_notice, Pick::VisitNotice, tr("At most once a minute")));
+                    }
                 }
             }
             Page::Notices => {

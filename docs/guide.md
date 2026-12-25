@@ -89,7 +89,7 @@ never covers anything.
 - It yawns and falls asleep when nothing has happened for 20 seconds.
 - About every 45 minutes it pops up in a small card to say hi. **Pops up now and then**, on the same page, turns that
   off, and the slider below it sets how often, from 5 minutes to 2 hours.
-- It can also come when an AI tool is done, and after a notification, at most once a minute. The card about that shows
+- It can also come when an AI tool is done, and after a notification (not on a Mac), at most once a minute. The card about that shows
   first, and the pet once it has closed. If you point at the card, the pet stays away, as you have seen it. Both are off
   at first.
 - It never pops up in a call, in a round of the focus timer, or over a fullscreen app.
