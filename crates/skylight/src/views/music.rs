@@ -1,7 +1,7 @@
 //! Now playing: artwork and waveform when compact, full controls when open.
 
 use super::lyrics::Sheet;
-use super::touch::{pop, slide, Ripple, Skip, Toggle};
+use super::touch::{pop, slide, Bead, Skip, Toggle};
 use super::parts::{icon, tinted, Bars, Cover, Slider, BARS};
 use super::{left, Activity, Column, Form, Pointer, EXPANDED_WIDTH as W, PILL};
 use crate::i18n::tr;
@@ -194,7 +194,7 @@ pub struct Music {
     back: Skip,
     toggle: Toggle,
     next: Skip,
-    ripple: Ripple,
+    bead: Bead,
     /// The button already shows what a press will do; the player answers later.
     guess: Option<Instant>,
     /// Direction of the last skip.
@@ -245,7 +245,7 @@ impl Music {
             back: Skip::new(ui, -1.0)?,
             toggle: Toggle::new(ui, track.playing)?,
             next: Skip::new(ui, 1.0)?,
-            ripple: Ripple::new(ui, &main.content)?,
+            bead: Bead::new(ui, &main.content)?,
             guess: None,
             way: 1.0,
             loud: Slider::new(ui, loud_size(W))?,
@@ -691,9 +691,9 @@ impl Music {
         self.toggle.set(ui, self.track.playing)
     }
 
-    /// Answers a press at once with a soft circle.
+    /// Answers a press at once with a bead of glass.
     fn touch(&self, ui: &Ui, x: f32, y: f32, radius: f32) -> Result<()> {
-        self.ripple.press(ui, (self.col.from + x, y + self.low()), radius)
+        self.bead.press(ui, (self.col.from + x, y + self.low()), radius)
     }
 
     fn draw_list(&self, ui: &Ui) -> Result<()> {
@@ -972,6 +972,10 @@ impl Activity for Music {
         self.place_cover(ui)?;
         self.run_seek(ui)?;
         self.tick(ui)
+    }
+
+    fn bead(&self) -> Option<&Bead> {
+        Some(&self.bead)
     }
 
     fn bubble(&self) -> &Layer {

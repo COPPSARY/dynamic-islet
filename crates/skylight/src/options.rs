@@ -5,18 +5,24 @@ use super::*;
 use crate::guide::Step;
 use crate::island::pet::Why;
 use crate::i18n::{Lang, fill, tr, tr_ctx};
+#[cfg(windows)]
+use crate::lens;
 use crate::settings::Item;
+use crate::sources::bluetooth;
 use crate::sources::voice::BACK;
 use crate::sources::picture::{self, Picture};
 use crate::custom::CustomTheme;
-use crate::theme::{set_accent, angel, cute, set_angel, set_cute, on_paper, set_paper, from_hsv, Art, Back, Corner, BLUR, COVER, LIGHT, PEN, PRESETS, ROUND, VIVID, ZOOM, Theme};
+use crate::theme::{set_accent, set_busy, angel, cute, set_angel, set_cute, on_paper, set_paper, from_hsv, Art, Back, Corner, BLUR, COVER, LIGHT, PEN, PRESETS, ROUND, VIVID, ZOOM, Theme};
 use crate::render::text::Text;
 use crate::shape::Under;
 use crate::views::menu::{CustomFlag, End, Named, Pick, Row, Slide, Which};
 use crate::{autostart, keys};
+use skylight_model::{Buds, Thing, Tone};
 use crate::config::discord_id;
 
 use os::{FONTS, LIKE_SYSTEM, STARTUP, UNANIMATED};
+
+const BUDS: [Buds; 3] = [Buds::Stem, Buds::Round, Buds::Hook];
 
 /// What is said of a chat app, whether that is good, and the button beside it.
 type Doing = (&'static str, Option<bool>, guide::Button);
@@ -189,7 +195,7 @@ impl App {
                 rows.push(switch(tr("Show replies"), c.replies, Pick::Replies));
                 rows
             }
-            Page::Notices => {
+            Page::System => {
                 let apps = self.notices.choices();
                 let mut rows = vec![];
                 for (app, on) in apps {
@@ -264,7 +270,7 @@ impl App {
             more(tr("Themes"), Page::Look),
             more(tr("Music"), Page::Music),
             more(tr("AI tools"), Page::Ai),
-            more(tr("Notifications"), Page::Notices),
+            more(tr("Notifications"), Page::System),
             more(tr("Calls"), Page::Talk),
             Row::new(tr("All settings"), End::More, Pick::Window),
             Row::new(tr("Quit"), End::Nothing, Pick::Quit),
@@ -293,7 +299,7 @@ impl App {
             }
             Page::Music => (tr("Music"), self.rows(page, trouble)),
             Page::Ai => (tr("AI tools"), self.rows(page, trouble)),
-            Page::Notices => (tr("Notifications"), self.rows(page, trouble)),
+            Page::System => (tr("Notifications"), self.rows(page, trouble)),
             Page::Talk => (tr("Calls"), self.rows(page, trouble)),
             _ => (tr("Quick settings"), self.first_rows()),
         };
@@ -322,6 +328,8 @@ impl App {
                     active_custom: c.active_custom.clone(),
                     custom: self.custom_store.tiles(),
                 });
+            }
+            Page::Colours => {
                 items.push(Item::Head(tr("Colour")));
                 let [(h, s, v), (line, rich, _)] = self.shades;
                 items.push(slide(tr("Hue"), "\u{b0}", (0, 360), (h * 360.0).round() as u32, Slide::Hue));
@@ -353,6 +361,8 @@ impl App {
                 items.push(slide(tr("Hue"), "\u{b0}", (0, 360), (line * 360.0).round() as u32, Slide::LineHue));
                 items.push(slide(tr("Richness"), "%", (0, 100), (rich * 100.0).round() as u32, Slide::LineRich));
                 items.push(slide(tr("Light from above"), "%", (0, 100), t.shine, Slide::Shine));
+            }
+            Page::Extras => {
                 items.push(Item::Head(tr("Christmas")));
                 items.push(on(tr("Snow globe"), t.snow, Pick::Snow, tr("With any theme. Open, swipe or pull the island to shake it")));
                 items.push(on(tr("Tree and lights"), t.tree, Pick::Tree, tr("With any theme. The trees show while the island is open")));
@@ -496,7 +506,8 @@ impl App {
                 if !(camera && c.notch_split) {
                     items.push(on(tr("Wide bar"), c.wide, Pick::Wide, tr("Music and AI usage side by side")));
                 }
-                items.push(Item::Head(tr("When it shows")));
+            }
+            Page::Showing => {
                 #[cfg(target_os = "linux")]
                 let hiding = if crate::desk::missing() { tr("Sees all apps once its GNOME extension runs. Sign out and in") } else { tr("Over apps, or until you call it") };
                 #[cfg(not(target_os = "linux"))]
@@ -512,7 +523,8 @@ impl App {
                 }
                 items.push(on(tr("Show over fullscreen apps"), c.fullscreen, Pick::Fullscreen, tr("Such as games and videos")));
                 items.push(on(tr("Hide when nothing is active"), c.hide_when_idle, Pick::Idle, ""));
-                items.push(Item::Head(tr("Movement")));
+            }
+            Page::Movement => {
                 let note = if os::animations_on() { "" } else { tr(UNANIMATED) };
                 items.push(Item::Choice {
                     label: tr("Animations"), note: note.into(), options: vec![tr(LIKE_SYSTEM), tr("On"), tr("Off")],
@@ -523,11 +535,6 @@ impl App {
                     options: vec![tr("One card"), tr("Several")], at: Some(!c.single as usize), what: Which::Swipe,
                 });
                 items.push(on(tr("Stretch when pulled"), c.stretchy, Pick::Stretchy, tr("Follows your fingers and springs back")));
-                items.push(Item::Head(tr("Memory")));
-                items.push(Item::Choice {
-                    label: tr("Memory use"), note: tr("Shows by itself when memory runs low").into(),
-                    options: vec![tr("Off"), tr("When open"), tr("Always")], at: MEMORY.iter().position(|m| *m == c.memory), what: Which::Memory,
-                });
             }
             Page::Pet => {
                 items.push(Item::Pets { now: c.pet, names: c.pet_names.clone() });
@@ -543,12 +550,37 @@ impl App {
                     }
                 }
             }
-            Page::Notices => {
+            Page::System => {
                 items.push(on(tr("Charging and power mode"), c.power, Pick::Power, tr("Also low battery and energy saver")));
                 if c.power {
                     items.push(slide(tr("Low battery at"), "%", (5, 50), c.low, Slide::Low));
                 }
                 items.push(on(tr("Bluetooth devices"), c.devices, Pick::Devices, tr("Headphones, earbuds, keyboards and more")));
+                if c.devices {
+                    for (i, d) in bluetooth::worn().into_iter().take(4).enumerate() {
+                        let (thing, tone) = c.look_of(&d);
+                        if d.kind == bluetooth::Kind::Earbuds {
+                            items.push(Item::Choice {
+                                label: tr("Shape"), note: d.name.clone(), options: vec![tr("Stem"), tr("Round"), tr("Sport")],
+                                at: BUDS.iter().position(|b| Thing::Buds(*b) == thing), what: Which::Shape(i as u8),
+                            });
+                        }
+                        items.push(Item::Choice {
+                            label: tr("Colour"), note: d.name.clone(),
+                            options: vec![tr("White"), tr("Black"), tr("Silver"), tr("Blue"), tr("Pink")],
+                            at: Tone::ALL.iter().position(|t| *t == tone), what: Which::Tone(i as u8),
+                        });
+                    }
+                    items.push(Item::Head(tr("See how they come in")));
+                    items.push(Item::Things);
+                }
+                items.push(Item::Head(tr("Memory")));
+                items.push(Item::Choice {
+                    label: tr("Memory use"), note: tr("Shows by itself when memory runs low").into(),
+                    options: vec![tr("Off"), tr("When open"), tr("Always")], at: MEMORY.iter().position(|m| *m == c.memory), what: Which::Memory,
+                });
+            }
+            Page::Notices => {
                 items.push(Item::Head(if cfg!(target_os = "macos") {
                     tr("Notifications from apps")
                 } else {
@@ -574,15 +606,39 @@ impl App {
                 if let Some(trouble) = &trouble {
                     items.push(plain(tr("Changes were not saved"), trouble));
                 }
-                items.push(plain(tr("Plugins are programs made by others"), tr("They can do all that you can. Only turn on those you trust")));
-                items.push(Item::Head(tr("Your plugins")));
                 let all = plugins::list();
-                if all.is_empty() {
-                    items.push(plain(tr("None yet"), tr("Put the folder of a plugin in the plugins folder")));
+                if !all.is_empty() {
+                    items.extend(all.into_iter().map(|p| Item::Plugin(Box::new(p))));
+                    items.push(Item::Head(""));
                 }
-                items.extend(all.into_iter().map(|p| Item::Plugin(Box::new(p))));
-                items.push(Item::Head(""));
+                items.push(Item::Row(Row::new(tr("Browse plugins"), End::More, Pick::Page(Page::Store))));
                 items.push(Item::Row(Row::new(tr("Open the plugins folder"), End::More, Pick::PluginFolder)));
+                if store::any() {
+                    items.push(Item::Head(tr("Updates")));
+                    items.push(on(tr("Look for new versions"), c.plugin_news, Pick::PluginNews, tr("Once a day, of plugins you installed here")));
+                    if c.plugin_news {
+                        items.push(on(tr("Install them by themselves"), c.plugin_auto, Pick::PluginAuto, tr("Not when they run or need something else than before")));
+                    }
+                }
+                items.push(Item::Hint(tr("Plugins are made by others and can do all that you can. Only turn on those you trust").into()));
+            }
+            Page::Store => {
+                let plain = |label: &str, note: &str| Item::Row(Row { label: label.into(), note: note.into(), end: End::Nothing, pick: None });
+                if let Some(trouble) = &trouble {
+                    items.push(plain(tr("Changes were not saved"), trouble));
+                }
+                let (stage, all) = store::offers();
+                match stage {
+                    store::Stage::Reading => items.push(plain(tr("Reading the list\u{2026}"), "")),
+                    store::Stage::Offline => {
+                        let again = Row::new(tr("The list could not be read"), End::Word(tr("Try again")), Pick::StoreAgain);
+                        items.push(Item::Row(again.note(tr("Are you connected to the internet?").into())));
+                    }
+                    store::Stage::There => items.extend(all.into_iter().map(|p| Item::Plugin(Box::new(p)))),
+                }
+                items.push(Item::Head(""));
+                items.push(Item::Row(Row::new(tr("Add your own to this list"), End::More, Pick::PluginSite(store::HOME.into()))));
+                items.push(Item::Hint(tr("Someone from Skylight looked at each version here, but can miss things. Only install those you trust").into()));
             }
             Page::Bar => {
                 // Split round a camera, it is always the wide bar.
@@ -643,6 +699,10 @@ impl App {
                     label: tr("Font"), note: String::new(), options: FONTS.iter().map(|f| tr(f.0)).collect(),
                     at: FONTS.iter().position(|f| f.1 == c.font.as_deref()), what: Which::Font,
                 });
+                // Older versions of Windows cannot look behind just one window.
+                if !behind::hides() {
+                    items.push(slide(tr("Glass to black"), "%", (0, 100), c.settings_black, Slide::Black));
+                }
                 items.push(Item::Head(""));
                 items.push(Item::Row(self.version_row()));
                 items.push(on(tr("Check for updates"), c.updates, Pick::Updates, tr("Asks GitHub once a day. Installs nothing without your click")));
@@ -678,19 +738,34 @@ impl App {
     /// shows that page.
     pub(super) fn fill_settings(&mut self, only: Option<Page>, trouble: Option<String>) -> Result<()> {
         let Some(page) = self.settings.as_ref().map(|s| s.page) else { return Ok(()) };
-        if only.is_some_and(|p| p != page) { Ok(()) } else { self.turn(page, trouble) }
+        // Results can be from any page.
+        if only.is_some_and(|p| p != page && page != Page::Search) { Ok(()) } else { self.turn(page, trouble) }
     }
 
     fn turn(&mut self, page: Page, trouble: Option<String>) -> Result<()> {
         if page == Page::Plugins {
             self.sync_plugins()?;
         }
-        let items = self.items(page, trouble);
+        let was = self.settings.as_ref().map(|s| s.page);
+        if page == Page::Store && was != Some(page) {
+            store::open();
+        } else if page != Page::Store && was == Some(Page::Store) {
+            store::close();
+        }
+        let items = match self.settings.as_ref().map(|s| s.sought()) {
+            Some(Ok(typed)) if page == Page::Search => crate::settings::results(typed, |page| self.items(page, None)),
+            _ => self.items(page, trouble),
+        };
         let theme = self.shown_theme();
         match &mut self.settings {
             Some(s) => {
                 s.sync_custom_thumbs(&self.custom_store, self.studio_draft.as_ref());
-                s.fill(&self.ui, page, items, &theme)
+                s.fill(&self.ui, page, items, &theme)?;
+                // What the last page was drawn with is of no use any more.
+                if was != Some(page) {
+                    self.ui.gpu.trim();
+                }
+                Ok(())
             }
             None => Ok(()),
         }
@@ -790,21 +865,44 @@ impl App {
     pub(super) fn open_settings(&mut self, page: Page) -> Result<()> {
         match &self.settings {
             Some(s) => s.front(),
-            None => self.settings = Some(Settings::open(&self.ui, os::settings_proc())?),
+            None => self.settings = Some(Settings::open(&self.ui, os::settings_proc(), self.config.settings_black as f32 / 100.0)?),
         }
         self.state.close();
         self.state.peek(false);
         self.state.reveal();
         self.state.quiet = false;
         self.look()?;
-        self.turn(page, None)
+        self.turn(page, None)?;
+        self.watch_settings();
+        self.trimming = true;
+        self.start(Timer::Trim, Duration::from_secs(3));
+        Ok(())
+    }
+
+    /// Looks behind the settings only while something of it can be seen.
+    pub(super) fn watch_settings(&mut self) {
+        let area = self.settings.as_ref().filter(|_| self.config.settings_black < 100 && !behind::hides()).and_then(|s| s.frame.area());
+        if area.is_some() || self.behind_settings.is_some() {
+            self.behind_settings.get_or_insert_with(|| behind::Behind::start(Pane::Settings)).watch(area);
+        }
+    }
+
+    /// Other windows may have come or gone behind the settings.
+    #[cfg(not(target_os = "linux"))]
+    pub(super) fn glance(&self) {
+        #[cfg(windows)]
+        if let Some(behind) = &self.behind_settings {
+            behind.again();
+        }
     }
 
     pub(super) fn close_settings(&mut self) -> Result<()> {
         if self.settings.as_ref().is_some_and(Settings::listens) {
             self.set_keys();
         }
+        store::close();
         self.settings = None;
+        self.watch_settings();
         self.studio_draft = None;
         self.custom_store.live = crate::custom::lent_image(&self.config.theme);
         self.custom_store.sweep();
@@ -821,7 +919,7 @@ impl App {
         let mut page = page.unwrap_or_default();
         let mut trouble = None;
         let before = self.config.clone();
-        let was = page;
+        let (was, step) = (page, self.step);
         self.custom_store.live = crate::custom::lent_image(&before.theme);
         // Saving or choosing a custom theme is not a change on top of it.
         let restores = matches!(pick, Pick::CustomTheme(_) | Pick::SaveCustom);
@@ -832,6 +930,7 @@ impl App {
         match pick {
             Pick::Page(to) => page = to,
             Pick::Window => return self.open_settings(Page::Look),
+            Pick::Close => return self.close_settings(),
             Pick::Chat => return self.open_settings(Page::Talk),
             Pick::Theme(i) => {
                 c.active_custom = None;
@@ -955,6 +1054,7 @@ impl App {
                 if let Some(text) = window::clipboard(self.windows.input) {
                     if let Some(s) = &mut self.settings {
                         s.insert(&text);
+                        page = s.sought().map_or_else(|before| before, |_| Page::Search);
                     }
                 }
             }
@@ -1113,6 +1213,13 @@ impl App {
                     Slide::Visits => c.visit_minutes = to,
                     Slide::Work => c.focus = to,
                     Slide::Rest => c.rest = to,
+                    Slide::Black => {
+                        c.settings_black = to;
+                        if let Some(s) = &mut self.settings {
+                            s.set_black(&self.ui, part)?;
+                        }
+                        self.watch_settings();
+                    }
                     Slide::Hue | Slide::Rich | Slide::Light => {
                         let shade = &mut self.shades[0];
                         *shade = recolour(*shade, what, if what == Slide::Hue { to as f32 / 360.0 } else { part });
@@ -1136,6 +1243,20 @@ impl App {
             Pick::Choose(Which::Animations, i) => c.motion = MOTIONS[i],
             Pick::Choose(Which::Swipe, i) => c.single = i == 0,
             Pick::Choose(Which::Hide, i) => c.hide = HIDING[i],
+            Pick::Choose(Which::Shape(n), i) => {
+                if let Some(d) = bluetooth::worn().get(n as usize) {
+                    let look = (Thing::Buds(BUDS[i]), c.look_of(d).1);
+                    c.looks.retain(|l| l.0 != d.name);
+                    c.looks.push((d.name.clone(), look));
+                }
+            }
+            Pick::Choose(Which::Tone(n), i) => {
+                if let Some(d) = bluetooth::worn().get(n as usize) {
+                    let look = (c.look_of(d).0, Tone::ALL[i]);
+                    c.looks.retain(|l| l.0 != d.name);
+                    c.looks.push((d.name.clone(), look));
+                }
+            }
             Pick::Choose(Which::Memory, i) => c.memory = MEMORY[i],
             Pick::Choose(Which::Font, i) => c.font = FONTS[i].1.map(Into::into),
             Pick::Choose(Which::Language, i) => c.lang = LANGS[i],
@@ -1229,6 +1350,14 @@ impl App {
             }
             Pick::Plugin(id, command) => trouble = plugins::switch(&id, command).err().map(|e| e.to_string()),
             Pick::PluginSite(address) => launch::web(&address),
+            Pick::StoreAgain => store::read(false, true),
+            Pick::Install(id, command) => store::install(&id, &command),
+            Pick::Uninstall(id) => {
+                trouble = store::remove(&id).err().map(|e| e.to_string());
+                self.sync_plugins()?;
+            }
+            Pick::PluginNews => c.plugin_news ^= true,
+            Pick::PluginAuto => c.plugin_auto ^= true,
             Pick::PluginFolder => {
                 let folder = plugins::folder();
                 let _ = std::fs::create_dir_all(&folder);
@@ -1329,6 +1458,8 @@ impl App {
                 autostart::set(c.startup);
             }
             Pick::Update => self.update_now()?,
+            Pick::Example(thing) => self.status(Status::Example(bluetooth::Device::example(thing)))?,
+            Pick::Search => page = self.settings.as_ref().map_or(page, |s| s.sought().map_or_else(|before| before, |_| Page::Search)),
             Pick::Later => self.leave_update()?,
             Pick::Updates => c.updates ^= true,
             Pick::Sponsor => launch::web(SPONSOR),
@@ -1355,6 +1486,8 @@ impl App {
         }
         self.follow_link()?;
         if window {
+            // The steps have a page of their own.
+            let page = if page == Page::Search && self.step.is_some() && self.step != step { Page::Talk } else { page };
             self.turn(page, trouble)?;
         } else {
             self.fill_menu(page, trouble)?;
@@ -1584,11 +1717,13 @@ impl App {
         set_cute(saved.ribbon);
         set_angel(saved.angel);
         set_accent(saved.line);
+        // This one is only read when something is drawn.
+        set_busy(theme.tree || theme.back == Back::Picture);
         let glass = theme.back == Back::Glass;
         // Glass must not see itself where it looks at the whole screen.
         self.windows.private(self.config.private || (glass && behind::hides()));
         if glass && self.behind.is_none() {
-            self.behind = Some(behind::Behind::start());
+            self.behind = Some(behind::Behind::start(Pane::Island));
         }
         let loaded = self.loaded.as_ref().map(|l| l.0.clone());
         if let Some(art) = theme.art().filter(|art| loaded.as_ref() != Some(art)) {
@@ -1602,10 +1737,11 @@ impl App {
         self.main.dress(&self.ui, &theme, self.config.notch, under)?;
         // Too small for decorations.
         self.bubble.dress(&self.ui, &Theme { snow: false, tree: false, ribbon: false, angel: false, ..theme }, false, under)?;
-        if let Some(size) = self.seen {
+        if let Some(size) = self.seen.as_ref().map(|s| s.real) {
             self.main.seen(size)?;
             self.bubble.seen(size)?;
         }
+        self.glaze()?;
         if inked {
             // The Ribbon theme has a font of its own.
             self.set_font()?;
@@ -1613,6 +1749,36 @@ impl App {
         }
         self.watch();
         Ok(())
+    }
+
+    /// Shows what was seen of the screen through the glass. Windows would blur
+    /// it again for every frame, so there it is done here, once.
+    pub(super) fn glaze(&mut self) -> Result<()> {
+        let theme = self.shown_theme();
+        let Some(shot) = self.seen.as_ref().filter(|_| theme.back == Back::Glass) else { return Ok(()) };
+        let show = |pixels: &[u8]| self.screen.SetSurface(&self.ui.gpu.picture(pixels, shot.size)?);
+        #[cfg(not(windows))]
+        return show(&shot.pixels);
+        #[cfg(windows)]
+        {
+            let per = |real: u32, size: u32| real as f32 / size.max(1) as f32;
+            let per = (per(shot.real.0, shot.size.0), per(shot.real.1, shot.size.1));
+            let blur = theme.blur as f32 * self.ui.scale / per.0;
+            let soft = |much| lens::soften(&shot.pixels, shot.size, blur * much, theme.vivid as f32 / 100.0);
+            show(&soft(1.0))?;
+            self.pane = Some(lens::Pane { pixels: soft(lens::RIM), size: shot.size, per });
+            self.polish(true)
+        }
+    }
+
+    /// Draws the edges of the glass, if they changed or `fresh` says that what is
+    /// behind them did.
+    #[cfg(windows)]
+    pub(super) fn polish(&mut self, fresh: bool) -> Result<()> {
+        let theme = self.shown_theme();
+        let Some(pane) = self.pane.as_ref().filter(|_| theme.back == Back::Glass) else { return Ok(()) };
+        self.main.polish(&self.ui, pane, &theme, fresh)?;
+        self.bubble.polish(&self.ui, pane, &theme, fresh)
     }
 
     /// The theme's rounded font where the system has it, or else the chosen one.
@@ -1716,7 +1882,7 @@ impl App {
     pub(super) fn pictured(&mut self, got: std::result::Result<Picture, String>) -> Result<()> {
         let picture = match got {
             Ok(picture) => picture,
-            Err(trouble) => return self.fill_settings(Some(Page::Look), Some(trouble)),
+            Err(trouble) => return self.fill_settings(Some(Page::Extras), Some(trouble)),
         };
         let theme = &mut self.config.theme;
         if let (Some(slot), Art::File(path)) = (picture.chosen, &picture.art) {
@@ -1740,7 +1906,7 @@ impl App {
             self.loaded = Some((picture.art, aspect));
         }
         self.dress()?;
-        self.fill_settings(Some(Page::Look), None)
+        self.fill_settings(None, None)
     }
 
     pub(super) fn set_keys(&mut self) {
@@ -1800,7 +1966,7 @@ fn apply_custom_slide(draft: &mut CustomTheme, shades: &mut [(f32, f32, f32); 2]
             };
             draft.line = from_hsv(shade.0, shade.1, shade.2);
         }
-        Slide::Low | Slide::Work | Slide::Rest | Slide::Visits => {}
+        Slide::Low | Slide::Work | Slide::Rest | Slide::Visits | Slide::Black => {}
     }
 }
 

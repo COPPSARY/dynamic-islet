@@ -30,10 +30,18 @@ pub enum Page {
     Studio,
     Editor,
     /// Only in the window, like the ones below it.
+    Search,
+    Colours,
+    Extras,
     Island,
+    Showing,
+    Movement,
+    System,
     Focus,
     Todo,
     Plugins,
+    /// The plugins others made, reached from the page above.
+    Store,
     Bar,
     Pet,
     Keys,
@@ -75,6 +83,8 @@ pub enum Slide {
     Visits,
     Work,
     Rest,
+    /// The glass of the settings window.
+    Black,
 }
 
 /// Settings with a few values.
@@ -91,6 +101,9 @@ pub enum Which {
     Language,
     NotchLayout,
     SplitLength,
+    /// Shape and colour of what is worn, by its place in the list.
+    Shape(u8),
+    Tone(u8),
 }
 
 /// What the name being typed is for.
@@ -105,6 +118,8 @@ pub enum Named {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick {
+    /// Shows how a device of this kind comes in.
+    Example(skylight_model::Thing),
     Theme(usize),
     /// Applies a user-created custom theme by stable unique ID.
     CustomTheme(String),
@@ -146,8 +161,9 @@ pub enum Pick {
     /// Waits for keys, or stops waiting.
     Listen,
     Quiet,
-    /// Opens the settings window.
+    /// Opens the settings window, or closes it.
     Window,
+    Close,
     Fullscreen,
     Edge,
     Alerts,
@@ -217,6 +233,8 @@ pub enum Pick {
     Start,
     /// Get the newer version, or look for one.
     Update,
+    /// Show what fits to what was typed in the window.
+    Search,
     /// Not now.
     Later,
     /// Look for newer versions at all.
@@ -234,6 +252,14 @@ pub enum Pick {
     PluginFolder,
     /// The website a plugin names.
     PluginSite(String),
+    /// Reads the list of plugins again.
+    StoreAgain,
+    /// Installs or updates one: its id, and the command the row shows.
+    Install(String, Vec<String>),
+    Uninstall(String),
+    /// Looks for new versions, and installs them without a click.
+    PluginNews,
+    PluginAuto,
 }
 
 #[derive(Clone, Copy, PartialEq)]

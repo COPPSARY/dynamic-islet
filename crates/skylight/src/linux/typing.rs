@@ -68,7 +68,11 @@ impl Board {
             _ => {}
         }
         if ctrl {
-            return if self.plain(code) == Some('V') { vec![22] } else { vec![] };
+            return match self.plain(code) {
+                Some('V') => vec![22],
+                Some('F') => vec![6],
+                _ => vec![],
+            };
         }
         let char = sym.key_char().filter(|c| !c.is_control() && state & (ALT | WIN) == 0);
         char.map_or(vec![], |c| c.encode_utf16(&mut [0; 2]).to_vec())

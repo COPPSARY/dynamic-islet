@@ -219,6 +219,9 @@ impl State {
 
     /// True when swiping sideways leads anywhere.
     pub fn can_swipe(&self) -> bool {
+        if self.view() == View::Expanded(Kind::Menu) {
+            return false;
+        }
         let mut copy = Self { live: self.live.clone(), ready: self.ready.clone(), ..*self };
         copy.swipe(true);
         copy.view() != self.view()
@@ -451,6 +454,16 @@ mod tests {
         assert_ne!(s.view(), View::Expanded(Focus));
         s.expand(Some(Music));
         assert!(!s.can_swipe());
+    }
+
+    #[test]
+    fn the_quick_settings_lead_nowhere_to_the_side() {
+        let mut s = with(&[Music, Ai]);
+        s.open(Menu);
+        assert_eq!(s.view(), View::Expanded(Menu));
+        assert!(!s.can_swipe());
+        s.open(Music);
+        assert!(s.can_swipe());
     }
 
     #[test]

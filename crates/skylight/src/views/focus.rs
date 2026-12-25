@@ -1,7 +1,7 @@
 //! Focus timer: work, break, and round again.
 
 use super::parts::icon;
-use super::touch::Ripple;
+use super::touch::Bead;
 use super::{left, Activity, Column, Form, Pointer, EXPANDED_WIDTH as W, PILL};
 use crate::i18n::tr;
 use crate::render::icons;
@@ -98,7 +98,7 @@ pub struct Focus {
     card: Layer,
     pill: Layer,
     bubble: Layer,
-    ripple: Ripple,
+    bead: Bead,
 }
 
 impl Focus {
@@ -112,7 +112,7 @@ impl Focus {
             card: ui.layer((W, TALL), |_| Ok(()))?,
             pill: ui.layer((COMPACT, PILL), |_| Ok(()))?,
             bubble: ui.layer((PILL, PILL), |_| Ok(()))?,
-            ripple: Ripple::new(ui, &main.content)?,
+            bead: Bead::new(ui, &main.content)?,
         };
         for (layer, w) in [(&me.card, W), (&me.pill, COMPACT)] {
             layer.visual.SetOffset(ui.v3((left(w), 0.0)))?;
@@ -217,6 +217,10 @@ impl Activity for Focus {
         self.draw(ui)
     }
 
+    fn bead(&self) -> Option<&Bead> {
+        Some(&self.bead)
+    }
+
     fn bubble(&self) -> &Layer {
         &self.bubble
     }
@@ -228,7 +232,7 @@ impl Activity for Focus {
             let near = [(play, 25.0), (skip, 21.0), (stop, 21.0)].into_iter().find(|b| (x - b.0).abs() <= 24.0);
             hit = near.is_some();
             if let Some((middle, radius)) = near {
-                self.ripple.press(ui, (left(self.wide_card) + middle, TALL / 2.0), radius)?;
+                self.bead.press(ui, (left(self.wide_card) + middle, TALL / 2.0), radius)?;
             }
             if (x - play).abs() <= 25.0 {
                 let fresh = !self.live();

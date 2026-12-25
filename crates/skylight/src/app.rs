@@ -9,7 +9,7 @@ use crate::settings::Settings;
 use crate::shape::Shape;
 use crate::sources::levels::Levels;
 use crate::sources::voice::Trouble;
-use crate::sources::{self, ai, behind, lyrics, media, memory, notices, plugins, power, Event};
+use crate::sources::{self, ai, behind, lyrics, media, memory, notices, plugins, power, store, Event, Pane};
 use crate::render::icons;
 use crate::ui::{Layer, Ui};
 use crate::views::parts::icon;
@@ -132,8 +132,6 @@ enum Timer {
     Minute,
     /// The fingers left the touchpad.
     Quiet,
-    /// A pull has sprung back.
-    Still,
     /// Looks for app windows in the way.
     Look,
     /// Reads memory use.
@@ -232,10 +230,17 @@ pub struct App {
     /// Colours of the theme as the sliders have them. Black alone would forget
     /// its hue.
     shades: [(f32, f32, f32); 2],
-    /// The screen behind the island, for glass, and its size in pixels.
+    /// The screen behind the island, for glass, and what was last seen of it.
     screen: CompositionSurfaceBrush,
-    seen: Option<(u32, u32)>,
+    #[cfg(windows)]
+    pane: Option<crate::lens::Pane>,
+    seen: Option<Box<behind::Shot>>,
     behind: Option<behind::Behind>,
+    /// The same for the settings window.
+    behind_settings: Option<behind::Behind>,
+    /// Memory is about to be handed back, and when that was done last.
+    trimming: bool,
+    trimmed: Instant,
     /// The background picture, what it is, and its height for a width of 1.
     picture: CompositionSurfaceBrush,
     loaded: Option<(crate::theme::Art, f32)>,
@@ -555,6 +560,8 @@ impl App {
             notices: notices::Notices::start(config.notify.clone(), (ICON * windows.scale) as u32),
             shades: config.theme.shades(),
             ui, windows, main, bubble, screen, picture,
+            #[cfg(windows)]
+            pane: None,
             views: Views::default(),
             state,
             saved_config: config.clone(),
@@ -589,6 +596,9 @@ impl App {
             updates: Default::default(),
             seen: None,
             behind: None,
+            behind_settings: None,
+            trimming: false,
+            trimmed: Instant::now(),
             loaded: None,
             rested: 0.0,
             drawn: (0.0, 0.0, 0.0),
@@ -1075,6 +1085,8 @@ impl App {
 
         // Glass would show what waits behind the main pill.
         self.bubble.appear(&self.ui, out)?;
+        #[cfg(windows)]
+        self.polish(false)?;
 
         self.follow_music();
 
@@ -1293,9 +1305,15 @@ impl App {
                         self.alert(Kind::Ai)?;
                     }
                 }
-                Event::Device(device) => {
+                Event::Device(mut device) => {
                     if self.config.devices {
+                        device.chosen = self.config.looks.iter().find(|l| l.0 == device.name).map(|l| l.1);
                         self.status(Status::Device(device))?;
+                    }
+                }
+                Event::Frame(frame) => {
+                    if let Some(view) = &mut self.views.status {
+                        view.frame(&self.ui, frame)?;
                     }
                 }
                 Event::PowerMode(mode) => {
@@ -1318,6 +1336,7 @@ impl App {
                     self.status(Status::App(alert))?;
                 }
                 Event::Plugin(news) => self.plugin(news)?,
+                Event::Store => self.stored()?,
                 Event::Memory(apps) => {
                     if let Some(view) = &mut self.views.memory {
                         view.list(&self.ui, apps)?;
@@ -1333,11 +1352,18 @@ impl App {
                 #[cfg(target_os = "linux")]
                 Event::Desktop(news) => self.desktop(news)?,
                 Event::Picture(got) => self.pictured(got.map(|p| *p))?,
-                Event::Behind(shot) => {
-                    self.screen.SetSurface(&self.ui.gpu.picture(&shot.pixels, shot.size)?)?;
-                    if self.seen.replace(shot.real) != Some(shot.real) {
-                        self.main.seen(shot.real)?;
-                        self.bubble.seen(shot.real)?;
+                Event::Behind(Pane::Settings, shot) => {
+                    if let Some(settings) = &mut self.settings {
+                        settings.show_behind(&self.ui, shot)?;
+                    }
+                }
+                Event::Behind(Pane::Island, shot) => {
+                    let real = shot.real;
+                    let old = self.seen.replace(shot).map(|s| s.real);
+                    self.glaze()?;
+                    if old != Some(real) {
+                        self.main.seen(real)?;
+                        self.bubble.seen(real)?;
                     }
                 }
                 Event::Update(news) => self.update_news(news)?,
@@ -1582,6 +1608,7 @@ impl App {
         if !plugins::fresh(&news) {
             return Ok(());
         }
+        store::due(self.config.plugin_news, self.config.plugin_auto);
         let card = match news.what {
             plugins::What::Card(card) => Some(Some(*card)),
             plugins::What::Nothing => Some(None),
@@ -1598,6 +1625,13 @@ impl App {
             }
         }
         // It says there what went wrong.
+        self.fill_settings(Some(Page::Plugins), None)
+    }
+
+    /// The list of plugins was read, or one was installed or could not be.
+    fn stored(&mut self) -> Result<()> {
+        self.sync_plugins()?;
+        self.fill_settings(Some(Page::Store), None)?;
         self.fill_settings(Some(Page::Plugins), None)
     }
 
@@ -1892,6 +1926,9 @@ impl App {
 
     /// Shows an alert that had to wait, unless it is out of date.
     fn next_alert(&mut self) -> Result<()> {
+        if let Some(next) = self.views.status.as_mut().and_then(StatusView::next) {
+            return self.status(next);
+        }
         while let Some(kind) = self.later.pop() {
             let current = match kind {
                 // It comes another time.
@@ -2018,8 +2055,15 @@ impl App {
     /// Offers a pointer event to the open view.
     fn offer(&mut self, what: Pointer, x: f32, y: f32) -> Result<bool> {
         let View::Expanded(kind) = self.state.view() else { return Ok(false) };
-        let (x, y) = (x - self.inset(kind), y - self.below());
-        let used = self.views.get(kind).map_or(Ok(false), |a| a.pointer(&self.ui, what, x, y))?;
+        let from = self.inset(kind);
+        let (x, y) = (x - from, y - self.below());
+        let view = self.views.get(kind);
+        let used = view.map_or(Ok(false), |a| a.pointer(&self.ui, what, x, y))?;
+        if what != Pointer::Up {
+            if let Some(bead) = self.views.get(kind).and_then(|a| a.bead()) {
+                bead.follow(&self.ui, (from + x, y))?;
+            }
+        }
         if what == Pointer::Down && kind == Kind::Todo && self.views.todo.as_ref().is_some_and(Todo::striking) {
             self.start(Timer::Cross, CROSSED);
         }
@@ -2110,7 +2154,7 @@ impl App {
             }
             self.refresh()?;
         }
-        if !self.pull.busy() && self.stretchy() {
+        if !self.pull.busy() && self.stretchy() && !self.fixed() {
             let half = (self.end() - self.drawn.0).max(1.0) / 2.0;
             let to = pull::lean((x + self.start_x - self.drawn.0) / half - 1.0);
             // Whole pixels, so text stays sharp.
@@ -2128,12 +2172,20 @@ impl App {
         self.ui.motion && self.config.stretchy
     }
 
+    /// The quick settings are a menu and not one of the cards, so they stay
+    /// where they are and lead nowhere to the side.
+    fn fixed(&self) -> bool {
+        self.state.view() == View::Expanded(Kind::Menu)
+    }
+
     /// Bends as far as it is pulled.
     fn give(&mut self, ms: u64) -> Result<()> {
         if !self.stretchy() {
             return Ok(());
         }
-        self.stop(Timer::Still);
+        if self.pull.sideways() && self.fixed() {
+            return Ok(());
+        }
         let free = !self.pull.sideways() || self.state.can_swipe();
         let bend = self.pull.bend(self.drawn.2, free);
         self.main.bend(&self.ui, bend, ms)?;
@@ -2146,10 +2198,9 @@ impl App {
         if !self.stretchy() {
             return Ok(());
         }
+        let speed = if self.fixed() { 0.0 } else { speed };
         self.main.relax(&self.ui, speed)?;
-        self.bubble.relax(&self.ui, speed)?;
-        self.start(Timer::Still, Duration::from_millis(500));
-        Ok(())
+        self.bubble.relax(&self.ui, speed)
     }
 
     /// A gesture went far enough.
@@ -2225,9 +2276,21 @@ impl App {
     }
 
     fn up(&mut self, x: f32, y: f32) -> Result<()> {
+        let asked = self.views.ai.as_ref().is_some_and(Ai::has_asks);
         self.offer(Pointer::Up, x, y)?;
+        // Of whichever view, as another one may be on show by now.
+        for kind in [Kind::Music, Kind::Ai, Kind::Focus, Kind::Todo, Kind::Call, Kind::Plugin] {
+            if let Some(bead) = self.views.get(kind).and_then(|a| a.bead()) {
+                bead.let_go(&self.ui)?;
+            }
+        }
         let tapped = self.pressed && !self.spent;
         self.pressed = false;
+        if asked && !self.views.ai.as_ref().is_some_and(Ai::has_asks) {
+            // That was the last question.
+            self.press = None;
+            return self.asked();
+        }
         if let Some(on) = self.views.connect.as_mut().and_then(Connect::take) {
             return self.answer_connect(on);
         }
@@ -2280,6 +2343,9 @@ impl App {
     fn timer(&mut self, id: usize) -> Result<()> {
         if id == Timer::Trim as usize {
             self.stop(Timer::Trim);
+            (self.trimming, self.trimmed) = (false, Instant::now());
+            // All of it is dealt with now.
+            self.ui.gpu.drew();
             // Settings are rarely open, so they keep nothing in memory.
             if self.state.view() != View::Expanded(Kind::Menu) {
                 if let Some(menu) = self.views.menu.take() {
@@ -2296,6 +2362,9 @@ impl App {
             }
             if self.drawn.2 + SPARE <= CANVAS.1 && self.windows.room > CANVAS.1 {
                 self.make_room(CANVAS.1)?;
+            }
+            if let Some(view) = &mut self.views.status {
+                view.rest()?;
             }
             self.ui.gpu.trim();
             self.save_memory();
@@ -2345,14 +2414,14 @@ impl App {
                 self.pull = Pull::default();
                 self.relax(speed)?;
             }
-        } else if id == Timer::Still as usize {
-            self.stop(Timer::Still);
-            self.main.rest()?;
-            self.bubble.rest()?;
         } else if id == Timer::Look as usize {
             // Drawing takes about 4 MB that stay until they are handed back.
-            if !matches!(self.state.view(), View::Expanded(_)) && self.ui.gpu.drew() {
-                self.start(Timer::Trim, Duration::from_secs(3));
+            // Something that changes every second must not put it off forever, nor
+            // have it done all the time.
+            if !matches!(self.state.view(), View::Expanded(_)) && !self.trimming && self.ui.gpu.drew() {
+                let often = self.trimmed.elapsed() < Duration::from_secs(12);
+                self.start(Timer::Trim, Duration::from_secs(if often { 10 } else { 3 }));
+                self.trimming = true;
             }
             self.look()?;
         } else if id == Timer::Clock as usize {
@@ -2409,7 +2478,7 @@ impl App {
 
     /// Not while something is open, which is about to be used.
     fn save_memory(&self) {
-        if self.settings.is_none() && !matches!(self.state.view(), View::Expanded(_)) {
+        if !matches!(self.state.view(), View::Expanded(_)) {
             crate::thrift::rest();
         }
     }
@@ -2434,7 +2503,7 @@ impl App {
         self.mind.stir(Instant::now());
         self.state.alert(kind);
         self.start(Timer::Alert, match kind {
-            Kind::Status => BRIEF,
+            Kind::Status => self.views.status.as_ref().and_then(StatusView::stays).unwrap_or(BRIEF),
             Kind::Update => {
                 self.mentioned();
                 OFFER

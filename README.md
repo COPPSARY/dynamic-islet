@@ -27,10 +27,10 @@ when you point at it, and gets out of the way of your windows.
 - **AI tools:** usage limits, sessions and replies. Answer questions and permission requests from the island.
 - **Builds and tests:** put `sky` in front of a command to see when it passes or fails.
 - **Calls:** time, volume and mute while your microphone is in use, and who is talking.
-- **Alerts:** battery, Bluetooth devices, low memory, and notifications from the apps you pick.
+- **Alerts:** battery, low memory, Bluetooth devices that move as they connect, with the battery of each earbud and the case, and notifications from the apps you pick.
 - **Focus timer:** work and break rounds, which can pause your music.
 - **To-do:** a short list for today, with tasks that come back every day.
-- **Plugins:** add cards of your own, [made in any language](docs/plugins.md).
+- **Plugins:** browse cards that others made, or [make your own](docs/plugins.md) in any language.
 - **Your bar:** add the time, date, battery, tasks left and your own emoji or picture.
 - **Your look:** sixteen themes, among them Ribbon, Angel, Christmas, a snow globe with a tree and lights, and Edgerunners, Spider-Man and
   Hunter x Hunter, each with a picture of its own. Choose a floating island or a notch, round or cut corners,
@@ -160,6 +160,10 @@ notifications that Windows keeps points to. Nothing is sent anywhere.
 
 **Plugins.** These are programs made by others, which can read your files and use the internet. None runs
 until you turn it on. [What to know before you do](docs/plugins.md#is-it-safe)
+
+**Browsing plugins.** When you open "Browse plugins", Skylight gets the public list, the logos, and what you install
+from GitHub. While something from the list is installed and on, it gets the list once a day to look for new versions. Turn that off
+in the settings. As with any download, GitHub sees your internet address. Nothing else is sent.
 
 **Lyrics.** Synced lyrics send the song title, artist and length to an online lyrics
 service. Turn them off in settings. Titles from a web
