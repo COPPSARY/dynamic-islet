@@ -9,7 +9,7 @@ use crate::settings::Settings;
 use crate::shape::Shape;
 use crate::sources::levels::Levels;
 use crate::sources::voice::Trouble;
-use crate::sources::{self, ai, behind, lyrics, media, memory, notices, plugins, power, store, Event};
+use crate::sources::{self, ai, behind, lyrics, media, memory, notices, plugins, power, store, Event, Pane};
 use crate::render::icons;
 use crate::ui::{Layer, Ui};
 use crate::views::parts::icon;
@@ -236,6 +236,8 @@ pub struct App {
     pane: Option<crate::lens::Pane>,
     seen: Option<Box<behind::Shot>>,
     behind: Option<behind::Behind>,
+    /// The same for the settings window.
+    behind_settings: Option<behind::Behind>,
     /// The background picture, what it is, and its height for a width of 1.
     picture: CompositionSurfaceBrush,
     loaded: Option<(crate::theme::Art, f32)>,
@@ -591,6 +593,7 @@ impl App {
             updates: Default::default(),
             seen: None,
             behind: None,
+            behind_settings: None,
             loaded: None,
             rested: 0.0,
             drawn: (0.0, 0.0, 0.0),
@@ -1338,7 +1341,12 @@ impl App {
                 #[cfg(target_os = "linux")]
                 Event::Desktop(news) => self.desktop(news)?,
                 Event::Picture(got) => self.pictured(got.map(|p| *p))?,
-                Event::Behind(shot) => {
+                Event::Behind(Pane::Settings, shot) => {
+                    if let Some(settings) = &mut self.settings {
+                        settings.show_behind(&self.ui, shot)?;
+                    }
+                }
+                Event::Behind(Pane::Island, shot) => {
                     let real = shot.real;
                     let old = self.seen.replace(shot).map(|s| s.real);
                     self.glaze()?;

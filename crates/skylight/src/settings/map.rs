@@ -52,10 +52,10 @@ pub(super) fn tabs(page: Page) -> &'static [(Page, &'static str)] {
     if matches!(page, Page::Studio | Page::Editor) { &[] } else { SECTIONS[section(page)].tabs }
 }
 
-/// Where each tab is. They end where the page does.
+/// Where each tab is. They end beside the button to close.
 pub(super) fn tab_areas(page: Page) -> Vec<Area> {
     let widths: Vec<f32> = tabs(page).iter().map(|t| units(tr(t.1)) * 7.4 + 28.0).collect();
-    let mut x = X + W - widths.iter().sum::<f32>();
+    let mut x = CLOSE.0 - 12.0 - widths.iter().sum::<f32>();
     widths.into_iter().map(|w| { x += w; (x - w, TABS_AT, w, TABS_H) }).collect()
 }
 

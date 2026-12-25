@@ -7,6 +7,7 @@ use crate::i18n::{fill, tr};
 use crate::pets::{Animal, COLUMNS, ROWS};
 use crate::render::icons::{self, Icon};
 use crate::render::text::{style, Align};
+use crate::sources::behind::Shot;
 use crate::sources::picture;
 use crate::sources::plugins::{Act, Listed, Mark};
 use crate::theme::{from_hsv, rgb, to_hsv, Back, Corner, Kit, Theme, LIGHT, PRESETS};
@@ -27,9 +28,11 @@ use windows::core::Result;
 use windows::UI::Composition::ContainerVisual;
 
 mod draw;
+mod glass;
 mod map;
 mod studio;
 mod themes;
+use glass::Glass;
 use map::*;
 use studio::*;
 use themes::*;
@@ -39,6 +42,8 @@ use themes::*;
 #[cfg_attr(target_os = "linux", path = "../linux/settings.rs")]
 mod frame;
 pub use frame::{Frame, Proc};
+#[cfg(windows)]
+pub use frame::follow;
 
 /// Keys as Windows numbers them.
 pub const ESCAPE: u32 = 0x1b;
@@ -53,6 +58,7 @@ const SIDE_Y: f32 = 66.0;
 /// The tabs of a section, beside its title.
 const TABS_AT: f32 = 17.0;
 const TABS_H: f32 = 32.0;
+const CLOSE: Area = (SIZE.0 - 44.0, 19.0, 28.0, 28.0);
 const PAD: f32 = 26.0;
 /// Where the page starts, and how wide it is.
 const X: f32 = SIDE + PAD;
@@ -80,6 +86,8 @@ const SHAPE_H: f32 = 76.0;
 const SKY: Rgb = (0.25, 0.64, 1.0);
 
 type Rgb = (f32, f32, f32);
+/// How strong the ink of less important text is.
+const QUIET: f32 = 0.62;
 /// A box: x, y, width and height.
 type Area = (f32, f32, f32, f32);
 
@@ -298,6 +306,9 @@ pub struct Settings {
     /// Shortcut waiting for its keys.
     listening: Option<usize>,
     trouble: Option<&'static str>,
+    glass: Glass,
+    /// What is behind the window, as last seen.
+    seen: Option<Box<Shot>>,
     layer: Layer,
     /// The moving drawing of a step, only while it is seen.
     art: Option<Guide>,
@@ -322,16 +333,18 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn open(ui: &Ui, proc: Proc) -> Result<Self> {
+    pub fn open(ui: &Ui, proc: Proc, black: f32) -> Result<Self> {
         let layer = ui.layer(SIZE, |_| Ok(()))?;
         layer.look(ui, 1.0, 0.0, 1.0, 1)?;
         let root = ui.c.CreateContainerVisual()?;
         root.SetSize(ui.v2(SIZE))?;
+        let glass = Glass::new(ui, SIZE, black)?;
+        root.Children()?.InsertAtTop(&glass.root)?;
         root.Children()?.InsertAtTop(&layer.visual)?;
-        let frame = Frame::open(ui, proc, SIZE, &root)?;
+        let frame = Frame::open(ui, proc, SIZE, glass::ROUND, &root)?;
         let tile = |piece| picture::cut(piece, (TILE.1 - 24.0) / TILE.0, 10.0 / TILE.0);
         Ok(Self {
-            frame, root, page: Page::Look, last: std::array::from_fn(|i| SECTIONS[i].tabs[0].0), title: "", items: vec![], theme: Theme::default(), scroll: 0.0,
+            frame, root, glass, seen: None, page: Page::Look, last: std::array::from_fn(|i| SECTIONS[i].tabs[0].0), title: "", items: vec![], theme: Theme::default(), scroll: 0.0,
             at: None, held: None, listening: None, trouble: None, layer, art: None, turned: None,
             samples: Kit::ALL.map(|kit| picture::sample(kit).map(tile)),
             sky: picture::sky().map(tile),
@@ -342,6 +355,24 @@ impl Settings {
             half: None,
             draft_source: None,
         })
+    }
+
+    /// How black the glass is, from 0 to 1.
+    pub fn set_black(&mut self, ui: &Ui, black: f32) -> Result<()> {
+        self.glass.set_black(ui, black, self.seen.as_deref())
+    }
+
+    /// Another picture of what is behind the window.
+    pub fn show_behind(&mut self, ui: &Ui, shot: Box<Shot>) -> Result<()> {
+        self.glass.show(ui, Some(&shot))?;
+        self.seen = Some(shot);
+        Ok(())
+    }
+
+    /// Whether the window can be moved by this place, which does nothing else.
+    pub fn grips(&self, x: f32, y: f32) -> bool {
+        let taken = inside(CLOSE, (x, y)) || tab_areas(self.page).into_iter().any(|a| inside(a, (x, y)));
+        y < HEAD_Y - 14.0 && !taken && self.delete_modal.is_none()
     }
 
     pub fn front(&self) {
@@ -585,6 +616,9 @@ impl Settings {
         if x < SIDE {
             return beside(x, y).map(|i| Pick::Page(self.last[i]));
         }
+        if inside(CLOSE, (x, y)) {
+            return Some(Pick::Close);
+        }
         if let Some(i) = tab_areas(self.page).into_iter().position(|a| inside(a, (x, y))) {
             return Some(Pick::Page(tabs(self.page)[i].0));
         }
@@ -753,13 +787,11 @@ impl Settings {
 
     fn paint(&self, ui: &Ui) -> Result<()> {
         self.layer.redraw(ui, |c| {
-            c.fill((0.115, 0.115, 0.125));
-            self.draw_items(ui, c)?;
-            // Covers what scrolled under the title.
-            c.card((SIDE, 0.0, SIZE.0 - SIDE, HEAD_Y - 14.0), 0.0, &c.color((0.115, 0.115, 0.125), 1.0)?);
+            c.within((SIDE, HEAD_Y - 14.0, SIZE.0 - SIDE, SIZE.1), |c| self.draw_items(ui, c))?;
             c.text.draw(c.dc, self.title, style(22.0, 700.0, Align::Left), (X, 18.0, W, 30.0), &c.white(1.0)?)?;
             self.draw_tabs(c)?;
             self.draw_side(c)?;
+            self.draw_close(c)?;
             if self.delete_modal.is_some() {
                 self.draw_delete_modal(c)?;
             }

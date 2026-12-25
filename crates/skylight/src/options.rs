@@ -679,6 +679,10 @@ impl App {
                     label: tr("Font"), note: String::new(), options: FONTS.iter().map(|f| tr(f.0)).collect(),
                     at: FONTS.iter().position(|f| f.1 == c.font.as_deref()), what: Which::Font,
                 });
+                // Older versions of Windows cannot look behind just one window.
+                if !behind::hides() {
+                    items.push(slide(tr("Glass to black"), "%", (0, 100), c.settings_black, Slide::Black));
+                }
                 items.push(Item::Head(""));
                 items.push(Item::Row(self.version_row()));
                 items.push(on(tr("Check for updates"), c.updates, Pick::Updates, tr("Asks GitHub once a day. Installs nothing without your click")));
@@ -832,14 +836,24 @@ impl App {
     pub(super) fn open_settings(&mut self, page: Page) -> Result<()> {
         match &self.settings {
             Some(s) => s.front(),
-            None => self.settings = Some(Settings::open(&self.ui, os::settings_proc())?),
+            None => self.settings = Some(Settings::open(&self.ui, os::settings_proc(), self.config.settings_black as f32 / 100.0)?),
         }
         self.state.close();
         self.state.peek(false);
         self.state.reveal();
         self.state.quiet = false;
         self.look()?;
-        self.turn(page, None)
+        self.turn(page, None)?;
+        self.watch_settings();
+        Ok(())
+    }
+
+    /// Looks behind the settings only while something of it can be seen.
+    pub(super) fn watch_settings(&mut self) {
+        let area = self.settings.as_ref().filter(|_| self.config.settings_black < 100 && !behind::hides()).and_then(|s| s.frame.area());
+        if area.is_some() || self.behind_settings.is_some() {
+            self.behind_settings.get_or_insert_with(|| behind::Behind::start(Pane::Settings)).watch(area);
+        }
     }
 
     pub(super) fn close_settings(&mut self) -> Result<()> {
@@ -848,6 +862,7 @@ impl App {
         }
         store::close();
         self.settings = None;
+        self.watch_settings();
         self.studio_draft = None;
         self.custom_store.live = crate::custom::lent_image(&self.config.theme);
         self.custom_store.sweep();
@@ -875,6 +890,7 @@ impl App {
         match pick {
             Pick::Page(to) => page = to,
             Pick::Window => return self.open_settings(Page::Look),
+            Pick::Close => return self.close_settings(),
             Pick::Chat => return self.open_settings(Page::Talk),
             Pick::Theme(i) => {
                 c.active_custom = None;
@@ -1149,6 +1165,13 @@ impl App {
                     Slide::Visits => c.visit_minutes = to,
                     Slide::Work => c.focus = to,
                     Slide::Rest => c.rest = to,
+                    Slide::Black => {
+                        c.settings_black = to;
+                        if let Some(s) = &mut self.settings {
+                            s.set_black(&self.ui, part)?;
+                        }
+                        self.watch_settings();
+                    }
                     Slide::Hue | Slide::Rich | Slide::Light => {
                         let shade = &mut self.shades[0];
                         *shade = recolour(*shade, what, if what == Slide::Hue { to as f32 / 360.0 } else { part });
@@ -1629,7 +1652,7 @@ impl App {
         // Glass must not see itself where it looks at the whole screen.
         self.windows.private(self.config.private || (glass && behind::hides()));
         if glass && self.behind.is_none() {
-            self.behind = Some(behind::Behind::start());
+            self.behind = Some(behind::Behind::start(Pane::Island));
         }
         let loaded = self.loaded.as_ref().map(|l| l.0.clone());
         if let Some(art) = theme.art().filter(|art| loaded.as_ref() != Some(art)) {
@@ -1872,7 +1895,7 @@ fn apply_custom_slide(draft: &mut CustomTheme, shades: &mut [(f32, f32, f32); 2]
             };
             draft.line = from_hsv(shade.0, shade.1, shade.2);
         }
-        Slide::Low | Slide::Work | Slide::Rest | Slide::Visits => {}
+        Slide::Low | Slide::Work | Slide::Rest | Slide::Visits | Slide::Black => {}
     }
 }
 

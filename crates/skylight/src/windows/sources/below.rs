@@ -1,6 +1,7 @@
-//! Pictures of the windows below the island, each taken by itself. So the
-//! island is never in them, and need not be hidden from screenshots.
+//! Pictures of the windows below the island or the settings, each taken by
+//! itself. So their own window is never in them, and need not be hidden from screenshots.
 
+use super::Pane;
 use std::time::{Duration, Instant};
 use windows::core::{factory, w, Interface, Result};
 use windows::Foundation::Metadata::ApiInformation;
@@ -51,6 +52,8 @@ pub struct Below {
     /// Looks left until there has to be something everywhere.
     empty: u32,
     card: bool,
+    /// Whose glass it is for. Only what is below that window counts.
+    pane: Pane,
 }
 
 /// Where a window is, and how solid it is as a whole.
@@ -86,7 +89,7 @@ struct Eye {
 impl Below {
     /// The driver of a graphics card takes some 45 MB, so without `card` Windows
     /// brings the pictures over by itself.
-    pub fn new(card: bool) -> Result<Self> {
+    pub fn new(card: bool, pane: Pane) -> Result<Self> {
         let open = |kind| unsafe {
             let (mut device, mut context) = (None, None);
             D3D11CreateDevice(
@@ -102,7 +105,7 @@ impl Below {
         let kinds = if card { [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] } else { [D3D_DRIVER_TYPE_WARP, D3D_DRIVER_TYPE_HARDWARE] };
         let (device, context) = open(kinds[0]).or_else(|_| open(kinds[1]))?.ok_or(E_FAIL)?;
         let shared = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&device.cast::<IDXGIDevice>()?)? }.cast()?;
-        Ok(Self { device, context, shared, open: vec![], area: RECT::default(), empty: EMPTY, card })
+        Ok(Self { device, context, shared, open: vec![], area: RECT::default(), empty: EMPTY, card, pane })
     }
 
     /// Opaque BGRA pixels of an area of the screen, without the island. None if
@@ -110,7 +113,7 @@ impl Below {
     pub fn look(&mut self, area: RECT) -> Result<Option<Vec<u8>>> {
         // Only as far down as the last time, as those further down were covered.
         let same = area == self.area && !self.open.is_empty()
-            && windows(area).map(Some).chain(std::iter::repeat(None)).zip(&self.open).all(|(now, was)| now == Some(was.0));
+            && windows(area, self.pane).map(Some).chain(std::iter::repeat(None)).zip(&self.open).all(|(now, was)| now == Some(was.0));
         // The first picture of a window can come before what is in it.
         let waits = (1..EMPTY).contains(&self.empty);
         let mut news = !same || waits;
@@ -127,7 +130,7 @@ impl Below {
         let (w, h) = (area.right - area.left, area.bottom - area.top);
         let mut all = vec![0; (w * h * 4) as usize];
         let mut old = std::mem::take(&mut self.open);
-        for now in windows(area) {
+        for now in windows(area, self.pane) {
             let place = now.at;
             let size = reach(area, place);
             let known = old.iter().position(|o| o.0.window == now.window).map(|i| old.swap_remove(i).1);
@@ -326,11 +329,11 @@ fn under(all: &mut [u8], w: usize, part: &[u8], pw: usize, (x, y): (usize, usize
 
 /// Windows below the island that reach into the area. The top one is first, and
 /// the desktop last.
-fn windows(area: RECT) -> impl Iterator<Item = Place> {
-    let (island, input) = unsafe {
-        (FindWindowW(w!("SkylightVisual"), None).ok(), FindWindowW(w!("SkylightInput"), None).ok())
-    };
-    let first = unsafe { island.map_or_else(|| GetTopWindow(None), |w| GetWindow(w, GW_HWNDNEXT)) }.ok();
+fn windows(area: RECT, pane: Pane) -> impl Iterator<Item = Place> {
+    // The shadow of the settings is the lowest part of them.
+    let own = match pane { Pane::Island => w!("SkylightVisual"), Pane::Settings => w!("SkylightSettingsShadow") };
+    let (own, input) = unsafe { (FindWindowW(own, None).ok(), FindWindowW(w!("SkylightInput"), None).ok()) };
+    let first = unsafe { own.map_or_else(|| GetTopWindow(None), |w| GetWindow(w, GW_HWNDNEXT)) }.ok();
     std::iter::successors(first, |w| unsafe { GetWindow(*w, GW_HWNDNEXT) }.ok())
         .take(WINDOWS)
         .filter(move |w| Some(*w) != input)
@@ -418,7 +421,7 @@ mod tests {
     #[ignore]
     fn the_desktop_can_be_seen() {
         assert!(possible());
-        let mut below = Below::new(false).unwrap();
+        let mut below = Below::new(false, Pane::Island).unwrap();
         let area = RECT { left: 100, top: 0, right: 900, bottom: 80 };
         for area in [area, RECT { bottom: 700, ..area }] {
             let all = below.look(area).unwrap().unwrap();
@@ -449,7 +452,7 @@ mod tests {
                 unsafe { DispatchMessageW(&m) };
             }
         }
-        let mut below = Below::new(false).unwrap();
+        let mut below = Below::new(false, Pane::Island).unwrap();
         let mut white = |bottom| {
             let mut last = vec![];
             for _ in 0..20 {

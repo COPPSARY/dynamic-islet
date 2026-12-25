@@ -47,6 +47,13 @@ mod audio;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::OnceLock;
 
+/// Which glass a picture of the screen is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pane {
+    Island,
+    Settings,
+}
+
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub enum Event {
     /// A complete settings file changed outside the app, with the save generation seen before reading it.
@@ -93,7 +100,7 @@ pub enum Event {
     CustomImported(std::result::Result<crate::custom::CustomTheme, String>),
     /// The screen behind the island changed.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
-    Behind(Box<behind::Shot>),
+    Behind(Pane, Box<behind::Shot>),
     /// A plugin ran.
     Plugin(plugins::News),
     /// The list of plugins was read, or one of them installed.

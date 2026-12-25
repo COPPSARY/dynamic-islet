@@ -2,7 +2,7 @@
 
 mod below;
 
-use super::{post, Event};
+use super::{post, Event, Pane};
 use below::Below;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -37,10 +37,10 @@ pub fn hides() -> bool {
 pub struct Behind(Arc<(Mutex<Option<RECT>>, Condvar)>);
 
 impl Behind {
-    pub fn start() -> Self {
+    pub fn start(pane: Pane) -> Self {
         let me = Self(Arc::new((Mutex::new(None), Condvar::new())));
         let mine = me.clone();
-        std::thread::spawn(move || mine.run());
+        std::thread::spawn(move || mine.run(pane));
         me
     }
 
@@ -53,7 +53,7 @@ impl Behind {
         }
     }
 
-    fn run(&self) {
+    fn run(&self, pane: Pane) {
         let (lock, wake) = &*self.0;
         let (mut last, mut changed) = (None, Instant::now());
         let (mut area, mut below) = (None, None);
@@ -68,7 +68,7 @@ impl Behind {
             drop(want);
             let shot = match area {
                 Some(area) if hides() => grab(area),
-                Some(area) => match look(&mut below, &mut card, area) {
+                Some(area) => match look(&mut below, &mut card, area, pane) {
                     None => continue,
                     shot => shot,
                 },
@@ -79,7 +79,7 @@ impl Behind {
             };
             if let Some(new) = shot.as_ref().filter(|_| shot != last) {
                 changed = Instant::now();
-                post(Event::Behind(Box::new(new.clone())));
+                post(Event::Behind(pane, Box::new(new.clone())));
             }
             last = shot;
         }
@@ -89,13 +89,13 @@ impl Behind {
 /// Puts part of the screen together from the windows there. None if nothing
 /// changed, or after trouble. Then it starts anew, as with a graphics driver that was replaced,
 /// and with the graphics card, in case it could not see without.
-fn look(below: &mut Option<Below>, card: &mut bool, area: RECT) -> Option<Shot> {
+fn look(below: &mut Option<Below>, card: &mut bool, area: RECT, pane: Pane) -> Option<Shot> {
     let (w, h) = (area.right - area.left, area.bottom - area.top);
     if w <= 0 || h <= 0 {
         return None;
     }
     if below.is_none() {
-        *below = Below::new(*card).ok();
+        *below = Below::new(*card, pane).ok();
     }
     let seen = below.as_mut()?.look(area);
     if seen.is_err() {

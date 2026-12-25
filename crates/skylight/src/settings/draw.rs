@@ -19,8 +19,15 @@ impl Settings {
         Ok(())
     }
 
+    pub(super) fn draw_close(&self, c: &Canvas) -> Result<()> {
+        let over = self.at.is_some_and(|at| inside(CLOSE, at));
+        let (x, y) = (CLOSE.0 + CLOSE.2 / 2.0, CLOSE.1 + CLOSE.3 / 2.0);
+        c.disc((x, y), CLOSE.2 / 2.0, &c.white(if over { 0.2 } else { 0.1 })?);
+        icon(c, &icons::CROSS, (x, y), 15.0, if over { 1.0 } else { 0.7 })
+    }
+
     pub(super) fn draw_side(&self, c: &Canvas) -> Result<()> {
-        c.card((0.0, 0.0, SIDE, SIZE.1), 0.0, &c.color((0.085, 0.085, 0.095), 1.0)?);
+        c.card((SIDE - 1.0, 24.0, 1.0, SIZE.1 - 48.0), 0.0, &c.white(0.08)?);
         c.card((18.0, 20.0, 25.0, 25.0), 6.5, &c.color(SKY, 1.0)?);
         icon(c, &icons::LOGO, (30.5, 32.5), 18.0, 1.0)?;
         c.text.draw(c.dc, "Skylight", style(16.0, 680.0, Align::Left), (52.0, 19.0, SIDE - 62.0, 27.0), &c.white(0.95)?)?;
@@ -77,7 +84,7 @@ impl Settings {
         if note.is_empty() {
             return Ok(());
         }
-        c.text.draw(c.dc, note, style(12.0, 460.0, Align::Left), (X + INSET, top + 21.0, w, 17.0), &c.white(0.5)?)
+        c.text.draw(c.dc, note, style(12.0, 460.0, Align::Left), (X + INSET, top + 21.0, w, 17.0), &c.white(QUIET)?)
     }
 
     pub(super) fn draw_item(&self, ui: &Ui, c: &Canvas, i: usize, item: &Item, y: f32, h: f32) -> Result<()> {
@@ -89,7 +96,7 @@ impl Settings {
         match item {
             Item::Head(title) => {
                 let area = (X + INSET, y + h - 26.0, W, 20.0);
-                c.text.draw(c.dc, title, style(12.5, 600.0, Align::Left), area, &c.white(0.5)?)
+                c.text.draw(c.dc, title, style(12.5, 600.0, Align::Left), area, &c.white(QUIET)?)
             }
             Item::Row(row) => {
                 if over && row.pick.is_some() && !matches!(row.end, End::Switch(_)) {
@@ -104,7 +111,7 @@ impl Settings {
                     }
                     End::More => icon(c, &icons::MORE, (right - 5.0, middle), 17.0, 0.45),
                     End::Word(word) => {
-                        c.text.draw(c.dc, word, style(14.0, 560.0, Align::Right), (right - 90.0, y, 90.0, h), &c.white(0.5)?)
+                        c.text.draw(c.dc, word, style(14.0, 560.0, Align::Right), (right - 90.0, y, 90.0, h), &c.white(QUIET)?)
                     }
                     End::Nothing => Ok(()),
                 }
@@ -256,7 +263,7 @@ impl Settings {
         if let Some((area, act)) = act(p, side, y) {
             match act {
                 Act::Do { text, main, pick } => self.draw_button(c, &Button { text: text.clone(), main: *main, pick: pick.clone() }, area, 12.5)?,
-                Act::Say(text) => c.text.draw(c.dc, text, style(12.5, 520.0, Align::Right), area, &c.white(0.5)?)?,
+                Act::Say(text) => c.text.draw(c.dc, text, style(12.5, 520.0, Align::Right), area, &c.white(QUIET)?)?,
             }
             room -= area.2 + 6.0;
         }
@@ -282,7 +289,7 @@ impl Settings {
             start += c.text.width(tr("Not checked"), small)? + 9.0;
         }
         if start + 40.0 < room {
-            c.text.draw(c.dc, &from, style(12.5, 460.0, Align::Left), (x + start, y + 11.5, room - start, 22.0), &c.white(0.45)?)?;
+            c.text.draw(c.dc, &from, style(12.5, 460.0, Align::Left), (x + start, y + 11.5, room - start, 22.0), &c.white(QUIET)?)?;
         }
         let mut top = y + 33.0;
         if !p.about.text.is_empty() {
@@ -291,7 +298,7 @@ impl Settings {
         }
         // The user agrees to this command, so none of it is cut off.
         let how = c.text.fit(&p.note, style(12.0, 460.0, Align::Left), right - x)?;
-        c.text.draw(c.dc, &p.note, how, (x, top, right - x, 17.0), &c.white(0.5)?)
+        c.text.draw(c.dc, &p.note, how, (x, top, right - x, 17.0), &c.white(QUIET)?)
     }
 
     pub(super) fn draw_button(&self, c: &Canvas, button: &Button, area: Area, size: f32) -> Result<()> {

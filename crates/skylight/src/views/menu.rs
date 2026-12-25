@@ -82,6 +82,8 @@ pub enum Slide {
     Visits,
     Work,
     Rest,
+    /// The glass of the settings window.
+    Black,
 }
 
 /// Settings with a few values.
@@ -141,8 +143,9 @@ pub enum Pick {
     /// Waits for keys, or stops waiting.
     Listen,
     Quiet,
-    /// Opens the settings window.
+    /// Opens the settings window, or closes it.
     Window,
+    Close,
     Fullscreen,
     Edge,
     Alerts,

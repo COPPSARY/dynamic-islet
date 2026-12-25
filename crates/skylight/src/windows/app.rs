@@ -290,6 +290,20 @@ unsafe extern "system" fn adjust_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
         }
         WM_CHAR => with(|a| a.adjust(|s, _| Ok(s.typed(w.0 as u16)))),
         WM_CLOSE => with(App::close_settings),
+        // Free places at the top move the window.
+        WM_NCHITTEST => {
+            let mut at = POINT { x: l.0 as i16 as i32, y: (l.0 >> 16) as i16 as i32 };
+            let _ = unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut at) };
+            let free = with(|a| {
+                let (x, y) = (at.x as f32 / a.ui.scale, at.y as f32 / a.ui.scale);
+                a.settings.as_ref().is_some_and(|s| s.grips(x, y))
+            });
+            return LRESULT(if free == Some(true) { HTCAPTION } else { HTCLIENT } as isize);
+        }
+        WM_MOVE | WM_SIZE => {
+            unsafe { crate::settings::follow(h) };
+            with(|a| { a.watch_settings(); Ok(()) })
+        }
         WM_ACTIVATE if w.0 & 0xffff != 0 => {
             let _ = with(App::returned);
             return unsafe { DefWindowProcW(h, m, w, l) };

@@ -125,6 +125,8 @@ pub struct Config {
     pub notch_split: bool,
     /// Split, names and titles on the bar in place of the small pill's signs.
     pub split_long: bool,
+    /// How black the glass of the settings window is, in percent.
+    pub settings_black: u32,
     /// Stay visible over fullscreen apps.
     pub fullscreen: bool,
     pub hide: Hide,
@@ -249,7 +251,7 @@ fn take_over(old: &Path, new: &Path) -> std::io::Result<()> {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { theme: Theme::default(), active_custom: None, notch: false, notch_split: false, split_long: false, fullscreen: false,
+        Self { theme: Theme::default(), active_custom: None, notch: false, notch_split: false, split_long: false, settings_black: 50, fullscreen: false,
             // A Mac keeps the island below the camera or the menu bar, where an
             // app window is nearly always under it.
             hide: if cfg!(target_os = "macos") { Hide::Off } else { Hide::Apps }, edge: true, alerts: true, motion: Motion::Windows, stretchy: true, single: true, power: true, devices: true, low: 20, memory: Memory::Open, pet: None, visits: true, visit_minutes: 45, visit_done: false, visit_notice: false,
@@ -506,6 +508,7 @@ impl Config {
                 "notch" => c.notch = on,
                 "notch_split" => c.notch_split = on,
                 "split_long" => c.split_long = on,
+                "settings_black" => c.settings_black = number(50).min(100),
                 "show_in_fullscreen" => c.fullscreen = on,
                 "stretchy" => c.stretchy = on,
                 "swipe_moves_one" => c.single = on,
@@ -644,6 +647,8 @@ impl Config {
              # On a Mac with a camera notch: a part of the bar on each side of it.\n\
              notch_split = {}\n\
              split_long = {}\n\
+             # The glass of the settings window, from 0 for clear to 100 for black.\n\
+             settings_black = {}\n\
              show_in_fullscreen = {}\n\
              # Hide by itself: off, apps (while an app window is in the way) or always.\n\
              auto_hide = {}\n\
@@ -681,7 +686,7 @@ impl Config {
             t.kept.map_or(String::new(), |(corner, size)| format!("{} {size}", corner_name(corner))),
             pictures,
             yes(t.lent),
-            yes(self.notch), yes(self.notch_split), yes(self.split_long), yes(self.fullscreen),
+            yes(self.notch), yes(self.notch_split), yes(self.split_long), self.settings_black, yes(self.fullscreen),
             match self.hide {
                 Hide::Off => "off",
                 Hide::Apps => "apps",
@@ -1183,7 +1188,7 @@ fn values(text: &str) -> std::collections::HashMap<&str, &str> {
 
 fn valid_value(key: &str, value: &str) -> bool {
     const BOOLS: &[&str] = &[
-        "theme_snow", "theme_tree", "notch", "notch_split", "split_long", "show_in_fullscreen", "stretchy", "swipe_moves_one",
+        "theme_snow", "theme_tree", "notch", "notch_split", "split_long", "settings_black", "show_in_fullscreen", "stretchy", "swipe_moves_one",
         "top_edge", "alerts_while_hidden", "power_alerts", "bluetooth_alerts", "hide_when_idle", "wide", "lyrics", "lyrics_beside",
         "replies", "private", "connect_ai_tool", "logged_ai_tool", "third_ai_tool", "third_ai_tool_commands", "usage",
         "start_with_windows", "usage_percent", "calls", "voice_chat_offered", "pause_music_on_break", "focus_on_island",
@@ -1264,6 +1269,7 @@ mod tests {
             notch: true,
             notch_split: true,
             split_long: true,
+            settings_black: 80,
             fullscreen: true,
             stretchy: false,
             single: false,
