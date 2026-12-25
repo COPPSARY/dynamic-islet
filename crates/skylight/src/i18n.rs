@@ -1,16 +1,21 @@
-//! Interface language. English words at each call site are the keys; Chinese
-//! or Turkish replaces them only when chosen, and anything missing stays in English.
+//! Interface language. English words at each call site are the keys; Khmer,
+//! Chinese or Turkish replaces them only when chosen, and anything missing stays in English.
 
+mod khmer;
 mod turkish;
 
 use std::fmt::{self, Write};
 use std::sync::atomic::{AtomicU8, Ordering};
+use khmer::KM;
 use turkish::TR;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
-    /// Simplified Chinese or Turkish when the desktop is in it, else English.
+    /// Khmer, Simplified Chinese or Turkish when the desktop is in it, else English.
+    /// Only from `settings.txt`; not in the list of the settings.
     System,
+    /// Khmer (ខ្មែរ).
+    Khmer,
     English,
     /// Simplified Chinese (简体中文).
     Chinese,
@@ -20,7 +25,7 @@ pub enum Lang {
 
 impl Default for Lang {
     fn default() -> Self {
-        Self::System
+        Self::English
     }
 }
 
@@ -29,6 +34,7 @@ impl Lang {
     pub fn code(self) -> &'static str {
         match self {
             Self::System => "system",
+            Self::Khmer => "khmer",
             Self::English => "english",
             Self::Chinese => "chinese",
             Self::Turkish => "turkish",
@@ -37,28 +43,46 @@ impl Lang {
 
     pub fn from_code(code: &str) -> Self {
         match code {
+            "khmer" => Self::Khmer,
             "english" => Self::English,
             "chinese" => Self::Chinese,
             "turkish" => Self::Turkish,
-            _ => Self::System,
+            "system" => Self::System,
+            _ => Self::default(),
+        }
+    }
+
+    /// The language itself, where this follows the desktop.
+    pub fn shown(self) -> Self {
+        match self {
+            Self::System => system_locale().map_or(Self::English, |l| Self::of_locale(&l)),
+            own => own,
+        }
+    }
+
+    fn of_locale(locale: &str) -> Self {
+        if locale_is_chinese(locale) {
+            Self::Chinese
+        } else if locale_is(locale, "tr") {
+            Self::Turkish
+        } else if locale_is(locale, "km") {
+            Self::Khmer
+        } else {
+            Self::English
         }
     }
 
     fn number(self) -> u8 {
-        match self {
-            Self::English => 0,
+        match self.shown() {
             Self::Chinese => 1,
             Self::Turkish => 2,
-            Self::System => match system_locale() {
-                Some(l) if locale_is_chinese(&l) => 1,
-                Some(l) if locale_is_turkish(&l) => 2,
-                _ => 0,
-            },
+            Self::Khmer => 3,
+            Self::English | Self::System => 0,
         }
     }
 }
 
-/// 0 for English, 1 for Chinese, 2 for Turkish. Read whenever text is drawn or laid out.
+/// 0 for English, 1 for Chinese, 2 for Turkish, 3 for Khmer. Read whenever text is drawn or laid out.
 static SHOWN: AtomicU8 = AtomicU8::new(0);
 
 pub fn set(lang: Lang) {
@@ -73,11 +97,16 @@ pub fn turkish() -> bool {
     SHOWN.load(Ordering::Relaxed) == 2
 }
 
+pub fn khmer() -> bool {
+    SHOWN.load(Ordering::Relaxed) == 3
+}
+
 /// The hook's sandbox notice prefix, localized only where it is drawn.
 pub fn sandbox_text(s: &str) -> std::borrow::Cow<'_, str> {
     let prefix = match SHOWN.load(Ordering::Relaxed) {
         1 => "在沙箱外执行：",
         2 => "Korumalı alanın dışında:",
+        3 => "នៅក្រៅ sandbox៖",
         _ => return std::borrow::Cow::Borrowed(s),
     };
     if let Some(rest) = s.strip_prefix("Outside the sandbox:\n") {
@@ -91,6 +120,7 @@ pub fn tr(s: &str) -> &str {
     match SHOWN.load(Ordering::Relaxed) {
         1 => lookup_zh(s).unwrap_or(s),
         2 => lookup_tr(s).unwrap_or(s),
+        3 => lookup_km(s).unwrap_or(s),
         _ => s,
     }
 }
@@ -100,6 +130,14 @@ pub fn tr_ctx<'a>(s: &'a str, ctx: &str) -> &'a str {
     if turkish() {
         return match (ctx, s) {
             ("theme", "On") => "Kullanımda",
+            // The page itself is in English.
+            ("discord", _) => s,
+            _ => tr(s),
+        };
+    }
+    if khmer() {
+        return match (ctx, s) {
+            ("theme", "On") => "កំពុងប្រើ",
             // The page itself is in English.
             ("discord", _) => s,
             _ => tr(s),
@@ -163,8 +201,9 @@ fn locale_is_chinese(locale: &str) -> bool {
         || l.starts_with("zh_cn") || l.starts_with("zh_sg")
 }
 
-fn locale_is_turkish(locale: &str) -> bool {
-    locale.split(['-', '_', '.', '@']).next().is_some_and(|l| l.eq_ignore_ascii_case("tr"))
+/// Whether a locale is in the language with this two letter code, in any country.
+fn locale_is(locale: &str, code: &str) -> bool {
+    locale.split(['-', '_', '.', '@']).next().is_some_and(|l| l.eq_ignore_ascii_case(code))
 }
 
 /// The first of the display languages. The user's locale follows the region
@@ -216,12 +255,22 @@ pub fn known(s: &str) -> bool {
     lookup_zh(s).is_some()
 }
 
+/// All Khmer words with their English ones.
+#[cfg(all(test, target_os = "linux"))]
+pub fn khmer_words() -> &'static [(&'static str, &'static str)] {
+    KM
+}
+
 fn lookup_zh(s: &str) -> Option<&'static str> {
     ZH.binary_search_by(|&(k, _)| k.cmp(s)).ok().map(|i| ZH[i].1)
 }
 
 fn lookup_tr(s: &str) -> Option<&'static str> {
     TR.binary_search_by(|&(k, _)| k.cmp(s)).ok().map(|i| TR[i].1)
+}
+
+fn lookup_km(s: &str) -> Option<&'static str> {
+    KM.binary_search_by(|&(k, _)| k.cmp(s)).ok().map(|i| KM[i].1)
 }
 
 // BEGIN_ZH
@@ -873,7 +922,7 @@ mod tests {
 
     #[test]
     fn every_translation_keeps_its_placeholders() {
-        for (name, table) in [("ZH", ZH), ("TR", TR)] {
+        for (name, table) in [("ZH", ZH), ("TR", TR), ("KM", KM)] {
             assert!(table.windows(2).all(|w| w[0].0 < w[1].0), "{name} must be sorted with no duplicates");
             for &(en, own) in table {
                 assert!(!own.trim().is_empty(), "{en}");
@@ -886,17 +935,26 @@ mod tests {
     }
 
     #[test]
-    fn turkish_has_every_word_chinese_has() {
-        assert!(ZH.iter().map(|w| w.0).eq(TR.iter().map(|w| w.0)));
+    fn every_language_has_the_same_words() {
+        for (name, table) in [("TR", TR), ("KM", KM)] {
+            for (zh, own) in ZH.iter().zip(table) {
+                assert_eq!(zh.0, own.0, "{name}");
+            }
+            assert_eq!(ZH.len(), table.len(), "{name}");
+        }
     }
 
     #[test]
-    fn locales_pick_turkish() {
+    fn locales_pick_their_language() {
         for own in ["tr", "tr-TR", "tr-CY", "tr_TR.UTF-8", "tr_TR@euro", "TR"] {
-            assert!(locale_is_turkish(own), "{own}");
+            assert_eq!(Lang::of_locale(own), Lang::Turkish, "{own}");
         }
-        for other in ["en-TR", "trv-TW", "az-Latn-AZ", "zh-CN", ""] {
-            assert!(!locale_is_turkish(other), "{other}");
+        for own in ["km", "km-KH", "km_KH.UTF-8", "KM"] {
+            assert_eq!(Lang::of_locale(own), Lang::Khmer, "{own}");
+        }
+        assert_eq!(Lang::of_locale("zh-Hans-KH"), Lang::Chinese);
+        for other in ["en-TR", "en-KH", "trv-TW", "kmr-TR", "az-Latn-AZ", "zh-TW", ""] {
+            assert_eq!(Lang::of_locale(other), Lang::English, "{other}");
         }
     }
 
@@ -929,10 +987,10 @@ mod tests {
 
     #[test]
     fn language_names_round_trip() {
-        for (code, lang) in [("system", Lang::System), ("english", Lang::English), ("chinese", Lang::Chinese), ("turkish", Lang::Turkish)] {
+        for (code, lang) in [("system", Lang::System), ("khmer", Lang::Khmer), ("english", Lang::English), ("chinese", Lang::Chinese), ("turkish", Lang::Turkish)] {
             assert_eq!(Lang::from_code(code), lang);
             assert_eq!(Lang::from_code(code).code(), code);
         }
-        assert_eq!(Lang::from_code("other"), Lang::System);
+        assert_eq!(Lang::from_code("other"), Lang::English);
     }
 }

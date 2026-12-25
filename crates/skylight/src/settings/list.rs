@@ -72,7 +72,7 @@ mod tests {
 
     #[test]
     fn a_list_opens_below_its_button_and_stays_on_the_page() {
-        for options in [vec!["System", "English", "Chinese (简体中文)"], vec!["跟随系统", "English"]] {
+        for options in [vec!["Khmer (ខ្មែរ)", "English", "Chinese (简体中文)", "Turkish (Türkçe)"], vec!["简体中文", "English"]] {
             let (button, open) = list_areas(&options, HEAD_Y);
             assert!(button.0 >= X + 200.0 && button.0 + button.2 <= X + W - INSET);
             assert!(open.1 >= button.1 + button.3 && (open.0, open.2) == (button.0, button.2));

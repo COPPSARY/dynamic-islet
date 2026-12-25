@@ -39,7 +39,7 @@ const CORNERS: [Corner; 7] = [
 const MOTIONS: [Motion; 3] = [Motion::Windows, Motion::On, Motion::Off];
 const HIDING: [Hide; 3] = [Hide::Off, Hide::Apps, Hide::Always];
 const MEMORY: [Shown; 3] = [Shown::Off, Shown::Open, Shown::Bar];
-const LANGS: [Lang; 4] = [Lang::System, Lang::English, Lang::Chinese, Lang::Turkish];
+const LANGS: [Lang; 4] = [Lang::Khmer, Lang::English, Lang::Chinese, Lang::Turkish];
 const SPONSOR: &str = "https://github.com/sponsors/COPPSARY";
 
 fn switch(label: &str, on: bool, pick: Pick) -> Row {
@@ -692,8 +692,8 @@ impl App {
                 #[cfg(any(windows, target_os = "macos"))]
                 items.push(on(tr("Hide from screenshots and sharing"), c.private, Pick::Private, glass));
                 items.push(Item::List {
-                    label: tr("Language"), options: vec![tr("System"), "English", "Chinese (简体中文)", "Turkish (Türkçe)"],
-                    at: LANGS.iter().position(|l| *l == c.lang), what: Which::Language,
+                    label: tr("Language"), options: vec!["Khmer (ខ្មែរ)", "English", "Chinese (简体中文)", "Turkish (Türkçe)"],
+                    at: LANGS.iter().position(|l| *l == c.lang.shown()), what: Which::Language,
                 });
                 items.push(Item::Choice {
                     label: tr("Font"), note: String::new(), options: FONTS.iter().map(|f| tr(f.0)).collect(),

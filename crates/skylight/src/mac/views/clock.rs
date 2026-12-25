@@ -11,6 +11,8 @@ fn own_locale() -> Option<Retained<AnyObject>> {
         "zh_CN"
     } else if crate::i18n::turkish() {
         "tr_TR"
+    } else if crate::i18n::khmer() {
+        "km_KH"
     } else {
         return None;
     };
@@ -27,6 +29,8 @@ fn own_time(date: &AnyObject, locale: &AnyObject) -> String {
             "HH:mm"
         } else if crate::i18n::chinese() {
             "ah:mm"
+        } else if crate::i18n::khmer() {
+            "h:mm a"
         } else {
             "a h:mm"
         };
