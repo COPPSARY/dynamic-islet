@@ -8,7 +8,7 @@ use crate::settings::Settings;
 use crate::shape::Shape;
 use crate::sources::levels::Levels;
 use crate::sources::voice::Trouble;
-use crate::sources::{self, ai, behind, lyrics, media, memory, notices, plugins, power, Event};
+use crate::sources::{self, ai, behind, lyrics, media, memory, notices, plugins, power, store, Event};
 use crate::render::icons;
 use crate::ui::{Layer, Ui};
 use crate::views::parts::icon;
@@ -1085,6 +1085,7 @@ impl App {
                     }
                 }
                 Event::Plugin(news) => self.plugin(news)?,
+                Event::Store => self.stored()?,
                 Event::Memory(apps) => {
                     if let Some(view) = &mut self.views.memory {
                         view.list(&self.ui, apps)?;
@@ -1338,6 +1339,7 @@ impl App {
         if !plugins::fresh(&news) {
             return Ok(());
         }
+        store::due(self.config.plugin_news, self.config.plugin_auto);
         let card = match news.what {
             plugins::What::Card(card) => Some(Some(*card)),
             plugins::What::Nothing => Some(None),
@@ -1354,6 +1356,13 @@ impl App {
             }
         }
         // It says there what went wrong.
+        self.fill_settings(Some(Page::Plugins), None)
+    }
+
+    /// The list of plugins was read, or one was installed or could not be.
+    fn stored(&mut self) -> Result<()> {
+        self.sync_plugins()?;
+        self.fill_settings(Some(Page::Store), None)?;
         self.fill_settings(Some(Page::Plugins), None)
     }
 

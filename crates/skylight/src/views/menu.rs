@@ -29,6 +29,8 @@ pub enum Page {
     Focus,
     Todo,
     Plugins,
+    /// The plugins others made, reached from the page above.
+    Store,
     Bar,
     Keys,
     Music,
@@ -170,6 +172,14 @@ pub enum Pick {
     PluginFolder,
     /// The website a plugin names.
     PluginSite(String),
+    /// Reads the list of plugins again.
+    StoreAgain,
+    /// Installs or updates one: its id, and the command the row shows.
+    Install(String, Vec<String>),
+    Uninstall(String),
+    /// Looks for new versions, and installs them without a click.
+    PluginNews,
+    PluginAuto,
 }
 
 #[derive(Clone, Copy, PartialEq)]

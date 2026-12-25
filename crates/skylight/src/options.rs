@@ -410,11 +410,39 @@ impl App {
                 items.push(Item::Head(tr("Your plugins")));
                 let all = plugins::list();
                 if all.is_empty() {
-                    items.push(plain(tr("None yet"), tr("Put the folder of a plugin in the plugins folder")));
+                    items.push(plain(tr("None yet"), tr("Browse those made by others, or put your own in the plugins folder")));
                 }
                 items.extend(all.into_iter().map(|p| Item::Plugin(Box::new(p))));
                 items.push(Item::Head(""));
+                items.push(Item::Row(Row::new(tr("Browse plugins"), End::More, Pick::Page(Page::Store))));
                 items.push(Item::Row(Row::new(tr("Open the plugins folder"), End::More, Pick::PluginFolder)));
+                if store::any() {
+                    items.push(Item::Head(tr("Updates")));
+                    items.push(on(tr("Look for new versions"), c.plugin_news, Pick::PluginNews, tr("Once a day, of plugins you installed here")));
+                    if c.plugin_news {
+                        items.push(on(tr("Install them by themselves"), c.plugin_auto, Pick::PluginAuto, tr("Not when they run or need something else than before")));
+                    }
+                }
+            }
+            Page::Store => {
+                let plain = |label: &str, note: &str| Item::Row(Row { label: label.into(), note: note.into(), end: End::Nothing, pick: None });
+                items.push(Item::Back(Pick::Page(Page::Plugins)));
+                if let Some(trouble) = &trouble {
+                    items.push(plain(tr("Changes were not saved"), trouble));
+                }
+                items.push(plain(tr("Someone from Skylight looked at each version here"), tr("They can miss things, and plugins can do all that you can. Only install those you trust")));
+                items.push(Item::Head(""));
+                let (stage, all) = store::offers();
+                match stage {
+                    store::Stage::Reading => items.push(plain(tr("Reading the list\u{2026}"), "")),
+                    store::Stage::Offline => {
+                        let again = Row::new(tr("The list could not be read"), End::Word(tr("Try again")), Pick::StoreAgain);
+                        items.push(Item::Row(again.note(tr("Are you connected to the internet?").into())));
+                    }
+                    store::Stage::There => items.extend(all.into_iter().map(|p| Item::Plugin(Box::new(p)))),
+                }
+                items.push(Item::Head(""));
+                items.push(Item::Row(Row::new(tr("Add your own to this list"), End::More, Pick::PluginSite(store::HOME.into()))));
             }
             Page::Bar => {
                 // Split round a camera, it is always the wide bar.
@@ -516,6 +544,12 @@ impl App {
     fn turn(&mut self, page: Page, trouble: Option<String>) -> Result<()> {
         if page == Page::Plugins {
             self.sync_plugins()?;
+        }
+        let was = self.settings.as_ref().map(|s| s.page);
+        if page == Page::Store && was != Some(page) {
+            store::open();
+        } else if page != Page::Store && was == Some(Page::Store) {
+            store::close();
         }
         let items = self.items(page, trouble);
         match &mut self.settings {
@@ -632,6 +666,7 @@ impl App {
         if self.settings.as_ref().is_some_and(Settings::listens) {
             self.set_keys();
         }
+        store::close();
         self.settings = None;
         self.state.quiet = self.config.hide_when_idle;
         self.start(Timer::Trim, Duration::from_secs(1));
@@ -788,6 +823,14 @@ impl App {
             }
             Pick::Plugin(id, command) => trouble = plugins::switch(&id, command).err().map(|e| e.to_string()),
             Pick::PluginSite(address) => launch::web(&address),
+            Pick::StoreAgain => store::read(false, true),
+            Pick::Install(id, command) => store::install(&id, &command),
+            Pick::Uninstall(id) => {
+                trouble = store::remove(&id).err().map(|e| e.to_string());
+                self.sync_plugins()?;
+            }
+            Pick::PluginNews => c.plugin_news ^= true,
+            Pick::PluginAuto => c.plugin_auto ^= true,
             Pick::PluginFolder => {
                 let folder = plugins::folder();
                 let _ = std::fs::create_dir_all(&folder);

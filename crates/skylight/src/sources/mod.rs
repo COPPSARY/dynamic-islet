@@ -35,6 +35,7 @@ mod pipewire;
 #[cfg(target_os = "linux")]
 #[path = "../linux/sources/bus.rs"]
 pub mod bus;
+pub mod store;
 
 /// The Core Audio calls that several Mac sources share.
 #[cfg(target_os = "macos")]
@@ -87,6 +88,8 @@ pub enum Event {
     Behind(Box<behind::Shot>),
     /// A plugin ran.
     Plugin(plugins::News),
+    /// The list of plugins was read, or one of them installed.
+    Store,
     /// What Windows sends to a window arrives this way.
     #[cfg(target_os = "linux")]
     Desktop(Desktop),

@@ -120,13 +120,16 @@ fn load_icon(path: &Path) -> Option<(Vec<u8>, u32)> {
 /// The logo of a plugin. Nobody agreed to anything yet when it is read, so only
 /// a PNG that cannot take much time or memory is.
 pub fn logo(path: &Path) -> Option<(Vec<u8>, u32)> {
-    const SIDE: u32 = 128;
     if std::fs::metadata(path).ok()?.len() > 1024 * 1024 {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
-    let (w, h) = png(&bytes)?;
-    ((1..=1024).contains(&w) && (1..=1024).contains(&h) && w.max(h) <= w.min(h) * 4).then(|| shrink(&bytes, SIDE))?
+    logo_in(&std::fs::read(path).ok()?)
+}
+
+pub fn logo_in(bytes: &[u8]) -> Option<(Vec<u8>, u32)> {
+    const SIDE: u32 = 128;
+    let (w, h) = png(bytes)?;
+    ((1..=1024).contains(&w) && (1..=1024).contains(&h) && w.max(h) <= w.min(h) * 4).then(|| shrink(bytes, SIDE))?
 }
 
 /// The size of a PNG, from its start.

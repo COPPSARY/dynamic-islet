@@ -4,9 +4,10 @@
 //! user has switched it on, having seen the command.
 
 use super::ai::visible;
-use super::{picture, post, Event};
+use super::{picture, post, store, Event};
 use crate::config::Config;
 use crate::i18n::{fill, tr};
+use crate::views::menu::Pick;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -34,7 +35,9 @@ const LATER: Duration = Duration::from_secs(600);
 /// Its last card stays through fewer failures than this in a row.
 const PATIENCE: u32 = 3;
 /// Longest command that fits in the settings, where the user agrees to it.
-const SHOWN: f32 = 60.0;
+pub(super) const SHOWN: f32 = 60.0;
+/// What this system is called in a manifest.
+pub(super) const SYSTEM: &str = if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "linux" };
 pub const LINES: usize = 2;
 pub const ACTIONS: usize = 3;
 
@@ -85,13 +88,31 @@ pub struct News {
 }
 
 /// What a plugin says about itself. Nobody checked it.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct About {
     pub text: String,
     pub author: String,
     pub version: String,
     /// Always starts with https.
     pub website: Option<String>,
+    /// Its developer updates it, not Skylight.
+    pub own: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mark {
+    None,
+    /// A maintainer looked at it, see `store`.
+    Checked,
+    /// It calls itself one of Skylight's, and nobody checked that.
+    Doubt,
+}
+
+/// What is on the right of one.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Act {
+    Do { text: String, main: bool, pick: Pick },
+    Say(String),
 }
 
 /// One as the settings show it.
@@ -105,6 +126,10 @@ pub struct Listed {
     pub command: Option<Vec<String>>,
     /// Its command, or what is wrong.
     pub note: String,
+    pub mark: Mark,
+    pub act: Option<Act>,
+    /// In the list of others, so without a switch.
+    pub offered: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -153,7 +178,7 @@ fn agreed_file() -> PathBuf {
     Config::path().with_file_name("plugins.json")
 }
 
-fn words(v: &Value) -> Option<Vec<String>> {
+pub(super) fn words(v: &Value) -> Option<Vec<String>> {
     let all: Option<Vec<String>> = v.as_array()?.iter().map(|w| w.as_str().map(Into::into)).collect();
     all.filter(|w| w.first().is_some_and(|p| !p.trim().is_empty()))
 }
@@ -174,7 +199,7 @@ fn agree(file: &Path, all: &Agreed) -> io::Result<()> {
 }
 
 /// The start of `text` on one line, without characters that hide or reorder.
-fn plain(text: &str, most: usize) -> String {
+pub(super) fn plain(text: &str, most: usize) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut cut: String = line.chars().take(most).collect();
     if cut.len() < line.len() {
@@ -184,21 +209,40 @@ fn plain(text: &str, most: usize) -> String {
 }
 
 /// The command as one line.
-fn shown(command: &[String]) -> String {
+pub(super) fn shown(command: &[String]) -> String {
     let quoted = command.iter().map(|w| {
         if w.is_empty() || w.contains(|c: char| c.is_whitespace() || c == '"') { format!("{w:?}") } else { w.clone() }
     });
     visible(&quoted.collect::<Vec<_>>().join(" "))
 }
 
+/// The command for this system.
+fn named(v: &Value) -> &Value {
+    if v["command"].is_object() { &v["command"][SYSTEM] } else { &v["command"] }
+}
+
+fn json(text: &[u8]) -> serde_json::Result<Value> {
+    serde_json::from_slice(text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text))
+}
+
+/// The command in a manifest.
+pub(super) fn command(text: &[u8]) -> Option<Vec<String>> {
+    words(named(&json(text).ok()?))
+}
+
+/// Whether a name makes one think of Skylight itself.
+pub(super) fn poses(name: &str) -> bool {
+    let letters: String = name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+    letters.contains("skylight")
+}
+
 /// Reads the manifest of the plugin in `folder`.
 fn manifest(id: &str, folder: &Path, text: &[u8]) -> (String, Result<Plugin, &'static str>) {
-    let Ok(v) = serde_json::from_slice::<Value>(text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text)) else {
+    let Ok(v) = json(text) else {
         return (plain(id, 40), Err("Its plugin.json has a mistake in it"));
     };
     let name = v["name"].as_str().map(|n| plain(n, 40)).filter(|n| !n.is_empty()).unwrap_or(plain(id, 40));
-    let system = if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "linux" };
-    let command = if v["command"].is_object() { &v["command"][system] } else { &v["command"] };
+    let command = named(&v);
     if v["command"].is_object() && command.is_null() {
         return (name, Err("Not made for this system"));
     }
@@ -214,14 +258,13 @@ fn manifest(id: &str, folder: &Path, text: &[u8]) -> (String, Result<Plugin, &'s
 }
 
 /// What the manifest tells about the plugin. Whatever is wrong with it is left out.
-fn about(text: &[u8]) -> About {
-    let v: Value = serde_json::from_slice(text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text)).unwrap_or_default();
+pub(super) fn about(v: &Value) -> About {
     let get = |what: &str, most| v[what].as_str().map(|t| plain(t, most)).unwrap_or_default();
     // Opening anything else could start a program.
     let website = v["website"].as_str().filter(|w| {
         w.len() <= 200 && w.strip_prefix("https://").is_some_and(|rest| !rest.is_empty()) && w.bytes().all(|b| b.is_ascii_graphic())
     });
-    About { text: get("description", 120), author: get("author", 40), version: get("version", 16), website: website.map(Into::into) }
+    About { text: get("description", 120), author: get("author", 40), version: get("version", 16), website: website.map(Into::into), own: false }
 }
 
 /// The logo in the folder of a plugin. Kept until the file changes, as the
@@ -259,7 +302,7 @@ fn find(folder: &Path) -> Vec<Found> {
         let (name, plugin) = manifest(&id, &entry.path(), &text);
         let logo = logo(&entry.path());
         let plugin = plugin.map(|p| Plugin { logo: logo.clone(), ..p });
-        Some(Found { id, name, about: about(&text), logo, plugin })
+        Some(Found { id, name, about: about(&json(&text).unwrap_or_default()), logo, plugin })
     }).collect();
     all.sort_by(|a, b| a.id.cmp(&b.id));
     all
@@ -602,25 +645,49 @@ pub fn fresh(news: &News) -> bool {
 /// All plugins, for the settings.
 pub fn list() -> Vec<Listed> {
     let agreed = agreed(&agreed_file());
-    find(&folder()).into_iter().map(|Found { id, name, about, logo, plugin }| match plugin {
+    let (mark, act, offered) = (Mark::None, None, false);
+    let mut all: Vec<_> = find(&folder()).into_iter().map(|Found { id, name, about, logo, plugin }| match plugin {
         Ok(p) => {
             let on = agreed.get(&id) == Some(&p.command);
             let trouble = HOST.get().filter(|_| on).and_then(|h| {
                 h.lock().all.iter().find(|j| j.plugin.id == id)?.trouble.as_ref().map(Trouble::say)
             });
             let note = trouble.unwrap_or_else(|| fill(tr("Runs {command}"), &[("command", &shown(&p.command))]));
-            Listed { id, name, about, logo, on, command: Some(p.command), note }
+            Listed { id, name, about, logo, on, command: Some(p.command), note, mark, act: act.clone(), offered }
         }
-        Err(why) => Listed { id, name, about, logo, on: false, command: None, note: tr(why).into() },
-    }).collect()
+        Err(why) => Listed { id, name, about, logo, on: false, command: None, note: tr(why).into(), mark, act: act.clone(), offered },
+    }).collect();
+    store::judge(&mut all);
+    all
 }
 
 /// Switches a plugin on or off. `command` is what the user saw, so one that
 /// changed since stays off.
 pub fn switch(id: &str, command: Vec<String>) -> io::Result<()> {
-    flip(&agreed_file(), id, command)?;
+    {
+        let _pen = pen();
+        flip(&agreed_file(), id, command)?;
+    }
     sync();
     Ok(())
+}
+
+/// Held while the file of agreements is changed.
+fn pen() -> MutexGuard<'static, ()> {
+    static PEN: Mutex<()> = Mutex::new(());
+    PEN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Switches a plugin on for exactly this command, or off. `sync` is up to the caller.
+pub(super) fn allow(id: &str, command: Option<Vec<String>>) -> io::Result<()> {
+    let _pen = pen();
+    let file = agreed_file();
+    let mut all = agreed(&file);
+    let was = match command {
+        Some(command) => all.insert(id.into(), command.clone()).as_ref() == Some(&command),
+        None => all.remove(id).is_none(),
+    };
+    if was { Ok(()) } else { agree(&file, &all) }
 }
 
 fn flip(file: &Path, id: &str, command: Vec<String>) -> io::Result<()> {
@@ -692,14 +759,14 @@ mod tests {
 
     #[test]
     fn a_plugin_may_tell_about_itself() {
-        let a = about(br#"{"description": "Fans\nand heat", "author": "Dara", "version": "1.2", "website": "https://example.com/a?b=c"}"#);
+        let a = about(&json(br#"{"description": "Fans\nand heat", "author": "Dara", "version": "1.2", "website": "https://example.com/a?b=c"}"#).unwrap());
         assert_eq!((a.text.as_str(), a.author.as_str(), a.version.as_str()), ("Fans and heat", "Dara", "1.2"));
         assert_eq!(a.website.as_deref(), Some("https://example.com/a?b=c"));
         for bad in ["http://example.com", "file:///c:/windows/notepad.exe", "notepad.exe", "https://", "https://a b", "https://a\u{202e}b", " https://a", ""] {
-            assert_eq!(about(json!({"website": bad}).to_string().as_bytes()).website, None, "{bad}");
+            assert_eq!(about(&json!({"website": bad})).website, None, "{bad}");
         }
         for nothing in ["", "oops", "[]", r#"{"author": 3}"#] {
-            assert_eq!(about(nothing.as_bytes()), About::default(), "{nothing}");
+            assert_eq!(about(&json(nothing.as_bytes()).unwrap_or_default()), About::default(), "{nothing}");
         }
     }
 

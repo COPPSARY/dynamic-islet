@@ -6,7 +6,7 @@ use crate::i18n::{fill, tr};
 use crate::render::icons::{self, Icon};
 use crate::render::text::{style, Align};
 use crate::sources::picture;
-use crate::sources::plugins::Listed;
+use crate::sources::plugins::{Act, Listed, Mark};
 use crate::theme::{from_hsv, rgb, to_hsv, Back, Corner, Kit, Theme, LIGHT, PRESETS};
 use crate::angel;
 use crate::ribbon;
@@ -101,6 +101,8 @@ pub enum Item {
     Link { label: String, note: String, good: Option<bool>, button: Button },
     /// A plugin: what it says about itself, its command, and its switch.
     Plugin(Box<Listed>),
+    /// The way back to the page before.
+    Back(Pick),
     /// One step of the guide. It has the page to itself.
     Guide(Box<Shown>),
 }
@@ -114,6 +116,7 @@ impl Item {
             Self::Choice { note, .. } if !note.is_empty() => 58.0,
             Self::Link { .. } => LINK,
             Self::Plugin(p) => if p.about.text.is_empty() { 66.0 } else { 85.0 },
+            Self::Back(_) => 30.0,
             Self::Guide(_) => GUIDE,
             Self::Themes(_) => INSET * 2.0 + (TILE.1 + 10.0) * PRESETS.len().div_ceil(TILES) as f32 - 10.0,
             _ => 46.0,
@@ -162,10 +165,16 @@ fn buttons(item: &Item, y: f32) -> Vec<(Area, Pick)> {
         Item::Plugin(p) => {
             // The command has the whole width below, so that all of it is seen.
             let right = X + W - INSET - if p.command.is_some() { SWITCH.0 + 10.0 } else { 0.0 };
-            let site = p.about.website.clone().map(|w| ((right - 28.0, y + 10.0, 28.0, 28.0), Pick::PluginSite(w)));
+            let act = act(p, right, y);
+            let right = act.as_ref().map_or(right, |a| a.0.0 - 6.0);
+            let act = act.and_then(|(area, act)| if let Act::Do { pick, .. } = act { Some((area, pick.clone())) } else { None });
+            // A button that leads to the website needs no arrow beside it.
+            let there = matches!(act, Some((_, Pick::PluginSite(_))));
+            let site = p.about.website.clone().filter(|_| !there).map(|w| ((right - 28.0, y + 10.0, 28.0, 28.0), Pick::PluginSite(w)));
             let turn = p.command.clone().map(|c| ((X, y, W, item.height()), Pick::Plugin(p.id.clone(), c)));
-            site.into_iter().chain(turn).collect()
+            act.into_iter().chain(site).chain(turn).collect()
         }
+        Item::Back(to) => vec![((X - 8.0, y - 6.0, 76.0, 30.0), to.clone())],
         Item::Guide(s) => {
             let back = s.step.before().map_or(Pick::Unguide, Pick::Guide);
             let (main, other) = under(s, y);
@@ -175,6 +184,16 @@ fn buttons(item: &Item, y: f32) -> Vec<(Area, Pick)> {
         }
         _ => vec![],
     }
+}
+
+/// What is on the right of a plugin that starts at `y`, and where.
+fn act(p: &Listed, right: f32, y: f32) -> Option<(Area, &Act)> {
+    let act = p.act.as_ref()?;
+    let w = match act {
+        Act::Do { text, .. } => units(text) * 7.2 + 28.0,
+        Act::Say(text) => units(text) * 7.0 + 8.0,
+    };
+    Some(((right - w, y + 10.0, w, 28.0), act))
 }
 
 /// Widths of the parts of a choice, from the text in them.
@@ -235,7 +254,7 @@ impl Settings {
             self.listening = None;
         }
         self.page = page;
-        self.title = TABS.iter().find(|t| t.0 == page).map_or("", |t| tr(t.1));
+        self.title = if page == Page::Store { tr("Browse plugins") } else { TABS.iter().find(|t| t.0 == page).map_or("", |t| tr(t.1)) };
         self.items = items;
         self.theme = theme.clone();
         self.scroll = self.scroll.min(self.longest());
@@ -365,7 +384,7 @@ impl Settings {
         let (i, from) = self.placed().find(|(_, _, r)| r.contains(&y)).map(|(i, _, r)| (i, r.start))?;
         match &self.items[i] {
             Item::Row(row) => row.pick.clone(),
-            item @ (Item::Link { .. } | Item::Plugin(_) | Item::Guide(_)) => {
+            item @ (Item::Link { .. } | Item::Plugin(_) | Item::Back(_) | Item::Guide(_)) => {
                 buttons(item, from).into_iter().find(|b| inside(b.0, (x, y))).map(|b| b.1)
             }
             Item::Slide { .. } if x >= X + W - INSET - SLIDER - 12.0 => {
@@ -453,8 +472,9 @@ impl Settings {
         for (i, (page, name, glyph, tint)) in TABS.iter().enumerate() {
             let y = TABS_Y + i as f32 * TAB;
             let over = self.at.is_some_and(|(x, at)| x < SIDE && (y..y + TAB).contains(&at));
-            if *page == self.page || over {
-                c.card((10.0, y + 2.0, SIDE - 20.0, TAB - 4.0), 9.0, &c.white(if *page == self.page { 0.14 } else { 0.06 })?);
+            let here = *page == self.page || (*page, self.page) == (Page::Plugins, Page::Store);
+            if here || over {
+                c.card((10.0, y + 2.0, SIDE - 20.0, TAB - 4.0), 9.0, &c.white(if here { 0.14 } else { 0.06 })?);
             }
             c.card((19.0, y + 8.0, 22.0, 22.0), 6.0, &c.color(*tint, 1.0)?);
             icon(c, glyph, (30.0, y + TAB / 2.0), 15.0, 1.0)?;
@@ -469,7 +489,7 @@ impl Settings {
         let mut groups = vec![];
         for (_, item, r) in self.placed() {
             match item {
-                Item::Head(_) | Item::Guide(_) => groups.extend(group.take()),
+                Item::Head(_) | Item::Back(_) | Item::Guide(_) => groups.extend(group.take()),
                 _ => group = Some(group.map_or(r.start, |g| g.start)..r.end),
             }
         }
@@ -480,7 +500,7 @@ impl Settings {
         let mut first = true;
         for (i, item, r) in self.placed() {
             let (y, h) = (r.start, r.end - r.start);
-            if matches!(item, Item::Head(_)) {
+            if matches!(item, Item::Head(_) | Item::Back(_)) {
                 first = true;
             } else {
                 if !first {
@@ -603,6 +623,7 @@ impl Settings {
                 self.draw_button(c, button, area, 13.5)
             }
             Item::Plugin(p) => self.draw_plugin(ui, c, p, buttons(item, y), y),
+            Item::Back(_) => self.draw_back(c, buttons(item, y)[0].0, y),
             Item::Guide(shown) => self.draw_guide(c, shown, y),
             Item::Key { label, value, which } => {
                 let waits = self.listening == Some(*which);
@@ -624,7 +645,7 @@ impl Settings {
     }
 
     fn draw_plugin(&self, ui: &Ui, c: &Canvas, p: &Listed, buttons: Vec<(Area, Pick)>, y: f32) -> Result<()> {
-        let alpha = if p.command.is_some() { 1.0 } else { 0.5 };
+        let alpha = if p.command.is_some() || p.offered { 1.0 } else { 0.5 };
         let at = (X + INSET + BADGE / 2.0, y + 14.0 + BADGE / 2.0);
         if let Some(logo) = &p.logo {
             parts::logo(ui, c, logo, at, BADGE)?;
@@ -634,10 +655,19 @@ impl Settings {
         }
         let (x, right) = (X + INSET + BADGE + 12.0, X + W - INSET);
         let mut room = right - x;
-        let site = buttons.iter().find(|b| matches!(b.1, Pick::PluginSite(_))).map(|b| b.0);
+        let there = matches!(p.act, Some(Act::Do { pick: Pick::PluginSite(_), .. }));
+        let site = buttons.iter().find(|b| !there && matches!(b.1, Pick::PluginSite(_))).map(|b| b.0);
         if p.command.is_some() {
             draw_switch(c, p.on, right, y + 24.0)?;
             room -= SWITCH.0 + 10.0;
+        }
+        let side = if p.command.is_some() { right - SWITCH.0 - 10.0 } else { right };
+        if let Some((area, act)) = act(p, side, y) {
+            match act {
+                Act::Do { text, main, pick } => self.draw_button(c, &Button { text: text.clone(), main: *main, pick: pick.clone() }, area, 12.5)?,
+                Act::Say(text) => c.text.draw(c.dc, text, style(12.5, 520.0, Align::Right), area, &c.white(0.5)?)?,
+            }
+            room -= area.2 + 6.0;
         }
         if let Some(area) = site {
             let over = self.at.is_some_and(|at| inside(area, at));
@@ -647,8 +677,19 @@ impl Settings {
         let name = style(14.5, 560.0, Align::Left);
         c.text.draw(c.dc, &p.name, name, (x, y + 11.0, room, 22.0), &c.white(alpha)?)?;
         let by = if p.about.author.is_empty() { String::new() } else { fill(tr("by {author}"), &[("author", &p.about.author)]) };
-        let from = [by.as_str(), &p.about.version].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" \u{b7} ");
-        let start = c.text.width(&p.name, name)? + 9.0;
+        let own = if p.about.own && !p.offered { tr("updated by its developer") } else { "" };
+        let from = [by.as_str(), &p.about.version, own].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" \u{b7} ");
+        let mut start = c.text.width(&p.name, name)? + 9.0;
+        if p.mark == Mark::Checked && start + 16.0 < room {
+            c.disc((x + start + 6.0, y + 22.5), 7.0, &c.color(BLUE, 1.0)?);
+            icon(c, &icons::CHECK, (x + start + 6.0, y + 22.5), 11.0, 1.0)?;
+            start += 20.0;
+        }
+        if p.mark == Mark::Doubt && start + 60.0 < room {
+            let small = style(12.5, 540.0, Align::Left);
+            c.text.draw(c.dc, tr("Not checked"), small, (x + start, y + 11.5, room - start, 22.0), &c.color(AMBER, 1.0)?)?;
+            start += c.text.width(tr("Not checked"), small)? + 9.0;
+        }
         if start + 40.0 < room {
             c.text.draw(c.dc, &from, style(12.5, 460.0, Align::Left), (x + start, y + 11.5, room - start, 22.0), &c.white(0.45)?)?;
         }
@@ -672,12 +713,15 @@ impl Settings {
         c.text.draw(c.dc, &button.text, style(size, 620.0, Align::Center), area, &c.white(1.0)?)
     }
 
+    fn draw_back(&self, c: &Canvas, area: Area, y: f32) -> Result<()> {
+        let ink = if self.at.is_some_and(|at| inside(area, at)) { 1.0 } else { 0.65 };
+        icon(c, &icons::BACK, (X + 5.0, y + 9.0), 16.0, ink)?;
+        c.text.draw(c.dc, tr("Back"), style(13.5, 560.0, Align::Left), (X + 17.0, y - 2.0, 50.0, 22.0), &c.white(ink)?)
+    }
+
     fn draw_guide(&self, c: &Canvas, s: &Shown, y: f32) -> Result<()> {
         let over = |area| self.at.is_some_and(|at| inside(area, at));
-        let back = buttons(&self.items[0], y).first().map_or((0.0, 0.0, 0.0, 0.0), |b| b.0);
-        let ink = if over(back) { 1.0 } else { 0.65 };
-        icon(c, &icons::BACK, (X + 5.0, y + 9.0), 16.0, ink)?;
-        c.text.draw(c.dc, tr("Back"), style(13.5, 560.0, Align::Left), (X + 17.0, y - 2.0, 50.0, 22.0), &c.white(ink)?)?;
+        self.draw_back(c, buttons(&self.items[0], y).first().map_or((0.0, 0.0, 0.0, 0.0), |b| b.0), y)?;
         let (now, all) = (s.step.number(), s.step.all().len());
         let text = fill(tr("Step {now} of {all}"), &[("now", &now), ("all", &all)]);
         c.text.draw(c.dc, &text, style(13.0, 540.0, Align::Right), (X + W - 90.0, y - 2.0, 90.0, 22.0), &c.white(0.6)?)?;
@@ -865,7 +909,7 @@ mod tests {
         use crate::sources::plugins::About;
         let item = |command: Option<&str>, website: Option<&str>| Item::Plugin(Box::new(Listed {
             id: "p".into(), name: "P".into(), on: false, note: String::new(), logo: None, command: command.map(|c| vec![c.into()]),
-            about: About { website: website.map(Into::into), ..Default::default() },
+            about: About { website: website.map(Into::into), ..Default::default() }, mark: Mark::None, act: None, offered: false,
         }));
         let site = Pick::PluginSite("https://a".into());
         let turn = Pick::Plugin("p".into(), vec!["c".into()]);
@@ -876,6 +920,28 @@ mod tests {
         assert!(picks(&item(Some("c"), Some("https://a"))) == [site, turn]);
         let (link, _) = buttons(&item(Some("c"), Some("https://a")), 0.0).remove(0);
         assert!(link.0 + link.2 <= X + W - INSET - SWITCH.0);
+    }
+
+    #[test]
+    fn the_buttons_of_a_plugin_do_not_overlap() {
+        use crate::sources::plugins::About;
+        let install = Pick::Install("p".into(), vec!["c".into()]);
+        let site = Pick::PluginSite("https://a".into());
+        for command in [None, Some(vec!["c".to_string()])] {
+            let act = Act::Do { text: "Install again".into(), main: true, pick: install.clone() };
+            let item = |act| Item::Plugin(Box::new(Listed {
+                id: "p".into(), name: "P".into(), on: false, note: String::new(), logo: None, command: command.clone(),
+                about: About { website: Some("https://a".into()), ..Default::default() }, mark: Mark::Checked, act: Some(act), offered: command.is_none(),
+            }));
+            let all = buttons(&item(act), 0.0);
+            assert!(all[0].1 == install && all[1].1 == site);
+            assert!(all[1].0.0 + all[1].0.2 <= all[0].0.0 && all[0].0.0 + all[0].0.2 <= X + W - INSET);
+            assert!(command.is_none() || all[0].0.0 + all[0].0.2 <= X + W - INSET - SWITCH.0);
+            let visit = Act::Do { text: "Get it".into(), main: true, pick: site.clone() };
+            assert_eq!(buttons(&item(visit), 0.0).iter().filter(|b| b.1 == site).count(), 1);
+            // A word alone does nothing.
+            assert!(!buttons(&item(Act::Say("Added".into())), 0.0).iter().any(|b| b.1 == install));
+        }
     }
 
     #[test]
