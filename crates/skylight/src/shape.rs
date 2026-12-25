@@ -1,6 +1,7 @@
 //! The island's body, morphed by compositor springs, and what it is made of.
 
 use crate::island::pull::Bend;
+#[cfg(windows)]
 use crate::lens;
 use crate::render::{blur, path};
 use crate::angel::Angel;
@@ -31,6 +32,9 @@ const CUT: f32 = 0.586;
 /// How strong the light from above is, from top to bottom, and beside a notch.
 const LIGHT: [(f32, f32); 3] = [(0.0, 0.34), (0.45, 0.07), (1.0, 0.0)];
 const BESIDE: f32 = 0.32;
+/// Light on the edge of glass from above on the left, and what comes out on the
+/// other side: places from corner to corner, and how strong it is there.
+pub const GLINT: [(f32, f32); 5] = [(0.0, 1.0), (0.22, 0.38), (0.5, 0.12), (0.8, 0.22), (1.0, 0.62)];
 
 pub struct Shape {
     /// Size at rest, which the springs move.
@@ -46,8 +50,6 @@ pub struct Shape {
     hold: ContainerVisual,
     corner: Corner,
     paint: Option<Paint>,
-    layer: LayerVisual,
-    haze: CompositionEffectBrush,
     /// Children here are clipped to the outline.
     pub content: ContainerVisual,
     /// Pill-sized box that stays centred on the shape as it slides.
@@ -60,16 +62,21 @@ pub struct Shape {
     /// all over to match, as it is while closed.
     camera: Option<f32>,
     sealed: bool,
-    /// Size it was last asked to take, for the snow.
+    /// Size and middle it was last asked to take, for the snow and the glass.
     rest: (f32, f32),
+    center: f32,
+    /// What the edge of the glass was last drawn for.
+    #[cfg(windows)]
+    polished: Option<lens::Body>,
 }
 
 /// What lies under the colour, if anything does.
 #[derive(Clone, Copy)]
 pub enum Under<'a> {
     Nothing,
-    /// The screen behind the island. Windows has a brush for this, but it
-    /// stays black on some computers and its blur cannot be changed.
+    /// The screen behind the island, which on Windows is blurred already. It has
+    /// a brush for this, but that stays black on some computers and its blur
+    /// cannot be changed.
     Screen(&'a CompositionSurfaceBrush),
     /// And its height for a width of 1.
     Picture(&'a CompositionSurfaceBrush, f32),
@@ -83,12 +90,12 @@ struct Paint {
     /// These show the screen behind the island.
     screens: Vec<SpriteVisual>,
     tints: Vec<CompositionColorBrush>,
-    /// Blurs the picture or what is behind the glass.
-    behind: Option<CompositionEffectBrush>,
-    /// What is behind as it is, for the curve along the edge of glass, and the
-    /// light in that curve.
-    clear: Option<CompositionSurfaceBrush>,
-    sheen: Vec<(CompositionColorBrush, f32)>,
+    /// The picture or what is behind the glass, and what blurs it.
+    behind: Option<CompositionBrush>,
+    haze: Option<CompositionEffectBrush>,
+    /// The curve along the edge of glass, and the picture of it.
+    #[cfg(windows)]
+    rim: Option<(CompositionNineGridBrush, CompositionSurfaceBrush)>,
     /// Light on the edge of glass, and how strong it is.
     glint: Vec<(CompositionColorGradientStop, f32)>,
     /// Outline from top to bottom, and the light from above.
@@ -160,8 +167,7 @@ impl Shape {
         let root = c.CreateContainerVisual()?;
         root.SetSize(ui.v2(canvas))?;
         let (skin, hold, frame) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?, c.CreateContainerVisual()?);
-        let layer = c.CreateLayerVisual()?;
-        let content: ContainerVisual = layer.cast()?;
+        let content = c.CreateContainerVisual()?;
         for (v, on) in [(&skin, &root), (&hold, &root), (&frame, &hold)] {
             v.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
             on.Children()?.InsertAtTop(v)?;
@@ -172,10 +178,11 @@ impl Shape {
         let pinned = c.CreateContainerVisual()?;
         pinned.SetSize(ui.v2((PILL, PILL)))?;
         content.Children()?.InsertAtTop(&pinned)?;
-        let haze = ui.haze()?;
         let me = Self {
-            size: to, place, body, root, skin, frame, hold, corner: Corner::Round, paint: None, layer, haze, content, pinned,
-            low: 0.0, corners: (42.0, 42.0), camera: None, sealed: false, rest: size,
+            size: to, place, body, root, skin, frame, hold, corner: Corner::Round, paint: None, content, pinned,
+            low: 0.0, corners: (42.0, 42.0), camera: None, sealed: false, rest: size, center,
+            #[cfg(windows)]
+            polished: None,
         };
 
         // Everything follows the animated values every frame.
@@ -218,19 +225,17 @@ impl Shape {
         ui.spring_v2(&self.size, "to", ui.v2(size))
     }
 
-    pub fn slide(&self, ui: &Ui, center: f32) -> Result<()> {
+    pub fn slide(&mut self, ui: &Ui, center: f32) -> Result<()> {
+        self.center = center;
         ui.spring(&self.place, "x", center * ui.scale)
     }
 
     /// Follows the fingers. `ms` is how quickly.
     pub fn bend(&self, ui: &Ui, to: Bend, ms: u64) -> Result<()> {
-        if to.blur > 0.0 {
-            self.layer.SetEffect(&self.haze)?;
-        }
         ui.ease(&self.root, "Offset.X", to.shift * ui.scale, ms)?;
         ui.ease(&self.place, "wide", to.wide * ui.scale, ms)?;
         ui.ease(&self.place, "tall", to.tall * ui.scale, ms)?;
-        ui.ease(&self.haze.Properties()?, blur::AMOUNT, to.blur * ui.scale, ms)
+        ui.ease(&self.content, "Opacity", 1.0 - to.fade, ms)
     }
 
     /// Springs back from a pull. `speed` is what it had, in DIPs a second.
@@ -242,7 +247,7 @@ impl Shape {
         ui.spring_on(&self.root, "Offset.X", 0.0, speed * ui.scale)?;
         ui.spring(&self.place, "wide", 0.0)?;
         ui.spring(&self.place, "tall", 0.0)?;
-        ui.ease(&self.haze.Properties()?, blur::AMOUNT, 0.0, 240)
+        ui.ease(&self.content, "Opacity", 1.0, 240)
     }
 
     /// Shakes the snow, if there is any.
@@ -265,11 +270,6 @@ impl Shape {
         self.content.StopAnimation(&"Offset.X".into())?;
         self.content.SetOffset(Vector3 { x: way * 54.0 * ui.scale, y: self.low * ui.scale, z: 0.0 })?;
         ui.spring(&self.content, "Offset.X", 0.0)
-    }
-
-    /// Blurring the whole view costs a little even at zero, so end it.
-    pub fn rest(&self) -> Result<()> {
-        self.layer.SetEffect(None::<&CompositionEffectBrush>)
     }
 
     /// Fades a body that hides behind another one, which glass would show.
@@ -472,14 +472,20 @@ impl Shape {
 
     fn build(&self, ui: &Ui, back: Back, notch: bool, theme: &Theme, under: Under) -> Result<Paint> {
         let c = &ui.c;
-        let behind = match under {
-            Under::Nothing => None,
-            Under::Screen(image) | Under::Picture(image, _) => Some(blur::brush(&blur::backdrop(c)?, image)?),
+        let (behind, haze) = match under {
+            Under::Nothing => (None, None),
+            Under::Screen(image) if cfg!(windows) => (Some(image.cast()?), None),
+            Under::Screen(image) | Under::Picture(image, _) => {
+                let haze = blur::brush(&blur::backdrop(c)?, image)?;
+                (Some(haze.cast()?), Some(haze))
+            }
         };
         let stop = |at| c.CreateColorGradientStopWithOffsetAndColor(at, color(WHITE, 0.0));
         let mut paint = Paint {
-            back, notch, behind, corner: self.corner,
-            screens: vec![], clear: None, sheen: vec![], glint: vec![],
+            back, notch, behind, haze, corner: self.corner,
+            screens: vec![], glint: vec![],
+            #[cfg(windows)]
+            rim: None,
             tints: vec![], ears: vec![], shine: vec![], light: vec![], beside: vec![],
             wire: [stop(0.0)?, stop(1.0)?], strokes: vec![], curves: vec![],
             edge: [stop(0.0)?, stop(1.0)?],
@@ -490,9 +496,13 @@ impl Shape {
             ribbon: if theme.ribbon { Some(Ribbon::new(ui, notch, theme.line)?) } else { None },
         };
         // Cut corners have edges like cut glass, without a curve.
-        let curved = self.corner == Corner::Round;
-        if let (Under::Screen(image), true) = (under, curved) {
-            paint.clear = lens::rings().next().map(|_| image.clone());
+        #[cfg(windows)]
+        if back == Back::Glass && self.corner == Corner::Round {
+            let (brush, image) = (c.CreateNineGridBrush()?, c.CreateSurfaceBrush()?);
+            image.SetStretch(CompositionStretch::Fill)?;
+            brush.SetSource(&image)?;
+            brush.SetIsCenterHollow(true)?;
+            paint.rim = Some((brush, image));
         }
         let put = self.skin.Children()?;
         let fill = c.CreateContainerVisual()?;
@@ -526,7 +536,7 @@ impl Shape {
                 let light = c.CreateLinearGradientBrush()?;
                 light.SetStartPoint(Vector2 { x: 0.0, y: 0.0 })?;
                 light.SetEndPoint(Vector2 { x: 1.0, y: 1.0 })?;
-                for (at, part) in lens::GLINT {
+                for (at, part) in GLINT {
                     let stop = stop(at)?;
                     light.ColorStops()?.Append(&stop)?;
                     paint.glint.push((stop, part));
@@ -590,46 +600,29 @@ impl Shape {
         Ok(paint)
     }
 
-    /// Shows what is behind the glass once for each part of the curve along the
-    /// edge, one inside the other.
-    fn curve(&self, ui: &Ui, put: &VisualCollection, paint: &mut Paint) -> Result<()> {
-        let c = &ui.c;
-        let all = Vector2 { x: 1.0, y: 1.0 };
-        let (Some(clear), Some(blurred)) = (&paint.clear, &paint.behind) else { return Ok(()) };
-        for ring in lens::rings() {
-            let inset = ring.inset(ui.scale);
-            let outline = c.CreateRoundedRectangleGeometry()?;
-            self.follow(ui, &outline, "Size", &format!("Vector2(Max(0, b.Size.X - 2 * {inset}), Max(0, b.Size.Y - 2 * {inset}))"))?;
-            self.follow(ui, &outline, "Offset", &format!("Vector2(p.x - b.Size.X / 2 + {inset}, {inset} - p.up)"))?;
-            let round = format!("Max(0, {ROUND} - {inset})");
-            self.follow(ui, &outline, "CornerRadius", &format!("Vector2({round}, {round})"))?;
-            let holder = c.CreateContainerVisual()?;
-            holder.SetRelativeSizeAdjustment(all)?;
-            holder.SetClip(&c.CreateGeometricClipWithGeometry(&outline)?)?;
-            put.InsertAtTop(&holder)?;
-            let mut show = |brush: &CompositionBrush, much: f32| -> Result<()> {
-                let v = c.CreateSpriteVisual()?;
-                v.SetBrush(brush)?;
-                v.SetOpacity(much)?;
-                self.follow(ui, &v, "CenterPoint", "Vector3(p.x, (b.Size.Y - p.up) / 2, 0)")?;
-                self.follow(ui, &v, "Scale", &ring.zoom(ui.scale))?;
-                holder.Children()?.InsertAtTop(&v)?;
-                paint.screens.push(v);
-                Ok(())
-            };
-            if ring.veil < 1.0 {
-                show(&clear.cast()?, 1.0)?;
-            }
-            if ring.veil > 0.0 {
-                show(&blurred.cast()?, ring.veil)?;
-            }
-            let light = c.CreateSpriteVisual()?;
-            let brush = c.CreateColorBrush()?;
-            light.SetRelativeSizeAdjustment(all)?;
-            light.SetBrush(&brush)?;
-            holder.Children()?.InsertAtTop(&light)?;
-            paint.sheen.push((brush, ring.sheen));
+    /// Draws the edge of the glass again, if it changed or what is behind it did.
+    /// Windows only: a Mac blurs what is behind a window by itself and does not
+    /// say what that is, and on Linux all of it is drawn by the processor.
+    #[cfg(windows)]
+    pub fn polish(&mut self, ui: &Ui, pane: &lens::Pane, theme: &Theme, fresh: bool) -> Result<()> {
+        let Some((brush, image)) = self.paint.as_ref().and_then(|p| p.rim.as_ref()) else { return Ok(()) };
+        let px = |v: f32| v * ui.scale;
+        let body = lens::Body {
+            left: px(self.center - self.rest.0 / 2.0),
+            size: (px(self.rest.0), px(self.rest.1)),
+            up: if self.paint.as_ref().is_some_and(|p| p.notch) { px(ABOVE) } else { 0.0 },
+            round: px(self.corners.1),
+            scale: ui.scale,
+        };
+        if self.rest.1 <= 0.0 || (!fresh && self.polished == Some(body)) {
+            return Ok(());
         }
+        let [r, g, b] = theme.line;
+        let f = lens::frame(pane, &body, [b, g, r], theme.shine as f32 / 100.0);
+        image.SetSurface(&ui.gpu.picture(&f.pixels, f.size)?)?;
+        brush.SetInsetsWithValues(f.inset, f.inset, f.inset, f.inset)?;
+        brush.SetInsetScales(f.per)?;
+        self.polished = Some(body);
         Ok(())
     }
 
@@ -682,10 +675,13 @@ impl Shape {
                 );
                 self.follow(ui, &v, "Offset", &at)?;
             }
-            if part == Part::Body && paint.clear.is_some() {
-                // It would cover this one.
-                self.curve(ui, &put, paint)?;
-            } else {
+            put.InsertAtTop(&v)?;
+            #[cfg(windows)]
+            if let (Some((rim, _)), Part::Body) = (&paint.rim, part) {
+                let v = c.CreateSpriteVisual()?;
+                v.SetBrush(rim)?;
+                self.follow(ui, &v, "Size", "b.Size")?;
+                self.follow(ui, &v, "Offset", "Vector3(p.x - b.Size.X / 2, -p.up, 0)")?;
                 put.InsertAtTop(&v)?;
             }
             let v = c.CreateSpriteVisual()?;
@@ -802,8 +798,8 @@ impl Paint {
         for brush in &self.tints {
             brush.SetColor(color(rgb(theme.tint), cover))?;
         }
-        if let Some(behind) = &self.behind {
-            let set = behind.Properties()?;
+        if let Some(haze) = &self.haze {
+            let set = haze.Properties()?;
             set.InsertScalar(&blur::AMOUNT.into(), theme.blur as f32 * ui.scale)?;
             set.InsertScalar(&blur::COLOUR.into(), theme.vivid as f32 / 100.0)?;
         }
@@ -816,9 +812,6 @@ impl Paint {
         let lit = if self.camera.is_some() { 0.0 } else { edge };
         for (stop, part) in &self.glint {
             stop.SetColor(color(line, lit * part))?;
-        }
-        for (brush, part) in &self.sheen {
-            brush.SetColor(color(line, theme.shine as f32 / 100.0 * part))?;
         }
         self.edge[1].SetColor(color(line, edge * if self.back == Back::Solid { 1.0 } else { 0.4 }))?;
         self.wire[0].SetColor(color(line, top))?;

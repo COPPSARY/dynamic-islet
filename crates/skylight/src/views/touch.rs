@@ -151,7 +151,7 @@ impl Bead {
         };
         let shape = c.CreateSpriteShapeWithGeometry(&outline)?;
         shape.SetFillBrush(&gradient(&[(0.0, 0.17), (0.5, 0.09), (1.0, 0.12)], (0.0, 1.0))?)?;
-        shape.SetStrokeBrush(&gradient(&crate::lens::GLINT.map(|(at, part)| (at, part * 0.6)), (1.0, 1.0))?)?;
+        shape.SetStrokeBrush(&gradient(&crate::shape::GLINT.map(|(at, part)| (at, part * 0.6)), (1.0, 1.0))?)?;
         shape.SetStrokeThickness(ui.scale)?;
         body.Shapes()?.Append(&shape)?;
         // Many faint discs, for a light without an edge.

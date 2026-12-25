@@ -59,6 +59,8 @@ struct Place {
     window: HWND,
     at: RECT,
     solid: u8,
+    /// Colour of a backdrop that Windows leaves out of the picture.
+    base: Option<[u8; 3]>,
 }
 
 /// Looks at one window for as long as it is below the island.
@@ -127,12 +129,13 @@ impl Below {
         let mut old = std::mem::take(&mut self.open);
         for now in windows(area) {
             let place = now.at;
-            let mut eye = match old.iter().position(|o| o.0.window == now.window) {
-                Some(i) => old.swap_remove(i).1,
-                None => Eye::open(&self.shared, now.window, reach(area, place)).ok(),
+            let size = reach(area, place);
+            let known = old.iter().position(|o| o.0.window == now.window).map(|i| old.swap_remove(i).1);
+            let mut eye = match known {
+                Some(eye) if eye.as_ref().is_none_or(|e| e.holds(size)) => eye,
+                _ => Eye::open(&self.shared, now.window, size).ok(),
             };
             if let Some(eye) = &mut eye {
-                eye.reach(&self.shared, reach(area, place))?;
                 eye.at = (place.left, place.top);
                 eye.next(area);
                 let from = RECT {
@@ -144,7 +147,7 @@ impl Below {
                 if let Some((from, pixels)) = eye.read(&self.device, &self.context, from)? {
                     let at = (from.left + place.left - area.left, from.top + place.top - area.top);
                     let wide = (from.right - from.left) as usize;
-                    under(&mut all, w as usize, pixels, wide, (at.0 as usize, at.1 as usize), now.solid);
+                    under(&mut all, w as usize, pixels, wide, (at.0 as usize, at.1 as usize), (now.solid, now.base));
                 }
             }
             self.open.push((now, eye));
@@ -190,14 +193,11 @@ impl Eye {
         Ok(me)
     }
 
-    /// Makes room for more of the window.
-    fn reach(&mut self, shared: &IDirect3DDevice, to: SizeInt32) -> Result<()> {
-        if to.Width > self.size.Width || to.Height > self.size.Height {
-            self.size = SizeInt32 { Width: to.Width.max(self.size.Width), Height: to.Height.max(self.size.Height) };
-            (self.frame, self.tries) = (None, TRIES);
-            self.pool.Recreate(shared, KIND, 2, self.size)?;
-        }
-        Ok(())
+    /// Whether it has room for this much of the window. If not it takes a new one:
+    /// with more room, this one would get no picture until the window changes, and
+    /// what is further down would show through.
+    fn holds(&self, size: SizeInt32) -> bool {
+        size.Width <= self.size.Width && size.Height <= self.size.Height
     }
 
     /// Takes the newest picture. True if it differs in the area.
@@ -298,15 +298,22 @@ fn copy(
     Ok(pixels)
 }
 
-/// Puts a picture below what is there already. Both are premultiplied.
-fn under(all: &mut [u8], w: usize, part: &[u8], pw: usize, (x, y): (usize, usize), solid: u8) {
+/// Puts a picture below what is there already. Both are premultiplied. Where it
+/// is see-through, `base` shows if there is one, and not what is further down.
+fn under(all: &mut [u8], w: usize, part: &[u8], pw: usize, (x, y): (usize, usize), (solid, base): (u8, Option<[u8; 3]>)) {
     for (n, row) in part.chunks_exact(pw * 4).enumerate() {
         let from = ((y + n) * w + x) * 4;
         let Some(to) = all.get_mut(from..from + pw * 4) else { return };
         for (to, from) in to.as_chunks_mut::<4>().0.iter_mut().zip(row.as_chunks::<4>().0) {
+            let mut from = *from;
+            if let (Some(base), true) = (base, from[3] < 255) {
+                let left = 255 - from[3] as u32;
+                (0..3).for_each(|c| from[c] = (from[c] as u32 + base[c] as u32 * left / 255).min(255) as u8);
+                from[3] = 255;
+            }
             // Nearly always, and much faster.
             if to[3] == 0 && solid == 255 {
-                *to = *from;
+                *to = from;
                 continue;
             }
             let room = (255 - to[3] as u32) * solid as u32;
@@ -355,8 +362,23 @@ unsafe fn place(window: HWND, area: RECT) -> Option<Place> {
         if !how.contains(LWA_ALPHA) {
             solid = 255;
         }
-        (cloaked == 0 && solid > 0 && hidden != WDA_EXCLUDEFROMCAPTURE.0).then_some(Place { window, at, solid })
+        (cloaked == 0 && solid > 0 && hidden != WDA_EXCLUDEFROMCAPTURE.0).then(|| Place { window, at, solid, base: base(window) })
     }
+}
+
+/// The Explorer and others have a backdrop made of the wallpaper or of what is
+/// behind them, and pictures of them have a hole there. The real colour is close
+/// to that of the window without it.
+unsafe fn base(window: HWND) -> Option<[u8; 3]> {
+    let ask = |what| {
+        let mut value = 0i32;
+        let done = unsafe { DwmGetWindowAttribute(window, what, &mut value as *mut _ as _, size_of::<i32>() as u32) };
+        done.ok().map(|_| value)
+    };
+    let kind = DWM_SYSTEMBACKDROP_TYPE(ask(DWMWA_SYSTEMBACKDROP_TYPE)?);
+    let filled = [DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW, DWMSBT_TABBEDWINDOW].contains(&kind);
+    let dark = ask(DWMWA_USE_IMMERSIVE_DARK_MODE).unwrap_or(0) != 0;
+    filled.then_some(if dark { [32; 3] } else { [243; 3] })
 }
 
 #[cfg(test)]
@@ -367,16 +389,20 @@ mod tests {
     fn what_is_further_down_shows_only_through_gaps() {
         // Three pixels: covered, half covered and free.
         let mut all = [[9, 9, 9, 255], [100, 0, 0, 128], [0; 4]].concat();
-        under(&mut all, 3, &[200, 200, 200, 255].repeat(3), 3, (0, 0), 255);
+        under(&mut all, 3, &[200, 200, 200, 255].repeat(3), 3, (0, 0), (255, None));
         assert_eq!(all, [[9, 9, 9, 255], [199, 99, 99, 255], [200, 200, 200, 255]].concat());
         // A smaller one, in the second row of two.
         let mut all = vec![0; 2 * 2 * 4];
-        under(&mut all, 2, &[1, 2, 3, 255], 1, (1, 1), 255);
+        under(&mut all, 2, &[1, 2, 3, 255], 1, (1, 1), (255, None));
         assert_eq!(all, [[0; 4], [0; 4], [0; 4], [1, 2, 3, 255]].concat());
         // A window that is see-through as a whole.
         let mut all = vec![0; 4];
-        under(&mut all, 1, &[0, 0, 200, 255], 1, (0, 0), 51);
+        under(&mut all, 1, &[0, 0, 200, 255], 1, (0, 0), (51, None));
         assert_eq!(all, [0, 0, 40, 51]);
+        // A hole in the picture of a window with a backdrop, and half of one.
+        let mut all = vec![0; 8];
+        under(&mut all, 2, &[0, 0, 0, 0, 100, 0, 0, 128], 2, (0, 0), (255, Some([32; 3])));
+        assert_eq!(all, [32, 32, 32, 255, 115, 15, 15, 255]);
     }
 
     #[test]
@@ -398,5 +424,44 @@ mod tests {
             let all = below.look(area).unwrap().unwrap();
             assert!(all.iter().skip(3).step_by(4).all(|a| *a == 255));
         }
+    }
+
+    /// Windows makes no new picture of a window in which nothing changes, only
+    /// because more of it is asked for. A white one below must not show through.
+    #[test]
+    #[ignore]
+    fn a_still_window_is_seen_when_the_island_grows() {
+        // Threads of Windows still need it when this one ends.
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        // Above all others but an island that runs, which looks only below itself.
+        let top = unsafe { FindWindowW(w!("SkylightVisual"), None) }.unwrap_or(HWND_TOPMOST);
+        let open = |kind| unsafe {
+            let (style, more) = (WS_POPUP | WS_VISIBLE | WINDOW_STYLE(kind), WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST);
+            let window = CreateWindowExW(more, w!("STATIC"), None, style, 300, 300, 800, 1000, None, None, None, None).unwrap();
+            SetWindowPos(window, Some(top), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).unwrap();
+            window
+        };
+        // SS_WHITERECT and SS_BLACKRECT.
+        let two = [open(6), open(4)];
+        for window in two {
+            let mut m = MSG::default();
+            while unsafe { PeekMessageW(&mut m, Some(window), 0, 0, PM_REMOVE) }.as_bool() {
+                unsafe { DispatchMessageW(&m) };
+            }
+        }
+        let mut below = Below::new(false).unwrap();
+        let mut white = |bottom| {
+            let mut last = vec![];
+            for _ in 0..20 {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                if let Some(new) = below.look(RECT { left: 620, top: 620, right: 1080, bottom }).unwrap() {
+                    last = new;
+                }
+            }
+            last.as_chunks::<4>().0.iter().filter(|p| p[0] > 200).count()
+        };
+        let seen = [white(700), white(1250)];
+        two.iter().for_each(|w| unsafe { DestroyWindow(*w) }.unwrap());
+        assert_eq!(seen, [0, 0]);
     }
 }

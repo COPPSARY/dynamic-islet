@@ -85,11 +85,6 @@ impl Ui {
         start(on, what, &s)
     }
 
-    /// Blur for a whole layer of visuals.
-    pub fn haze(&self) -> Result<CompositionEffectBrush> {
-        blur::whole(&self.blur)
-    }
-
     /// Eases a scalar to `to` over `time` milliseconds.
     pub fn ease<T: Param<CompositionObject>>(&self, on: T, what: &str, to: f32, time: u64) -> Result<()> {
         let a = self.c.CreateScalarKeyFrameAnimation()?;

@@ -118,8 +118,6 @@ enum Timer {
     Minute,
     /// The fingers left the touchpad.
     Quiet,
-    /// A pull has sprung back.
-    Still,
     /// Looks for app windows in the way.
     Look,
     /// Reads memory use.
@@ -203,9 +201,11 @@ pub struct App {
     /// Colours of the theme as the sliders have them. Black alone would forget
     /// its hue.
     shades: [(f32, f32, f32); 2],
-    /// The screen behind the island, for glass, and its size in pixels.
+    /// The screen behind the island, for glass, and what was last seen of it.
     screen: CompositionSurfaceBrush,
-    seen: Option<(u32, u32)>,
+    #[cfg(windows)]
+    pane: Option<crate::lens::Pane>,
+    seen: Option<Box<behind::Shot>>,
     behind: Option<behind::Behind>,
     /// The background picture, what it is, and its height for a width of 1.
     picture: CompositionSurfaceBrush,
@@ -475,6 +475,8 @@ impl App {
             notices: notices::Notices::start(config.notify.clone(), (ICON * windows.scale) as u32),
             shades: config.theme.shades(),
             ui, windows, main, bubble, screen, picture,
+            #[cfg(windows)]
+            pane: None,
             views: Views::default(),
             state,
             saved_config: config.clone(),
@@ -951,6 +953,8 @@ impl App {
 
         // Glass would show what waits behind the main pill.
         self.bubble.appear(&self.ui, out)?;
+        #[cfg(windows)]
+        self.polish(false)?;
 
         self.follow_music();
 
@@ -1118,10 +1122,12 @@ impl App {
                 Event::Desktop(news) => self.desktop(news)?,
                 Event::Picture(got) => self.pictured(got.map(|p| *p))?,
                 Event::Behind(shot) => {
-                    self.screen.SetSurface(&self.ui.gpu.picture(&shot.pixels, shot.size)?)?;
-                    if self.seen.replace(shot.real) != Some(shot.real) {
-                        self.main.seen(shot.real)?;
-                        self.bubble.seen(shot.real)?;
+                    let real = shot.real;
+                    let old = self.seen.replace(shot).map(|s| s.real);
+                    self.glaze()?;
+                    if old != Some(real) {
+                        self.main.seen(real)?;
+                        self.bubble.seen(real)?;
                     }
                 }
                 Event::Volume => {
@@ -1844,7 +1850,7 @@ impl App {
             self.start(Timer::Open, if self.state.peeking() { LINGER } else { OPEN });
             self.refresh()?;
         }
-        if !self.pull.busy() && self.stretchy() {
+        if !self.pull.busy() && self.stretchy() && !self.fixed() {
             let half = (self.end() - self.drawn.0).max(1.0) / 2.0;
             let to = pull::lean((x + self.start_x - self.drawn.0) / half - 1.0);
             // Whole pixels, so text stays sharp.
@@ -1862,12 +1868,20 @@ impl App {
         self.ui.motion && self.config.stretchy
     }
 
+    /// The quick settings are a menu and not one of the cards, so they stay
+    /// where they are and lead nowhere to the side.
+    fn fixed(&self) -> bool {
+        self.state.view() == View::Expanded(Kind::Menu)
+    }
+
     /// Bends as far as it is pulled.
     fn give(&mut self, ms: u64) -> Result<()> {
         if !self.stretchy() {
             return Ok(());
         }
-        self.stop(Timer::Still);
+        if self.pull.sideways() && self.fixed() {
+            return Ok(());
+        }
         let free = !self.pull.sideways() || self.state.can_swipe();
         let bend = self.pull.bend(self.drawn.2, free);
         self.main.bend(&self.ui, bend, ms)?;
@@ -1880,10 +1894,9 @@ impl App {
         if !self.stretchy() {
             return Ok(());
         }
+        let speed = if self.fixed() { 0.0 } else { speed };
         self.main.relax(&self.ui, speed)?;
-        self.bubble.relax(&self.ui, speed)?;
-        self.start(Timer::Still, Duration::from_millis(500));
-        Ok(())
+        self.bubble.relax(&self.ui, speed)
     }
 
     /// A gesture went far enough.
@@ -2081,10 +2094,6 @@ impl App {
                 self.pull = Pull::default();
                 self.relax(speed)?;
             }
-        } else if id == Timer::Still as usize {
-            self.stop(Timer::Still);
-            self.main.rest()?;
-            self.bubble.rest()?;
         } else if id == Timer::Look as usize {
             // Drawing takes about 4 MB that stay until they are handed back.
             if !matches!(self.state.view(), View::Expanded(_)) && self.ui.gpu.drew() {

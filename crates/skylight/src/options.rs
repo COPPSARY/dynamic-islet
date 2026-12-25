@@ -4,6 +4,8 @@
 use super::*;
 use crate::guide::Step;
 use crate::i18n::{Lang, fill, tr, tr_ctx};
+#[cfg(windows)]
+use crate::lens;
 use crate::settings::Item;
 use crate::sources::voice::BACK;
 use crate::sources::picture::{self, Picture};
@@ -1188,12 +1190,43 @@ impl App {
         self.main.dress(&self.ui, &theme, self.config.notch, under)?;
         // Too small for decorations.
         self.bubble.dress(&self.ui, &Theme { snow: false, tree: false, ribbon: false, angel: false, ..theme }, false, under)?;
-        if let Some(size) = self.seen {
+        if let Some(size) = self.seen.as_ref().map(|s| s.real) {
             self.main.seen(size)?;
             self.bubble.seen(size)?;
         }
+        self.glaze()?;
         self.watch();
         Ok(())
+    }
+
+    /// Shows what was seen of the screen through the glass. Windows would blur
+    /// it again for every frame, so there it is done here, once.
+    pub(super) fn glaze(&mut self) -> Result<()> {
+        let theme = &self.config.theme;
+        let Some(shot) = self.seen.as_ref().filter(|_| theme.back == Back::Glass) else { return Ok(()) };
+        let show = |pixels: &[u8]| self.screen.SetSurface(&self.ui.gpu.picture(pixels, shot.size)?);
+        #[cfg(not(windows))]
+        return show(&shot.pixels);
+        #[cfg(windows)]
+        {
+            let per = |real: u32, size: u32| real as f32 / size.max(1) as f32;
+            let per = (per(shot.real.0, shot.size.0), per(shot.real.1, shot.size.1));
+            let blur = theme.blur as f32 * self.ui.scale / per.0;
+            let soft = |much| lens::soften(&shot.pixels, shot.size, blur * much, theme.vivid as f32 / 100.0);
+            show(&soft(1.0))?;
+            self.pane = Some(lens::Pane { pixels: soft(lens::RIM), size: shot.size, per });
+            self.polish(true)
+        }
+    }
+
+    /// Draws the edges of the glass, if they changed or `fresh` says that what is
+    /// behind them did.
+    #[cfg(windows)]
+    pub(super) fn polish(&mut self, fresh: bool) -> Result<()> {
+        let theme = &self.config.theme;
+        let Some(pane) = self.pane.as_ref().filter(|_| theme.back == Back::Glass) else { return Ok(()) };
+        self.main.polish(&self.ui, pane, theme, fresh)?;
+        self.bubble.polish(&self.ui, pane, theme, fresh)
     }
 
     /// Looks at the screen only while glass is on it.
