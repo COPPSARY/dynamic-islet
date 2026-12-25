@@ -165,6 +165,12 @@ pub enum On {
     Leaf,
     /// It is tangled up in it.
     Wool,
+    /// For the night.
+    Cap,
+    /// For a party.
+    Hat,
+    /// Where the coins go in.
+    Slot,
 }
 
 /// How a pet holds itself. What only some of them have, such as the capybara's
@@ -248,6 +254,10 @@ pub enum Thing {
     Frog(Frog),
     /// Whether its wings are up.
     Bee(bool),
+    /// Hangs from above, and how far down a drop of its honey is.
+    Hive(Option<i32>),
+    /// Three bees, and whether their wings are up.
+    Swarm(bool),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -312,10 +322,14 @@ impl Thing {
             &["ww...ww", "wkgggkw", "ggggggg", "GqqqqqG", "ggggggg", "g.....g", "g.....g"],
         ];
         const BEE: [Part; 2] = [&[".....", "www..", ".ww..", "yKyKy", ".KyK."], &["w.w..", ".ww..", ".ww..", "yKyKy", ".KyK."]];
+        const HIVE: Part = &["...hh...", ".yyyyyy.", ".YYYYYY.", "yyyyyyyy", "YYYkkYYY", "yyykkyyy", ".YYYYYY.", "..yyyy.."];
+        const SWARM: [Part; 2] = [
+            &["ww......", "yKy...ww", ".....yKy", "..ww....", "..yKy..."], &[".ww.....", "yKy..ww.", ".....yKy", "...ww...", "..yKy..."],
+        ];
         const INKS: &[(char, Ink)] = &[
             ('b', 0x7cc4ff), ('B', 0xffe27a), ('r', 0xff5964), ('w', 0xfff6e4), ('g', 0x6ccf6a), ('s', 0xffe08a),
             ('o', 0xa9dcff), ('y', 0xffd84d), ('Y', 0xf0ad2e), ('k', DARK), ('a', 0xf5973f), ('n', 0xb9703c), ('p', 0xff8fb3),
-            ('P', 0xd65c8a), ('m', 0xe0935a), ('G', 0xff9fb0), ('q', 0x3f8a48), ('K', 0x7a5230),
+            ('P', 0xd65c8a), ('m', 0xe0935a), ('G', 0xff9fb0), ('q', 0x3f8a48), ('K', 0x7a5230), ('h', 0x7a5230),
         ];
         let mut all = Drawing::EMPTY;
         let mut set = |x: i32, y: i32, ink: Ink| {
@@ -328,6 +342,10 @@ impl Thing {
             Self::Leaves(_, Some(y)) => {
                 let x = 4 + [0, 1, 2, 1][y as usize / 2 % 4];
                 LEAF.each(|(i, j), ink| set(x + i, y + j, ink));
+            }
+            Self::Hive(Some(y)) => {
+                set(1, 7 + y, 0xffcf4a);
+                set(1, 8 + y, 0xffb52e);
             }
             Self::Wool(_, side) => (0..5).for_each(|i| set(if side < 0 { i } else { 11 + i }, 6 - (i % 4 == 1) as i32, 0xd65c8a)),
             _ => {}
@@ -350,6 +368,8 @@ impl Thing {
             Self::Mushroom(out) => &MUSHROOM[..out],
             Self::Frog(frog) => FROG[frog as usize],
             Self::Bee(up) => BEE[up as usize],
+            Self::Hive(_) => HIVE,
+            Self::Swarm(up) => SWARM[up as usize],
         };
         for (j, row) in part.iter().enumerate() {
             for (i, letter) in row.chars().enumerate().filter(|l| l.1 != '.') {
@@ -398,11 +418,84 @@ pub const TUB: Item = Item(
     &[('~', 0x8fd4ff), ('w', WHITE), ('t', 0xf0c48c), ('p', 0xcf955c), ('P', 0xa9713f), ('b', 0x97a3bd)],
 );
 pub const PUDDLE: Item = Item(&["..mmmmmmMMMmmmmmm...", "mmMMMmmmmmmmmMMmmmm."], &[('m', 0x99694a), ('M', 0xbd8a64)]);
+/// Held in each paw, they rattle.
+pub const SHAKER: Item = Item(&[".s.", "sSs", "sSs", ".h."], &[('s', 0xffa9a0), ('S', 0xffdcd6), ('h', 0xf3dfbe)]);
+pub const BONE: Item = Item(&["w.....w", "wwwwwww", "w.....w"], &[('w', 0xfff6e4)]);
+/// It turns as it falls.
+pub const COIN: [Item; 2] = [
+    Item(&[".yy.", "yYyy", "yYyo", ".oo."], &[('y', 0xffcf4a), ('Y', 0xfff0b0), ('o', 0xe09a2c)]),
+    Item(&[".y.", ".Y.", ".y.", ".o."], &[('y', 0xffcf4a), ('Y', 0xfff0b0), ('o', 0xe09a2c)]),
+];
+pub const CUP: Item = Item(&["yyyyyy", "y.yy.y", ".yYYy.", "..yy..", ".yyyy."], &[('y', 0xffcf4a), ('Y', 0xffe9a0)]);
+pub const FLAG: [Item; 2] = [
+    Item(&["prrrr", "prrr.", "prrrr", "p....", "p....", "p....", "p...."], &[('p', 0xe6dccb), ('r', 0x7ed68a)]),
+    Item(&["prrr.", "prrrr", "prrr.", "p....", "p....", "p....", "p...."], &[('p', 0xe6dccb), ('r', 0x7ed68a)]),
+];
+/// A party horn, rolled up and blown out.
+pub const HORN: [Item; 2] = [
+    Item(&[".pp", "hpy", ".pp"], &[('h', 0xf3dfbe), ('p', 0xff8fb3), ('y', 0xffcf4a)]),
+    Item(&["hpypypypyp", "hpypypypyp"], &[('h', 0xf3dfbe), ('p', 0xff8fb3), ('y', 0xffcf4a)]),
+];
+/// It rains on whoever is under it.
+pub const CLOUD: Item = Item(&["...gggggg....", ".gggggggggg..", "ggggggggggggg", ".GGGGGGGGGGG."], &[('g', 0xa3afc6), ('G', 0x7d8aa5)]);
+/// A tear that is as wide as an eye, to be seen before other things.
+pub const DROP: Item = Item(&["lt", "tt"], &[('l', 0xd6ecff), ('t', 0x5fb0ff)]);
+pub const BROKEN: Item = Item(&["hh..hh", "hhh.hh", "hh.hhh", ".hh.h.", "..h..."], &[('h', 0xff5478)]);
+pub const HALVES: Item = Item(&["ss...ss", "sSs.sSs", "Sss..sS"], &[('s', 0xffa9a0), ('S', 0xffdcd6)]);
+/// The otter holds it up.
+pub const PEARL: Item = Item(&["..ss..", ".sSsSs", "sSsSsS", ".ssss."], &[('s', 0xffa9a0), ('S', 0xffdcd6)]);
+/// A duckling asleep.
+pub const DUCK: Item = Item(
+    &["....yyy.", "....yKKo", "y..yyyy.", "yyyyyyy.", ".yYYyyy."], &[('y', 0xffd84d), ('Y', 0xf0ad2e), ('K', 0x7a5230), ('o', 0xff9a3c)],
+);
+/// The fox's tail, round it and over its nose.
+pub const TAIL: Item = Item(
+    &["..llllllllllllll..", ".lwwwccccccccccccl", "lwwwwwcccccccccccl", "lwwwwccccccccccccl", ".lllllllllllllll.."],
+    &[('l', LINE), ('c', 0xff9a45), ('w', 0xfff3e0)],
+);
+pub const BOX: Item = Item(
+    &["ffffffffffffffffff", ".bbbbbbbttbbbbbbb.", ".bbbbbbbttbbbbbbb.", ".bbbbbbbbbbbbbbbb.", ".BBBBBBBBBBBBBBBB."],
+    &[('f', 0xe9c08c), ('b', 0xc99560), ('B', 0xa9764a), ('t', 0xf3dfbe)],
+);
+/// With the paws that hold it.
+pub const BAMBOO: Item = Item(
+    &["..............gg....", "lllPPlllllPPlll.gGg.", "bbPPPPbbdPPPPbbdbbGg", "BBPPPPBBdPPPPBBdBB..", "lllPPlllllPPlllllll."],
+    &[('l', LINE), ('b', 0x8fe07a), ('B', 0x5cb85c), ('d', 0x3f8f4a), ('g', 0x8fe07a), ('G', 0x5cb85c), ('P', 0x6f7086)],
+);
+pub const BLANKET: Item = Item(
+    &["..rrrwwwr.", ".rrrrwwwrr", "lwwwwrrrww", "lwwwwrrrww", "lrrrrwwwrr", "lrrrrwwwrr", "lwwwwrrrww", "lwwwwrrrw."],
+    &[('l', LINE), ('r', 0xe8656e), ('w', 0xffe9d2)],
+);
+pub const BRANCH: Item = Item(
+    &["tttdddtttttddttttttt", "TTTdddTTTTTddTTTTTTg", "g...d.......d.....gg"],
+    &[('t', 0xa9744a), ('T', 0x835436), ('d', 0x7a3b30), ('g', 0x6ccf6a)],
+);
+pub const WATER: Item = Item(
+    &["~~w~~~~~~w~~~~~~w~~~", "bb~bbbbbb~bbbbbb~bbb", "bbbbbbbbbbbbbbbbbbbb"], &[('~', 0x8fd4ff), ('w', WHITE), ('b', 0x5fa8ea)],
+);
+pub const MOON: Item = Item(&[".mm.", "mm..", "mm..", ".mmm"], &[('m', 0xffe27a)]);
+/// What the dog dreams of.
+pub const DREAM: Item = Item(
+    &["..wwwwww..", ".wwwwwwwww", "wwbwwwbwww", "wwbbbbbwww", "wwbwwwbwww", ".wwwwwwww."], &[('w', 0xe8eefb), ('b', 0xc08850)],
+);
+pub const PUFF: Item = Item(&["ww", "ww"], &[('w', 0xe8eefb)]);
+/// From the nose of who snores.
+pub const SNORE: [Item; 3] = [
+    Item(&["oo", "oo"], &[('o', 0xa9dcff)]), Item(&[".oo.", "ow.o", "o..o", ".oo."], &[('o', 0xa9dcff), ('w', WHITE)]),
+    Item(&[".ooo.", "ow..o", "o...o", "o...o", ".ooo."], &[('o', 0xa9dcff), ('w', WHITE)]),
+];
+/// One that the owl has lost.
+pub const FEATHER: [Item; 2] = [
+    Item(&["...s", ".sd.", "dd.."], &[('s', 0xe2b684), ('d', 0xc08850)]), Item(&["s...", ".ds.", "..dd"], &[('s', 0xe2b684), ('d', 0xc08850)]),
+];
 /// The otter juggles with it.
 pub const STONE: Item = Item(&["ab", "bb"], &[('a', 0xd5deee), ('b', 0x9fb0cc)]);
 pub const HONEY: Item = Item(
-    &[".lyyyyyyl.", "lqyyqyyqql", "lqqyqqyqql", "lqqqqqqqql", ".lqqqqqql."], &[('l', LINE), ('y', 0xffcf4a), ('q', 0xe58a50)],
+    &["llyyyyyyll", "lyyyyyyyyl", "lqyyqyyqql", "lqqyqqyqQl", "lqqqqqqQQl"],
+    &[('l', LINE), ('y', 0xffcf4a), ('q', 0x86b7ee), ('Q', 0x5f8fd0)],
 );
+/// As much honey as fits on a paw.
+pub const LICK: Item = Item(&[".yy.", "yyyy", ".yY."], &[('y', 0xffcf4a), ('Y', 0xffb52e)]);
 
 /// Where a pet leaves room beside it.
 #[derive(Clone, Copy, PartialEq)]
@@ -447,6 +540,10 @@ pub enum Air {
     Dust(i32, i32),
     /// Stars round its head.
     Dizzy(i32),
+    /// Drops under a cloud, from where to where, and how far they are.
+    Rain(i32),
+    /// Clouds and stars that pass by, and how far.
+    Sky(i32),
 }
 
 #[derive(Clone, Copy)]
@@ -553,6 +650,27 @@ impl Air {
                     g.over.push(((x, GROUND - (i + n) % 3 - back / 3), if i % 2 == 0 { WHITE } else { 0xbcd8ff }));
                 }
             }
+            Self::Rain(n) => {
+                for i in 0..6 {
+                    let (x, y) = (2 + 2 * i, 4 + (n * 2 + i * 5) % 14);
+                    for y in [y, y + 1] {
+                        // Never before a face.
+                        if y < 7 || !(3..=12).contains(&x) {
+                            g.over.push(((x, y), 0x8cc8ff));
+                        }
+                    }
+                }
+            }
+            Self::Sky(n) => {
+                const CLOUDS: [Part; 2] = [&["..www...", ".wwwwww.", "wwwwwwwW", ".WWWWWW."], &[".ww..", "wwwww", ".WWW."]];
+                // What is far away is slower.
+                for (from, y) in [(24, 2), (33, 12), (46, 6), (58, 1), (70, 15)] {
+                    g.behind.push(((from - n, y), 0xffe9a8));
+                }
+                for (from, y, which) in [(22, 1, 0), (36, 12, 1), (50, 7, 0), (66, 1, 1), (78, 11, 0), (94, 3, 0), (110, 12, 1), (124, 6, 0)] {
+                    g.fly((from - 2 * n, y), CLOUDS[which], &[('w', 0xdfe9fa), ('W', 0x9fb4d8)]);
+                }
+            }
             Self::Dizzy(n) => {
                 const ROUND: [(i32, i32, usize); 8] =
                     [(2, 3, 1), (4, 1, 0), (7, 0, 0), (10, 0, 0), (13, 1, 0), (15, 3, 1), (11, 4, 1), (6, 4, 1)];
@@ -604,10 +722,34 @@ impl Drawing {
         Ok(())
     }
 
+    /// Writes it into a premultiplied BGRA picture with rows of `wide` pixels,
+    /// from this column on: its first so many columns and rows, with dots of
+    /// this many pixels.
+    pub fn copy(&self, to: &mut [u8], wide: usize, left: usize, (columns, rows): (usize, usize), dot: usize) {
+        for (j, row) in self.0.chunks(COLUMNS).take(rows).enumerate() {
+            let first = (j * dot * wide + left) * 4;
+            let line = &mut to[first..first + columns * dot * 4];
+            for (pixels, ink) in line.chunks_exact_mut(dot * 4).zip(row) {
+                if let Some(ink) = ink {
+                    pixels.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&(ink | 0xff00_0000).to_le_bytes()));
+                }
+            }
+            // The other rows of the same dots.
+            for down in 1..dot {
+                to.copy_within(first..first + columns * dot * 4, first + down * wide * 4);
+            }
+        }
+    }
+
     /// Where its dots are.
     #[cfg(test)]
     pub fn dots(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
         (0..COLUMNS * ROWS).filter(|i| self.0[*i].is_some()).map(|i| ((i % COLUMNS) as i32, (i / COLUMNS) as i32))
+    }
+
+    #[cfg(test)]
+    pub fn ink(&self, column: usize, row: usize) -> Option<Ink> {
+        self.0[row * COLUMNS + column]
     }
 
     /// Every dot as its colour, or as a dash where there is none.
@@ -733,12 +875,20 @@ impl Grid {
 
     fn done(self) -> Drawing {
         let mut all = [None; COLUMNS * ROWS];
+        let lay = |all: &mut [Option<Ink>], dots: &[((i32, i32), Ink)]| {
+            for ((x, y), ink) in dots {
+                if (0..COLUMNS as i32).contains(x) && (0..ROWS as i32).contains(y) {
+                    all[*y as usize * COLUMNS + *x as usize] = Some(*ink);
+                }
+            }
+        };
+        lay(&mut all, &self.behind);
         for (i, to) in all.iter_mut().enumerate() {
             let at = ((i % COLUMNS) as i32, (i / COLUMNS) as i32);
             let line = || beside(at).into_iter().any(|b| self.at(b).is_some()).then_some(LINE);
-            let last = |of: &[((i32, i32), Ink)]| of.iter().rev().find(|o| o.0 == at).map(|o| o.1);
-            *to = last(&self.over).or_else(|| self.at(at)).or_else(line).or_else(|| last(&self.behind));
+            *to = self.at(at).or_else(line).or(*to);
         }
+        lay(&mut all, &self.over);
         Drawing(all)
     }
 }
@@ -884,7 +1034,7 @@ fn look(animal: Animal) -> Option<Look> {
             ..PLAIN
         },
         Animal::Pig => Look {
-            inks: &[('c', 0xffc0cb), ('t', 0xf994a9), ('n', 0xb04c66), ('d', 0xf994a9), ('w', 0xffdde3)],
+            inks: &[('c', 0xffc0cb), ('t', 0xf994a9), ('n', 0xb04c66), ('d', 0xf994a9), ('w', 0xffdde3), ('s', 0xffdde3)],
             face: [TOP, FULL, FULL, FULL, FULL, &["ccccttttcccc"], &["ccccnttncccc"], TOP],
             ears: Some((&["tt..", "ttt."], (0, -2), &["tt", "ttt", "tt"])),
             tail: Some(Tail {
@@ -1020,17 +1170,18 @@ fn stand(look: &Look, pose: &Pose) -> Grid {
 
 fn lie(look: &Look, pose: &Pose) -> Grid {
     let mut g = Grid::new(look.inks);
-    let top = GROUND - 6 - pose.breath;
-    for y in top..=GROUND {
+    let ground = GROUND - pose.up;
+    let top = ground - 6 - pose.breath;
+    for y in top..=ground {
         g.put((10, y), look.back[(y - top).min(2) as usize]);
     }
     if let Some(tail) = &look.tail {
-        g.lay((12, GROUND - 1), tail.round);
+        g.lay((12, ground - 1), tail.round);
     }
     for (x, y, line, part) in look.lying {
-        g.parts(&[((*x, y.map_or(GROUND - 1, |y| top + y)), part, false)], *line);
+        g.parts(&[((*x, y.map_or(ground - 1, |y| top + y)), part, false)], *line);
     }
-    head(&mut g, look, (1, GROUND - 7), pose, true);
+    head(&mut g, look, (1, ground - 7), pose, true);
     g
 }
 
@@ -1161,6 +1312,19 @@ fn wear(g: &mut Grid, (x, y): (i32, i32), on: On) {
                 let (from, to) = [(3, 8), (2, 9), (4, 7), (5, 6)][j as usize % 4];
                 (from..=to).for_each(|i| put(&[(i, [0, 0, -1, -2][j as usize % 4])], if (i + j) % 4 == 0 { 0xcfe4ff } else { WHITE }));
             }
+        }
+        On::Cap => {
+            put(&[(1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 0), (7, 0), (8, 0), (9, 0), (10, 0), (1, 1), (10, 1)], WHITE);
+            put(&[(2, -1), (3, -1), (4, -1), (5, -1), (6, -1), (7, -1), (8, -1), (9, -1), (10, -1), (11, -1)], 0xf0585c);
+            put(&[(4, -2), (5, -2), (6, -2), (7, -2), (8, -2), (9, -2), (10, -2), (11, -2), (12, -1), (12, 0)], 0xd8434c);
+            put(&[(6, -3), (7, -3), (8, -3), (9, -3)], 0xf0585c);
+            put(&[(12, 1), (13, 1), (12, 2), (13, 2)], WHITE);
+        }
+        On::Slot => put(&[(3, 1), (4, 1), (5, 1), (6, 1), (7, 1), (8, 1)], 0x8a3350),
+        On::Hat => {
+            put(&[(3, 0), (4, 0), (7, 0), (8, 0), (4, -2), (7, -2), (5, -4)], 0xffcf4a);
+            put(&[(5, 0), (6, 0), (4, -1), (5, -1), (6, -1), (7, -1), (5, -2), (6, -2), (5, -3), (6, -3)], 0x6fb6ff);
+            put(&[(5, -5), (6, -5), (6, -4)], 0xff8fb3);
         }
         On::Honey => put(&[(3, 6), (3, 7), (4, 7), (7, 7), (8, 7), (8, 6), (7, 8)], 0xffcf4a),
         On::Leaf => LEAF.each(|(i, j), ink| put(&[(5 + i, j - 3)], ink)),

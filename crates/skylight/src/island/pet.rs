@@ -39,8 +39,7 @@ pub enum Act {
     Duckling,
     Butterfly,
     Leaves,
-    /// Of its head, all the way round.
-    Turn,
+    Fly,
     Star,
     /// Hunts a dot of light.
     Light,
@@ -57,8 +56,8 @@ pub enum Act {
     Snow,
     Slide,
     Honey,
-    /// Dances without music.
-    Disco,
+    /// Licks up what drips from one.
+    Hive,
     Juggle,
     Bubbles,
 }
@@ -69,14 +68,14 @@ impl Act {
         match animal {
             Animal::Capybara => &[Self::Bath, Self::Duckling],
             Animal::Fox => &[Self::Butterfly, Self::Leaves],
-            Animal::Owl => &[Self::Turn, Self::Star],
+            Animal::Owl => &[Self::Fly, Self::Star],
             Animal::Cat => &[Self::Light, Self::Wool],
             Animal::Dog => &[Self::Tail, Self::Ball],
             Animal::Panda => &[Self::Bamboo, Self::Roll],
             Animal::Pig => &[Self::Puddle, Self::Mushroom],
             Animal::RedPanda => &[Self::Frog, Self::Berry],
             Animal::Penguin => &[Self::Snow, Self::Slide],
-            Animal::Bear => &[Self::Honey, Self::Disco],
+            Animal::Bear => &[Self::Honey, Self::Hive],
             Animal::Otter => &[Self::Juggle, Self::Bubbles],
         }
     }
@@ -87,7 +86,7 @@ impl Act {
             Self::Duckling => 10_800,
             Self::Butterfly => 11_100,
             Self::Leaves => 11_900,
-            Self::Turn => 9_800,
+            Self::Fly => 12_200,
             Self::Star => 9_300,
             Self::Light => 12_500,
             Self::Wool => 12_600,
@@ -101,8 +100,8 @@ impl Act {
             Self::Berry => 7_800,
             Self::Snow => 10_300,
             Self::Slide => 10_400,
-            Self::Honey => 9_100,
-            Self::Disco => 8_900,
+            Self::Honey => 10_000,
+            Self::Hive => 13_800,
             Self::Juggle => 10_100,
             Self::Bubbles => 9_000,
         })

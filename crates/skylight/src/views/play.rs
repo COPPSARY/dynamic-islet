@@ -1,5 +1,5 @@
 //! What the pets do by themselves when nothing happens. Each has games that no
-//! other one plays, and a habit while it sits there. Told step by step.
+//! other one plays. Told step by step.
 
 use crate::island::pet::Act;
 use crate::pets::{self, Air, Animal, Eye, Frog, Mouth, On, Paw, Pose, Stuff, Thing, CALM, HAPPY};
@@ -122,7 +122,7 @@ pub fn play(animal: Animal, act: Act, from: i32, reach: i32) -> Vec<Step> {
         Act::Duckling => duckling,
         Act::Butterfly => butterfly,
         Act::Leaves => leaves,
-        Act::Turn => turn,
+        Act::Fly => fly,
         Act::Star => star,
         Act::Light => light,
         Act::Wool => wool,
@@ -137,7 +137,7 @@ pub fn play(animal: Animal, act: Act, from: i32, reach: i32) -> Vec<Step> {
         Act::Snow => snow,
         Act::Slide => slide,
         Act::Honey => honey,
-        Act::Disco => disco,
+        Act::Hive => hive,
         Act::Juggle => juggle,
         Act::Bubbles => bubbles,
     };
@@ -244,37 +244,48 @@ fn leaves(p: &mut Play, _: Animal) {
     p.wave(6);
 }
 
-/// Turns its head all the way round.
-fn turn(p: &mut Play, _: Animal) {
-    let hears = Pose { eye: Eye::Shiny, mouth: Mouth::Small, ..CALM };
-    p.add(14, Pose { twitch: 1, ..hears }, vec![]);
-    p.add(26, Pose { look: 1, ..hears }, vec![]);
-    p.add(10, Pose { twitch: 1, look: 1, ..hears }, vec![]);
-    let round = |p: &mut Play, time: u32, way: i32, pose: Pose| {
-        for face in [2, 5, 7, 9, -7, -5, -2] {
-            p.add(time, Pose { face: face * way, ..pose }, vec![]);
-        }
-    };
-    // What was that behind it?
-    for face in [2, 5, 7] {
-        p.add(10, Pose { face, ..hears }, vec![]);
+/// Flies through the night, with clouds and stars about it.
+fn fly(p: &mut Play, _: Animal) {
+    const BEAT: [usize; 4] = [1, 2, 3, 2];
+    let keen = Pose { eye: Eye::Shiny, mouth: Mouth::Open, ..CALM };
+    p.add(20, Pose { eye: Eye::Shiny, look: 1, ..CALM }, vec![]);
+    // It warms up, and off it goes.
+    for i in 0..8 {
+        p.add(8, Pose { wings: BEAT[i % 4], tall: -((i % 4 == 2) as i32), eye: Eye::Shiny, ..CALM }, vec![]);
     }
-    for (time, twitch) in [(34, 0), (8, 1), (18, 0), (8, -1), (26, 0)] {
-        p.add(time, Pose { face: 9, twitch, ..hears }, vec![]);
+    for (i, up) in [1, 1, 2, 3].into_iter().enumerate() {
+        p.add(7, Pose { up, wings: BEAT[(i + 2) % 4], ..keen }, vec![]);
     }
-    for face in [-7, -5, -2] {
-        p.add(10, Pose { face, ..hears }, vec![]);
+    for n in 0..64 {
+        let i = n as usize;
+        let air = vec![Air::Sky(n)];
+        let pose = match n {
+            // Head over heels, once,
+            26..34 => Pose { up: 1, tall: -1, wings: 2, roll: (n - 26) / 2, mouth: Mouth::Open, ..HAPPY },
+            // and a while without a beat.
+            40..52 => Pose { up: [3, 3, 2, 2, 1, 1, 1, 2, 2, 3, 3, 3][i - 40], wings: 2, turned: 1, dx: 1, ..HAPPY },
+            _ => Pose { up: [2, 3, 3, 2][i % 4] + (i / 8 % 2) as i32 - 1, wings: BEAT[i % 4], turned: 1, ..keen },
+        };
+        p.add(7, pose, air);
     }
-    p.add(34, Pose { eye: Eye::Shiny, ..CALM }, vec![]);
-    p.add(10, Pose { eye: Eye::Shut, ..CALM }, vec![]);
-    // The same the other way, and faster and faster.
-    for (time, way) in [(8, -1), (6, -1), (5, -1), (5, -1)] {
-        round(p, time, way, Pose { mouth: Mouth::Open, wings: 2, ..HAPPY });
+    // Up and away. Only a feather is left.
+    for (i, up) in [3, 5, 8, 11, 15, 19].into_iter().enumerate() {
+        p.add(7, Pose { up, wings: BEAT[i % 4], ..keen }, vec![]);
     }
-    p.dizzy(14);
-    p.shake(4, Stuff::Snow, |_| On::Nothing);
+    let gone = Pose { up: 24, ..CALM };
+    for (i, x) in [9, 11, 12, 11, 9, 7, 6, 7, 9, 10].into_iter().enumerate() {
+        p.add(10, gone, vec![Air::Front(&pets::FEATHER[(x < 9) as usize], x, 2 * i as i32 - 3)]);
+    }
+    let lies = Air::Front(&pets::FEATHER[0], 10, 15);
+    p.add(40, gone, vec![lies]);
+    // There it is again.
+    for (i, up) in [18, 14, 10, 7, 5, 3, 2, 1].into_iter().enumerate() {
+        p.add(7, Pose { up, wings: BEAT[i % 4], ..keen }, vec![lies]);
+    }
+    p.add(10, Pose { tall: -1, wings: 3, eye: Eye::Shut, ..CALM }, vec![]);
+    p.shake(6, Stuff::Snow, |_| On::Nothing);
     // Hoo, hoo.
-    for i in 0..6 {
+    for i in 0..4 {
         let hoots = i % 2 == 0;
         let pose = Pose { mouth: if hoots { Mouth::Open } else { Mouth::Smile }, tall: hoots as i32, ..HAPPY };
         p.add(if hoots { 18 } else { 14 }, pose, vec![Air::Note(17, 4 - i / 2 * 2, 0)]);
@@ -748,14 +759,16 @@ fn honey(p: &mut Play, _: Animal) {
     p.add(20, Pose { eye: Eye::Shiny, mouth: Mouth::Small, ..CALM }, vec![Air::Front(&pets::HONEY, 5, 16)]);
     p.add(14, Pose { eye: Eye::Shiny, tall: 1, mouth: Mouth::Open, ..CALM }, vec![pot]);
     p.add(26, Pose { blush: true, ..HAPPY }, vec![pot]);
-    let mut i = -8;
+    let mut i = -24;
     for lick in 0..4 {
         let on = if lick > 0 { On::Honey } else { On::Nothing };
-        // The bee comes after the first one.
-        let mut add = |p: &mut Play, pose: Pose| {
+        // The bee comes after the second one.
+        let mut add = |p: &mut Play, pose: Pose, held: Option<i32>| {
             for _ in 0..2 {
                 let with = if i < 0 { None } else { bee(i) };
-                p.add(if i < 0 { 8 } else { 6 }, Pose { with, ..pose }, vec![pot]);
+                let mut air = vec![pot];
+                air.extend(held.map(|x| Air::Front(&pets::LICK, x, 10)));
+                p.add(if i < 0 { 8 } else { 6 }, Pose { with, ..pose }, air);
                 i += 1;
             }
         };
@@ -764,10 +777,12 @@ fn honey(p: &mut Play, _: Animal) {
         } else {
             (Pose { left: Paw::Out, ..CALM }, Pose { left: Paw::Cheek, ..HAPPY })
         };
-        add(p, Pose { dy: 1, on, ..dips });
-        add(p, Pose { mouth: Mouth::Open, on, ..licks });
+        let side = if lick % 2 == 0 { 13 } else { 3 };
+        add(p, Pose { dy: 1, on, ..dips }, None);
+        add(p, Pose { mouth: Mouth::Open, on, ..licks }, Some(side));
+        add(p, Pose { mouth: Mouth::Open, on, ..licks }, Some((side + 8) / 2 + (lick % 2 == 0) as i32));
         for dy in [1, 0, 1] {
-            add(p, Pose { mouth: Mouth::None, dy, blush: true, on: On::Honey, ..licks });
+            add(p, Pose { mouth: Mouth::None, dy, blush: true, on: On::Honey, ..licks }, None);
         }
     }
     // It sits down on its nose.
@@ -951,36 +966,82 @@ fn berry(p: &mut Play, animal: Animal) {
     p.love(0, 6, |_| None);
 }
 
-/// Dances without music.
-fn disco(p: &mut Play, _: Animal) {
-    const NOTES: [(i32, i32); 4] = [(17, 4), (16, 2), (17, 0), (17, 0)];
-    for (turn, way) in [1, -1, -1, 1].into_iter().enumerate() {
-        // Four steps to a side.
+/// Finds a hive and licks up what drips from it, until the bees come home.
+fn hive(p: &mut Play, animal: Animal) {
+    let hi = 13 + p.reach;
+    let hangs = |y: i32, drop: Option<i32>| Some((Thing::Hive(drop), (hi, y)));
+    for i in 0..10 {
+        let sees = if i > 4 { Pose { eye: Eye::Shiny, look: 1, twitch: (i == 6) as i32, ..CALM } } else { CALM };
+        p.add(8, Pose { with: hangs((2 * i - 10).min(0), None), ..sees }, vec![]);
+    }
+    p.hop(1, hangs(0, None));
+    p.go(hi + 1 - animal.span(1).1, true, |_| hangs(0, None));
+    // Drop by drop, and each time it has more of it on its face.
+    let eats = Pose { turned: 1, ..CALM };
+    for n in 0..4 {
+        let on = if n > 0 { On::Honey } else { On::Nothing };
+        for drop in 0..5 {
+            let mouth = if drop < 2 { Mouth::Small } else { Mouth::Open };
+            // Seen from the other side, this is the paw in front.
+            let left = if drop < 2 { Paw::Down } else { Paw::Out };
+            p.add(8, Pose { eye: Eye::Shiny, mouth, on, left, with: hangs(0, Some(drop)), ..eats }, vec![]);
+        }
         for i in 0..4 {
-            p.at = (p.at + 2 * way).clamp(-p.reach, p.reach);
-            let side = if i % 2 == 0 { -1 } else { 1 };
-            let paws = if side < 0 { (Paw::Up, Paw::Out) } else { (Paw::Out, Paw::Up) };
-            let sway = Pose { dx: side, left: paws.0, right: paws.1, hop: 1, wag: -side, tilt: side, ..HAPPY };
-            let note = vec![Air::Note(NOTES[i].0, NOTES[i].1, turn)];
-            p.add(9, Pose { tall: -1, left: Paw::Out, right: Paw::Out, ..HAPPY }, note.clone());
-            p.add(12, Pose { tall: 1, lean: side, foot: -side, ..sway }, note);
-        }
-        // Round and round.
-        for i in 0..8 {
-            let turned = [-1, 0, 1, 0][i % 4];
-            let spin = Pose { turned, up: 1, hop: 1, left: Paw::Up, right: Paw::Up, ..HAPPY };
-            p.add(6, spin, vec![Air::Spark(3, 4, i % 3)]);
+            let chews = Pose { turned: 1, mouth: Mouth::None, dy: i % 2, blush: true, on: On::Honey, ..HAPPY };
+            p.add(8, Pose { with: hangs(0, None), ..chews }, vec![]);
         }
     }
-    p.add(12, Pose { tall: -1, left: Paw::Out, right: Paw::Out, ..HAPPY }, vec![]);
-    for (n, up) in [(0, 1), (1, 2), (2, 1)] {
-        let sparks = vec![Air::Spark(3, 4, n), Air::Spark(17, 3, (n + 1) % 3), Air::Confetti(n as i32)];
-        p.add(11, Pose { up, hop: 1, mouth: Mouth::Open, left: Paw::Up, right: Paw::Up, ..HAPPY }, sparks);
+    // It shakes it for more.
+    for i in 0..8 {
+        let with = Some((Thing::Hive(None), (hi + i % 2, 0)));
+        let shakes = Pose { turned: 1, tall: 1, dx: i % 2, eye: Eye::Shiny, mouth: Mouth::Open, on: On::Honey, ..CALM };
+        p.add(7, Pose { left: Paw::Up, right: Paw::Up, with, ..shakes }, vec![]);
     }
-    // It bows.
-    for (time, dy) in [(12, 0), (50, 2), (20, 0)] {
-        p.add(time, Pose { dy, left: Paw::Out, right: Paw::Out, ..HAPPY }, vec![]);
+    for y in 1..6 {
+        p.add(7, Pose { eye: Eye::Shiny, mouth: Mouth::Small, on: On::Honey, look: 1, with: hangs(-2 * y, None), ..CALM }, vec![]);
     }
+    p.add(20, Pose { eye: Eye::Shiny, mouth: Mouth::Small, on: On::Honey, ..CALM }, vec![]);
+    // Whose honey was that?
+    let mut beat = 0;
+    let mut swarm = |x: i32, y: i32| {
+        beat += 1;
+        Some((Thing::Swarm(beat % 2 == 0), (x, y + [0, -1, 0, 1][beat % 4])))
+    };
+    let from = p.at + 14;
+    for y in [-5, -2, 1, 2, 2, 2] {
+        p.add(8, Pose { eye: Eye::Shiny, mouth: Mouth::Open, on: On::Honey, look: 1, with: swarm(from, y), ..CALM }, vec![]);
+    }
+    for (to, way) in [(-p.reach, -1), (p.reach.min(8), 1)] {
+        // They stay close behind it.
+        let behind = |at: i32| if way < 0 { at + 15 } else { at - 4 };
+        let mut x = if way < 0 { from } else { -p.reach + 12 };
+        p.go_as(to, true, |at| {
+            x += (behind(at) - x).clamp(-3, 3);
+            swarm(x, 2)
+        }, |step, _| step.1.on = On::Honey);
+        if way < 0 {
+            for i in 0..2 {
+                let x = -p.reach + [14, 12][i];
+                p.add(8, Pose { eye: Eye::Tight, mouth: Mouth::Open, on: On::Honey, with: swarm(x, -2), ..CALM }, vec![]);
+            }
+        }
+    }
+    // It makes itself small, and they fly off.
+    let at = p.at;
+    let hides = Pose { tall: -1, dy: 1, eye: Eye::Tight, mouth: Mouth::Small, left: Paw::Cheek, right: Paw::Cheek, on: On::Honey, ..CALM };
+    for x in [-1, 2, 5, 8, 10, 8, 5, 3] {
+        p.add(9, Pose { with: swarm(at + x, 0), ..hides }, vec![]);
+    }
+    for i in 1..5 {
+        p.add(8, Pose { with: swarm(at + 3 + 2 * i, -2 * i), ..hides }, vec![]);
+    }
+    for look in [-1, 1] {
+        p.add(22, Pose { eye: Eye::Shiny, mouth: Mouth::Small, on: On::Honey, look, ..CALM }, vec![]);
+    }
+    // It was worth it.
+    p.love(0, 6, |_| None);
+    let from = p.steps.len() - 6;
+    p.steps[from..].iter_mut().for_each(|step| step.1.on = On::Honey);
 }
 
 /// Pops soap bubbles.
@@ -1051,97 +1112,4 @@ fn duckling(p: &mut Play, animal: Animal) {
         let paw = if i / 2 % 2 == 0 { Paw::Up } else { Paw::Wave };
         p.add(8, Pose { turned: 1, right: paw, left: paw, mouth: Mouth::Open, with: duck(1, x), ..HAPPY }, vec![]);
     }
-}
-
-/// What it does while it sits there awake, each in its own way.
-pub fn habit(animal: Animal) -> Vec<Step> {
-    let mut p = Play::new(0, 0);
-    let mut add = |time, pose| p.add(time, pose, vec![]);
-    match animal {
-        // Nothing can hurry it, whatever its orange does.
-        Animal::Capybara => {
-            add(50, Pose { eye: Eye::Half, ..CALM });
-            for tilt in [1, 0, -1, 0, 1, 0] {
-                add(14, Pose { tilt, eye: Eye::Shut, ..CALM });
-            }
-            add(40, Pose { eye: Eye::Half, ..CALM });
-        }
-        // Its tail does not keep still, nor do its ears.
-        Animal::Fox => {
-            for i in 0..8 {
-                add(9, Pose { wag: [1, 0, -1, 0][i % 4], twitch: [0, 1, 0, -1][i / 2], look: 1, ..CALM });
-            }
-            add(24, Pose { eye: Eye::Half, wag: 1, ..CALM });
-        }
-        // It looks to one side with its whole face, then to the other.
-        Animal::Owl => {
-            for way in [1, -1] {
-                for (time, face) in [(9, 2), (9, 4), (30, 5), (9, 3), (9, 1)] {
-                    add(time, Pose { face: face * way, ..CALM });
-                }
-            }
-            for wings in [2, 3, 2, 0] {
-                add(9, Pose { wings, ..HAPPY });
-            }
-        }
-        // It washes behind its ears.
-        Animal::Cat => {
-            for left in [Paw::Cheek, Paw::Up, Paw::Cheek, Paw::Up, Paw::Cheek, Paw::Cheek] {
-                add(14, Pose { left, dy: (left == Paw::Cheek) as i32, mouth: if left == Paw::Up { Mouth::Small } else { Mouth::Open }, ..HAPPY });
-            }
-            add(20, Pose { wag: 1, ..CALM });
-        }
-        // It pants and wags its tail.
-        Animal::Dog => {
-            for i in 0..14 {
-                add(8, Pose { mouth: Mouth::Open, dy: i / 2 % 2, wag: i % 2, eye: Eye::Shiny, ..CALM });
-            }
-        }
-        // It rocks from side to side, and scratches its belly.
-        Animal::Panda => {
-            for i in 0..4 {
-                let side = 1 - i % 2 * 2;
-                add(16, Pose { dx: side, lean: side, foot: side, ..HAPPY });
-                add(9, HAPPY);
-            }
-            for i in 0..4 {
-                add(9, Pose { right: if i % 2 == 0 { Paw::Out } else { Paw::Down }, ..CALM });
-            }
-        }
-        // Its nose is always at work.
-        Animal::Pig => {
-            for i in 0..10 {
-                add(7, Pose { dy: i % 2, twitch: [0, 0, 1, 0, 0, 0, -1, 0, 0, 0][i as usize], mouth: Mouth::None, eye: Eye::Shiny, ..CALM });
-            }
-            add(20, Pose { wag: 1, ..HAPPY });
-        }
-        // It gets up to see better.
-        Animal::RedPanda => {
-            for look in [-1, 1, -1] {
-                add(26, Pose { tall: 1, look, left: Paw::Out, right: Paw::Out, eye: Eye::Shiny, mouth: Mouth::Small, ..CALM });
-            }
-            add(12, Pose { tall: -1, ..CALM });
-        }
-        // It flaps, from one foot to the other.
-        Animal::Penguin => {
-            for i in 0..10 {
-                let flaps = if i % 2 == 0 { Paw::Out } else { Paw::Down };
-                add(9, Pose { left: flaps, right: flaps, foot: [-1, 0, 1, 0][i % 4], dx: [-1, 0, 1, 0][i % 4], ..CALM });
-            }
-        }
-        // It rubs its eyes, as it could always sleep.
-        Animal::Bear => {
-            for i in 0..6 {
-                add(12, Pose { left: Paw::Cheek, right: Paw::Cheek, eye: Eye::Shut, dy: i % 2, mouth: Mouth::Small, ..CALM });
-            }
-            add(28, Pose { mouth: Mouth::Yawn, eye: Eye::Shut, ..CALM });
-        }
-        // It rubs its cheeks until they are dry.
-        Animal::Otter => {
-            for i in 0..12 {
-                add(6, Pose { left: Paw::Cheek, right: Paw::Cheek, dx: i % 2, blush: i > 5, ..HAPPY });
-            }
-        }
-    }
-    p.steps
 }

@@ -17,6 +17,7 @@ pub mod mascot;
 pub mod memory;
 pub mod menu;
 pub mod music;
+mod nature;
 pub mod notice;
 pub mod parts;
 pub mod pet;

@@ -93,7 +93,6 @@ never covers anything.
   first, and the pet once it has closed. If you point at the card, the pet stays away, as you have seen it. Both are off
   at first.
 - It never pops up in a call, in a round of the focus timer, or over a fullscreen app.
-- Awake, each has a habit: the cat washes, the owl turns its face from side to side, the pig sniffs.
 - Every few minutes it wakes up and plays by itself. Each pet has two games that no other one plays, listed below.
   With something else on the bar there is no room to run, so it only plays the first. The naps get longer when nobody
   is there for a while.
@@ -102,15 +101,31 @@ never covers anything.
 |---|---|---|
 | Capybara | Takes a hot bath | Goes for a walk with a duckling |
 | Fox | Follows a butterfly | Jumps into a heap of leaves |
-| Owl | Turns its head all the way round | Flies to a fallen star |
+| Owl | Flies through the night sky | Flies to a fallen star and brings it back |
 | Cat | Hunts a dot of light | Gets tangled up in wool |
 | Dog | Runs after its tail | Kicks a ball |
 | Panda | Munches bamboo | Rolls head over heels |
 | Pig | Jumps in a puddle | Sniffs out a mushroom |
 | Red panda | Tries to scare a frog | Eats a strawberry |
 | Penguin | Catches snowflakes | Slides on its belly |
-| Bear | Eats honey, with a bee about | Dances |
+| Bear | Eats honey from the pot, with a bee about | Raids a hive, and the bees chase it |
 | Otter | Juggles stones | Pops soap bubbles |
+
+Each also has its own way with everything else:
+
+| Pet | Awake | Music | Passed | Failed | Pointed at | Asleep |
+|---|---|---|---|---|---|---|
+| Capybara | Dozes | Nods, and its orange hops | Throws its orange up | Its orange rolls off | Its orange jumps for joy | With a duckling on its back |
+| Fox | Swishes its tail | Twists | Turns a backflip | Cries behind its tail | Cannot keep still | Curled up |
+| Owl | Turns its head all the way round | Sways its head | Takes off | Turns its back | Flaps its wings | Sitting, under the moon |
+| Cat | Washes | Beckons with its paws | Spins in the air | Cries in a box | Rubs its head on you | In its box |
+| Dog | Pants | Bounces | Gets a bone | Gets rained on | Jumps up at you | Dreams of a bone |
+| Panda | Nearly nods off | Drums on its belly | Rolls over and over | Stamps its feet | Turns a somersault | Hugging its bamboo |
+| Pig | Sniffs | Twirls on its toes | Is a piggy bank | Cries out loud | Twirls | Snores |
+| Red panda | Stands up to look | Points up and down | Wins the cup | Covers its eyes | Is shy | On a branch |
+| Penguin | Bows | Waddles | Waves a flag | Its heart breaks | Hops from foot to foot | With a nightcap on |
+| Bear | Scratches its back | Sways | Puts on a party hat | Comforts itself with honey | Hugs you | Under a blanket |
+| Otter | Turns its shell over | Shakes rattles | Blows a horn | Breaks its shell | Shows you its shell | Floats on water |
 
 It holds still when animations are off. While **Hide when nothing is active** is on, it goes away with the bar.
 

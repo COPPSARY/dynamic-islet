@@ -4,12 +4,13 @@
 //! nothing moves. On a Mac the compositor is this process, which draws again
 //! only when the drawing changes.
 
-use super::play::{habit, play, Step};
+use super::nature::{asleep, awake, cheer, dance, glad, sulk};
+use super::play::{play, Step};
 use super::PILL;
 use crate::island::pet::{Act, Mood};
-use crate::pets::{Air, Animal, Drawing, Eye, Mouth, Paw, Pose, Thing, CALM, COLUMNS, HAPPY, ROWS};
+use crate::pets::{Animal, Drawing, Thing, COLUMNS, ROWS};
 use crate::shape::Shape;
-use crate::ui::{ms, Canvas, Ui};
+use crate::ui::{ms, Ui};
 use std::time::Instant;
 use windows::core::{Interface, Result};
 use windows::Foundation::Numerics::{Vector2, Vector3};
@@ -63,153 +64,26 @@ fn scene(animal: Animal, mood: Mood, from: i32, reach: i32) -> Vec<Step> {
 
 /// What it does when something happens, or nothing yet.
 fn react(animal: Animal, mood: Mood) -> Vec<Step> {
-    use Air::*;
-    let calm = CALM;
-    let still = |time, pose| (time, pose, vec![]);
-    let mut all = vec![];
     match mood {
-        Mood::Awake => {
-            let blink = [(5, Eye::Half), (8, Eye::Shut), (5, Eye::Half)].map(|(time, eye)| still(time, Pose { eye, ..calm }));
-            let (left, right) = (Pose { look: -1, ..calm }, Pose { look: 1, ..calm });
-            // It breathes and blinks.
-            all.extend([still(45, calm), still(38, Pose { dy: 1, ..calm }), still(40, calm)]);
-            all.extend(blink.clone());
-            all.push(still(28, calm));
-            all.extend(habit(animal));
-            // It looks around, and an ear hears something.
-            all.extend([still(28, calm), still(34, left), still(8, Pose { twitch: -1, ..left }), still(16, left)]);
-            all.extend([still(34, right), still(8, Pose { twitch: 1, ..right }), still(22, right)]);
-            all.extend(blink);
-            // It is pleased to see you.
-            let pleased = Pose { eye: Eye::Shiny, ..calm };
-            for _ in 0..2 {
-                all.extend([still(11, Pose { wag: 1, tilt: 1, ..pleased }), still(11, Pose { dy: 1, tilt: -1, ..pleased })]);
-            }
-            all.push(still(40, Pose { wag: 1, ..pleased }));
-        }
-        Mood::Dance => {
-            let happy = HAPPY;
-            let low = Pose { tall: -1, left: Paw::Out, right: Paw::Out, ..happy };
-            const RIGHT: [(i32, i32); 8] = [(16, 5), (17, 4), (16, 3), (17, 2), (16, 1), (17, 0), (17, 0), (17, 0)];
-            const LEFT: [(i32, i32); 6] = [(0, 6), (1, 5), (0, 4), (1, 3), (0, 2), (1, 1)];
-            for tune in 0..2 {
-                let mut step = 0;
-                let mut add = |time, pose| {
-                    let mut notes = vec![Note(RIGHT[step].0, RIGHT[step].1, tune)];
-                    notes.extend(step.checked_sub(2).map(|i| Note(LEFT[i].0, LEFT[i].1, tune + 1)));
-                    all.push((time, pose, notes));
-                    step += 1;
-                };
-                for side in [-1, 1] {
-                    let paws = if side < 0 { (Paw::Up, Paw::Out) } else { (Paw::Out, Paw::Up) };
-                    let sway = Pose { dx: side, left: paws.0, right: paws.1, hop: 1, ..happy };
-                    add(10, Pose { wag: if side < 0 { 0 } else { -1 }, ..low });
-                    add(9, Pose { wag: -side, tilt: side, ..sway });
-                    add(12, Pose { wag: -side, tilt: side, tall: 1, lean: side, foot: -side, hop: 2, ..sway });
-                    add(9, sway);
-                }
-            }
-            let leap = Pose { mouth: Mouth::Open, left: Paw::Up, right: Paw::Up, up: 1, hop: 1, ..happy };
-            all.push(still(9, low));
-            all.extend([still(8, Pose { wag: 1, ..leap }), still(12, Pose { wag: 1, up: 2, ..leap }), still(8, leap)]);
-        }
-        Mood::Cheer => {
-            let eager = Pose { eye: Eye::Shiny, ..calm };
-            all.extend([still(12, eager), still(12, Pose { tall: -1, ..eager })]);
-            all.push(still(14, Pose { tall: -1, dy: 1, left: Paw::Out, right: Paw::Out, ..eager }));
-            let glad = Pose { eye: Eye::Happy, mouth: Mouth::Open, ..calm };
-            let (arms, land) = (
-                Pose { left: Paw::Up, right: Paw::Up, ..glad }, Pose { left: Paw::Out, right: Paw::Out, ..glad },
-            );
-            for jump in 0..4 {
-                let ((ax, ay), (bx, by)) = if jump % 2 == 0 { ((3, 4), (17, 3)) } else { ((2, 6), (17, 5)) };
-                let wave = Pose { left: Paw::Wave, right: Paw::Wave, up: 2, hop: 1, ..glad };
-                all.extend([
-                    (7, Pose { tall: 1, wag: 1, ..arms }, vec![Spark(ax, ay, 0)]),
-                    (7, Pose { up: 1, hop: 1, wag: 1, ..arms }, vec![Spark(ax, ay, 1), Spark(bx, by, 0), Confetti(0)]),
-                    (9, Pose { up: 2, hop: 1, tilt: 1, wag: 1, ..arms }, vec![Spark(ax, ay, 2), Spark(bx, by, 1), Confetti(1)]),
-                    (9, Pose { tilt: -1, ..wave }, vec![Spark(bx, by, 2), Spark(10, 0, 0), Confetti(2)]),
-                    (7, Pose { up: 1, hop: 1, ..arms }, vec![Confetti(3)]),
-                    (9, Pose { tall: -1, wag: -1, ..land }, vec![Confetti(4)]),
-                    (8, land, vec![Confetti(5)]),
-                    (9, Pose { tall: -1, wag: 1, ..land }, vec![Confetti(6)]),
-                ]);
-            }
-            for i in 0..8 {
-                all.push((10, Pose { dy: i % 2, wag: 1 - i % 2, ..arms }, vec![Confetti(7 + i)]));
-            }
-            all.push((22, arms, vec![Confetti(15)]));
-        }
-        Mood::Sulk => {
-            let hurt = Pose { eye: Eye::Half, mouth: Mouth::Frown, ears: 1, ..calm };
-            // The capybara's orange rolls off.
-            all.extend([
-                still(22, Pose { mouth: Mouth::Small, ..calm }), still(10, Pose { aside: 1, tilt: 1, ..hurt }),
-                still(10, Pose { dy: 1, falls: Some((16, 4)), tilt: 1, ..hurt }),
-                still(9, Pose { tall: -1, falls: Some((17, 9)), tilt: 1, ..hurt }),
-            ]);
-            let sad = Pose { tall: -1, eye: Eye::Wet, mouth: Mouth::Frown, ears: 2, sad: true, ..calm };
-            let away = Pose { look: 1, ..sad };
-            let weep = |pose| [(14, Tear(0)), (9, Tear(1)), (9, Tear(2)), (12, Splash)].map(|(time, drop)| (time, pose, vec![drop]));
-            all.push(still(40, sad));
-            all.extend(weep(sad));
-            all.extend([still(9, Pose { dy: 1, ..sad }), still(9, sad), still(9, Pose { dy: 1, ..sad }), still(30, away)]);
-            all.extend(weep(away));
-            let shut = Pose { eye: Eye::Shut, ..sad };
-            all.extend([still(24, Pose { dy: 1, ..shut }), (12, shut, vec![Sigh(8)]), (12, shut, vec![Sigh(6)]), still(30, sad)]);
-            all.extend(weep(sad));
-            all.push(still(42, sad));
-        }
-        Mood::Glad => {
-            let glad = Pose { eye: Eye::Happy, blush: true, ..calm };
-            all.push(still(14, Pose { mouth: Mouth::Small, ..calm }));
-            all.push(still(16, Pose { eye: Eye::Shiny, mouth: Mouth::Open, tall: 1, hop: 1, ..calm }));
-            all.push(still(10, Pose { tall: -1, ..glad }));
-            for i in 0..20 {
-                let (odd, sway) = (i % 2, [-1, 0, 1, 0][i as usize % 4]);
-                let mouth = if i > 5 { Mouth::Open } else { Mouth::Smile };
-                let pose = Pose { left: Paw::Cheek, right: Paw::Cheek, mouth, dx: sway, tilt: sway, wag: odd * 2 - 1, dy: odd, ..glad };
-                // A large heart on one side, then a small one on the other.
-                let hearts = [(0, true), (4, false), (8, true), (12, false)].into_iter().filter_map(|(from, near)| {
-                    let (age, large) = (i - from, if near { 2 } else { 1 });
-                    let y = if near { 6 - age } else { 8 - age };
-                    (0..6).contains(&age).then(|| Heart(near, odd, y, age.min(large) as usize))
-                });
-                all.push((10, pose, hearts.collect()));
-            }
-        }
-        Mood::Asleep => {
-            let tired = Pose { mouth: Mouth::Small, ..calm };
-            let shut = Pose { eye: Eye::Shut, ..tired };
-            // A yawn first.
-            all.extend([
-                still(22, Pose { eye: Eye::Half, ..tired }), still(12, Pose { mouth: Mouth::Open, ..shut }),
-                still(48, Pose { mouth: Mouth::Yawn, tall: 1, left: Paw::Out, right: Paw::Out, ..shut }), still(12, shut),
-                still(16, Pose { eye: Eye::Half, dy: 1, ..tired }), still(22, Pose { tall: -1, dy: 1, ..shut }),
-            ]);
-            let lies = Pose { eye: Eye::Shut, mouth: Mouth::None, lying: true, ..calm };
-            all.push(still(26, lies));
-            const FLOATS: [(i32, i32, usize); 6] = [(15, 5, 0), (16, 4, 0), (15, 3, 0), (16, 2, 1), (15, 1, 1), (16, 0, 1)];
-            for i in 0..12 {
-                let (x, y, size) = FLOATS[i as usize % 6];
-                all.push((20, Pose { breath: i / 2 % 2, twitch: (i == 8) as i32, ..lies }, vec![Sleep(x, y, size)]));
-            }
-            all.push((20, lies, vec![Sleep(15, 1, 1)]));
-        }
-        Mood::Play(_) => {}
+        Mood::Awake => awake(animal),
+        Mood::Dance => dance(animal),
+        Mood::Cheer => cheer(animal),
+        Mood::Sulk => sulk(animal),
+        Mood::Glad => glad(animal),
+        Mood::Asleep => asleep(animal),
+        Mood::Play(_) => vec![],
     }
-    all
 }
 
 /// The step that stands for a mood when nothing may move.
 fn quiet(mood: Mood, steps: usize) -> usize {
     match mood {
         Mood::Awake | Mood::Play(_) => 0,
-        // A paw up, tears, a heart.
+        // Upright, with a note, confetti, a tear or a heart.
         Mood::Dance => 2,
-        Mood::Cheer => 5,
-        Mood::Sulk => 5,
-        Mood::Glad => 7,
+        Mood::Cheer => 11,
+        Mood::Sulk => 8,
+        Mood::Glad => 14,
         Mood::Asleep => steps - 1,
     }
 }
@@ -268,6 +142,15 @@ impl Film {
         })))
     }
 
+    /// All drawings side by side as one picture, with dots of this many pixels.
+    fn strip(&self, dot: usize) -> (Vec<u8>, (u32, u32)) {
+        let one = self.size.0 * dot;
+        let (wide, high) = (one * self.drawings.len(), self.size.1 * dot);
+        let mut pixels = vec![0; wide * high * 4];
+        self.drawings.iter().enumerate().for_each(|(i, d)| d.copy(&mut pixels, wide, i * one, self.size, dot));
+        (pixels, (wide as u32, high as u32))
+    }
+
     fn time(&self) -> u32 {
         self.steps.iter().map(|s| s.1).sum()
     }
@@ -308,13 +191,8 @@ impl Reel {
         let dot = self.dot;
         let (wide, high) = (dot * film.size.0 as f32, dot * film.size.1 as f32);
         let long = wide * film.drawings.len() as f32;
-        // A little less, as a surface is rounded up to whole pixels.
-        let size = ((long - 0.1) / ui.scale, (high - 0.1) / ui.scale);
-        let surface = ui.gpu.surface(size, ui.scale, |dc| {
-            let c = Canvas { dc, text: &ui.text };
-            let mut all = film.drawings.iter().enumerate();
-            all.try_for_each(|(i, drawing)| drawing.paint(&c, (i as f32 * wide / ui.scale, 0.0), dot / ui.scale))
-        })?;
+        let (pixels, size) = film.strip((dot * ui.gpu.fine()).round() as usize);
+        let surface = ui.gpu.picture(&pixels, size)?;
         let (v, brush) = (ui.c.CreateSpriteVisual()?, ui.c.CreateSurfaceBrush()?);
         brush.SetSurface(&surface)?;
         v.SetSize(Vector2 { x: long, y: high })?;
@@ -498,7 +376,9 @@ mod tests {
     #[test]
     fn what_it_does_for_a_moment_is_over_with_its_mood() {
         for (mood, long) in [(Glad, GLAD), (Cheer, NEWS), (Sulk, NEWS)] {
-            assert_eq!(Duration::from_millis(u64::from(film(Animal::Fox, mood).time()) * 10), long, "{mood:?}");
+            for animal in Animal::ALL {
+                assert_eq!(Duration::from_millis(u64::from(film(animal, mood).time()) * 10), long, "{animal:?} {mood:?}");
+            }
         }
         // From wherever it begins, and with much room, little or none.
         for (animal, act, needs) in games() {
@@ -560,6 +440,19 @@ mod tests {
             assert!(dot >= 1.0 && dot.fract() == 0.0, "{scale}");
             let (w, h) = (dot * COLUMNS as f32 / scale, dot * ROWS as f32 / scale);
             assert!(w + BESIDE <= ROOM && h <= PILL && h > 25.0, "{scale}: {w} {h}");
+        }
+    }
+
+    #[test]
+    fn its_picture_has_all_drawings_side_by_side() {
+        for (film, dot) in [(film(Animal::Fox, Cheer), 1), (film(Animal::Otter, Asleep), 2), (film(Animal::Owl, Glad), 5)] {
+            let (pixels, (wide, high)) = film.strip(dot);
+            assert_eq!((wide as usize, high as usize), (COLUMNS * dot * film.drawings.len(), ROWS * dot));
+            for (at, p) in pixels.chunks(4).enumerate() {
+                let (x, y) = (at % wide as usize / dot, at / wide as usize / dot);
+                let ink = film.drawings[x / COLUMNS].ink(x % COLUMNS, y);
+                assert_eq!(u32::from_le_bytes([p[0], p[1], p[2], p[3]]), ink.map_or(0, |ink| ink | 0xff00_0000), "{x} {y}");
+            }
         }
     }
 
