@@ -143,7 +143,7 @@ impl Film {
     }
 
     /// All drawings side by side as one picture, with dots of this many pixels.
-    fn strip(&self, dot: usize) -> (Vec<u8>, (u32, u32)) {
+    pub fn strip(&self, dot: usize) -> (Vec<u8>, (u32, u32)) {
         let one = self.size.0 * dot;
         let (wide, high) = (one * self.drawings.len(), self.size.1 * dot);
         let mut pixels = vec![0; wide * high * 4];

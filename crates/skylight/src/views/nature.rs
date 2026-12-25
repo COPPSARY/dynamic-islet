@@ -422,7 +422,7 @@ pub fn cheer(animal: Animal) -> Vec<Step> {
             Animal::Cat => Pose { up, tall: down, turned: [0, 0, 1, 0, -1, 0][n % 6], wag: odd * 2 - 1, ..arms },
             // It has got a bone for that.
             Animal::Dog => {
-                air.push(Air::Front(&pets::BONE, 5, 13 - up - down));
+                air.push(Air::Held(&pets::BONE, 5, 13 - up - down));
                 Pose { up, tall: down, wag: odd, mouth: Mouth::None, eye: if n % 12 < 6 { Eye::Shiny } else { Eye::Happy }, ..glad }
             }
             // It rolls over and over, and up go its paws.
@@ -639,4 +639,37 @@ pub fn sulk(animal: Animal) -> Vec<Step> {
         }
     }
     p.steps
+}
+
+/// It has come by and brought you something: how it stands there with that, at
+/// each of its steps.
+pub fn brings(animal: Animal, step: i32) -> (Pose, Vec<Air>) {
+    let (odd, sway) = (step % 2, [-1, 0, 1, 0][step as usize % 4]);
+    let glad = Pose { mouth: Mouth::Open, left: Paw::Out, right: Paw::Out, foot: sway, wag: odd, ..HAPPY };
+    let (pose, what) = match animal {
+        // It throws its orange up for you.
+        Animal::Capybara => (Pose { hop: [0, 2, 3, 4, 3, 2][step as usize % 6], tilt: sway, mouth: Mouth::Smile, ..glad }, None),
+        Animal::Fox => (Pose { dx: sway, lean: sway, ..glad }, Some((&pets::FLOWER, 5, 12 - odd))),
+        // By air mail.
+        Animal::Owl => (Pose { wings: [1, 2, 3, 2][step as usize % 4], up: odd, ..glad }, Some((&pets::LETTER, 6, 13 - odd))),
+        Animal::Cat => (Pose { dx: sway, lean: sway, wag: sway, mouth: Mouth::Smile, ..glad }, Some((&pets::FISH, 3, 12))),
+        Animal::Dog => {
+            let up = [0, 1, 2, 1][step as usize % 4];
+            (Pose { up, mouth: Mouth::None, eye: Eye::Shiny, left: Paw::Down, right: Paw::Down, ..glad }, Some((&pets::BONE, 5, 12 - up)))
+        }
+        Animal::Panda => (Pose { left: Paw::Down, right: Paw::Up, dx: -odd, ..glad }, Some((&pets::BALLOON, 15, odd))),
+        Animal::Pig => (Pose { tall: -odd, ..glad }, Some((&pets::CAKE, 5, 11))),
+        // Is it good enough?
+        Animal::RedPanda => {
+            let eye = if step % 6 < 3 { Eye::Shiny } else { Eye::Happy };
+            (Pose { eye, dy: 1, mouth: Mouth::Smile, blush: true, ..glad }, Some((&pets::APPLE, 5, 11)))
+        }
+        Animal::Penguin => {
+            let left = if odd == 0 { Paw::Out } else { Paw::Up };
+            (Pose { left, right: Paw::Up, dx: sway, ..glad }, Some((&pets::LOLLY, 15, 5 - odd)))
+        }
+        Animal::Bear => (Pose { dx: sway, ..glad }, Some((&pets::HONEY, 5, 13))),
+        Animal::Otter => (Pose { left: Paw::Up, right: Paw::Up, dy: 1, ..glad }, Some((&pets::PEARL, 5, 1 - odd))),
+    };
+    (pose, what.into_iter().map(|(item, x, y)| Air::Held(item, x, y)).collect())
 }

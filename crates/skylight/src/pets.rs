@@ -442,6 +442,24 @@ pub const CLOUD: Item = Item(&["...gggggg....", ".gggggggggg..", "ggggggggggggg"
 pub const DROP: Item = Item(&["lt", "tt"], &[('l', 0xd6ecff), ('t', 0x5fb0ff)]);
 pub const BROKEN: Item = Item(&["hh..hh", "hhh.hh", "hh.hhh", ".hh.h.", "..h..."], &[('h', 0xff5478)]);
 pub const HALVES: Item = Item(&["ss...ss", "sSs.sSs", "Sss..sS"], &[('s', 0xffa9a0), ('S', 0xffdcd6)]);
+/// What they bring when they come by.
+pub const FLOWER: Item = Item(
+    &[".p.p.", "pPyPp", ".pPp.", "..g..", ".gg.."], &[('p', 0xff8fb3), ('P', 0xffc2d6), ('y', 0xffd84d), ('g', 0x5cb85c)],
+);
+pub const LETTER: Item = Item(&["wwwwwwww", "wdwwwwdw", "wwdrrdww", "wwwrrwww", "wwwwwwww"], &[('w', 0xfff6e4), ('d', 0xcdbb9c), ('r', 0xff5478)]);
+pub const FISH: Item = Item(
+    &["..bbbb..b", ".bbbbbbbb", "bKbbBbbb.", ".BBBBBbbb", "..BBBB..b"], &[('b', 0x7cc4ff), ('B', 0x4f9be0), ('K', 0x1c2333)],
+);
+pub const LOLLY: Item = Item(&[".ccc.", "cwccc", "cwccc", "ccccc", "..s..", "..s.."], &[('c', 0xff8fb3), ('w', 0xffd9e5), ('s', 0xe9c08c)]);
+pub const CAKE: Item = Item(
+    &["..rr..", ".wwww.", "wwpwww", "wwwwpw", "bBbBbB", ".bBbB."], &[('r', 0xe8434c), ('w', 0xfff0f5), ('p', 0x6fb6ff), ('b', 0xd99a5b), ('B', 0xb87a42)],
+);
+pub const APPLE: Item = Item(
+    &["...sg.", ".rrsr.", "rwrrrr", "rwrrrr", "rrrrrR", ".rRRR."], &[('r', 0xe8434c), ('R', 0xb92f3c), ('w', 0xffb3b3), ('s', 0x7a5230), ('g', 0x6ccf6a)],
+);
+pub const BALLOON: Item = Item(
+    &[".bbb.", "bwbbb", "bbbbb", "bbbbB", ".bBB.", "..s..", "..s..", ".s...", ".s..."], &[('b', 0x6fb6ff), ('B', 0x4a8fe0), ('w', 0xe2f1ff), ('s', 0xcfd6e4)],
+);
 /// The otter holds it up.
 pub const PEARL: Item = Item(&["..ss..", ".sSsSs", "sSsSsS", ".ssss."], &[('s', 0xffa9a0), ('S', 0xffdcd6)]);
 /// A duckling asleep.
@@ -525,6 +543,8 @@ pub enum Air {
     Confetti(i32),
     /// Before the pet, and where.
     Front(&'static Item, i32, i32),
+    /// The same with an outline, as it is held before a light belly.
+    Held(&'static Item, i32, i32),
     /// Small and light, above hot water: place and which of two.
     Steam(i32, i32, i32),
     /// Blown under water: how far up.
@@ -588,6 +608,10 @@ impl Air {
             }
             Self::Splash => g.over.extend([((eye.0 - 1, GROUND), 0xa9d6ff), ((eye.0 + 1, GROUND), 0xa9d6ff)]),
             Self::Sigh(y) => g.fly((17, y), &[".d", "dd"], &[('d', 0xcfd6e4)]),
+            Self::Held(item, x, y) => {
+                item.each(|(i, j), _| g.over.extend(beside((x + i, y + j)).map(|at| (at, LINE))));
+                Self::Front(item, x, y).draw(g, side);
+            }
             Self::Front(item, x, y) => item.each(|(i, j), ink| g.over.push(((x + i, y + j), ink))),
             Self::Steam(x, y, n) => g.fly((x, y), [&[".s", "s.", ".s"], &["s.", ".s", "s."]][n as usize % 2], &[('s', 0xd5deee)]),
             Self::Bubbles(n) => {
