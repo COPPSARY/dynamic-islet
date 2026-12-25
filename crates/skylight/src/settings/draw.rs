@@ -198,6 +198,15 @@ impl Settings {
                 }
                 Ok(())
             }
+            Item::List { label, options, at, .. } => {
+                let button = list_areas(options, y).0;
+                self.label(c, label, "", y, h, button.0 - X - INSET * 2.0, white, 1.0)?;
+                let lit = self.spot().is_some_and(|p| inside(button, p)) || self.open_list().is_some();
+                c.card(button, 14.0, &c.white(if lit { 0.16 } else { 0.09 })?);
+                let text = (button.0 + 14.0, button.1, button.2 - 42.0, button.3);
+                c.text.draw(c.dc, at.map_or("", |n| options[n]), style(13.0, 560.0, Align::Left), text, &c.white(1.0)?)?;
+                icon(c, &icons::DOWN, (button.0 + button.2 - 17.0, middle), 13.0, 0.6)
+            }
             Item::Themes { active_preset, active_custom, custom } => {
                 self.draw_themes(ui, c, *active_preset, active_custom.as_deref(), custom, y)
             }
@@ -233,8 +242,11 @@ impl Settings {
             Item::StudioBar { back, action } => self.draw_studio_bar(c, *back, action.as_ref(), y),
             Item::CustomRow { theme, active } => self.draw_custom_row(ui, c, theme, *active, y),
             Item::Preview(theme) => self.draw_preview(ui, c, theme, y),
-            Item::RenameField { target, name } => self.draw_rename_field(c, target.as_deref(), name, y),
-            Item::Pets(now) => draw_pets(ui, c, *now, y),
+            Item::RenameField { target, name } => self.draw_rename_field(c, target, name, y),
+            Item::Pets { now, names } => {
+                self.draw_stage(c, *now, names, y)?;
+                draw_pets(ui, c, *now, names, self.presented().and_then(|p| p.0), y)
+            }
             Item::Things => {
                 for (n, (thing, (pixels, side))) in Thing::ALL.iter().zip(&self.things).enumerate() {
                     let (x, top) = (X + INSET + (n % PETS) as f32 * (PET.0 + 10.0), y + INSET + (n / PETS) as f32 * (PET.1 + 10.0));
@@ -392,31 +404,6 @@ impl Settings {
         }
         Ok(())
     }
-}
-
-pub(super) fn draw_pets(ui: &Ui, c: &Canvas, now: Option<Animal>, y: f32) -> Result<()> {
-    // As large as on the bar, and on whole pixels like there.
-    let dot = dot(ui.scale) / ui.scale;
-    let whole = |v: f32| (v * ui.scale).round() / ui.scale;
-    for n in 0..=Animal::ALL.len() {
-        let (pet, on) = (pet(n), pet(n) == now);
-        let x = X + INSET + (n % PETS) as f32 * (PET.0 + 10.0);
-        let top = y + INSET + (n / PETS) as f32 * (PET.1 + 10.0);
-        let area = (x, top, PET.0, PET.1 - 24.0);
-        c.card(area, 10.0, &c.color((0.0, 0.0, 0.0), 0.55)?);
-        if let Some(pet) = pet {
-            let corner = (x + (PET.0 - dot * COLUMNS as f32) / 2.0, top + (area.3 - dot * ROWS as f32) / 2.0);
-            pet.portrait().paint(c, (whole(corner.0), whole(corner.1)), dot)?;
-        }
-        let edge = if on { c.color(BLUE, 1.0)? } else { c.white(0.12)? };
-        c.frame(area, 10.0, if on { 2.4 } else { 1.0 }, &edge);
-        let label = (x - 4.0, top + PET.1 - 21.0, PET.0 + 8.0, 18.0);
-        let style = style(12.5, if on { 640.0 } else { 520.0 }, Align::Center);
-        c.text.draw(c.dc, tr(pet.map_or("None", Animal::name)), style, label, &c.white(if on { 1.0 } else { 0.7 })?)?;
-    }
-    let below = y + INSET + (PET.1 + 10.0) * (Animal::ALL.len() + 1).div_ceil(PETS) as f32;
-    let note = tr("Dances to music, cares about your builds, and plays by itself when nothing happens");
-    c.text.draw(c.dc, note, style(12.5, 500.0, Align::Left), (X + INSET, below, W - INSET * 2.0, 18.0), &c.white(0.55)?)
 }
 
 /// The track of a switch that ends at `right`. What moves in it lies on top.

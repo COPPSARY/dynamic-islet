@@ -151,6 +151,11 @@ impl Gpu {
         Ok(())
     }
 
+    /// Pixels of a picture for one of the screen as the compositor counts them.
+    pub fn fine(&self) -> f32 {
+        1.0
+    }
+
     /// True when something was drawn since the last call.
     pub fn drew(&self) -> bool {
         self.drew.replace(false)

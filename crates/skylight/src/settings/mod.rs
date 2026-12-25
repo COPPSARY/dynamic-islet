@@ -4,7 +4,7 @@
 use crate::custom::{CustomStore, CustomTheme, CustomTile};
 use crate::guide::{Button, Shown, Step};
 use crate::i18n::{fill, tr};
-use crate::pets::{Animal, COLUMNS, ROWS};
+use crate::pets::{Animal, COLUMNS, NICKNAME, ROWS};
 use crate::render::icons::{self, Icon};
 use crate::render::text::{style, Align};
 use crate::sources::behind::Shot;
@@ -19,7 +19,7 @@ use crate::tree;
 use crate::ui::{Canvas, Layer, Ui};
 use crate::views::call::AMBER;
 use crate::views::guide::{Guide, SIZE as ART};
-use crate::views::menu::{End, Page, Pick, Row, Slide, Which};
+use crate::views::menu::{End, Named, Page, Pick, Row, Slide, Which};
 use crate::views::pet::dot;
 use crate::views::parts::{self, icon, tinted};
 use crate::views::touch::{run1, run3, Bead, Thumb};
@@ -34,16 +34,20 @@ use windows::UI::Composition::{ContainerVisual, Visual};
 mod draw;
 mod find;
 mod glass;
+mod list;
 mod live;
 mod map;
 #[cfg(test)]
 pub use map::names;
 pub use find::results;
+mod pets;
 mod studio;
 mod themes;
 use glass::Glass;
+use list::*;
 use live::*;
 use map::*;
+use pets::*;
 use studio::*;
 use themes::*;
 
@@ -125,6 +129,8 @@ pub enum Item {
     Row(Row),
     Slide { label: &'static str, unit: &'static str, range: (u32, u32), at: u32, what: Slide },
     Choice { label: &'static str, note: String, options: Vec<&'static str>, at: Option<usize>, what: Which },
+    /// One of several, from a list that opens on a click.
+    List { label: &'static str, options: Vec<&'static str>, at: Option<usize>, what: Which },
     /// Built-in themes, followed by user-created custom themes, followed by the
     /// special `Custom` tile (always last).
     Themes {
@@ -146,13 +152,13 @@ pub enum Item {
     },
     /// Live preview card inside the Custom Theme Studio editor.
     Preview(CustomTheme),
-    /// Inline rename input (None = editor draft, Some(id) = library theme).
+    /// Inline rename input for a theme.
     RenameField {
-        target: Option<String>,
+        target: Named,
         name: String,
     },
-    /// All pets, and the one on the bar.
-    Pets(Option<Animal>),
+    /// All pets, the one on the bar, and their nicknames.
+    Pets { now: Option<Animal>, names: Vec<(Animal, String)> },
     /// All kinds of devices, to click on one and see how it comes in.
     Things,
     /// A shortcut, by its place in the settings.
@@ -190,7 +196,7 @@ impl Item {
             Self::CustomRow { .. } => CUSTOM_ROW_H,
             Self::Preview(_) => PREVIEW_H,
             Self::RenameField { .. } => 54.0,
-            Self::Pets(_) => INSET * 2.0 + (PET.1 + 10.0) * (Animal::ALL.len() + 1).div_ceil(PETS) as f32 + 12.0,
+            Self::Pets { .. } => INSET * 2.0 + STAGE + (ANIMAL + 10.0) * (Animal::ALL.len() + 1).div_ceil(PETS) as f32 - 10.0,
             Self::Things => INSET * 2.0 + (PET.1 + 10.0) * Thing::ALL.len().div_ceil(PETS) as f32 - 10.0,
             _ => 46.0,
         }
@@ -286,6 +292,12 @@ fn buttons(item: &Item, y: f32) -> Vec<(Area, Pick)> {
             all.extend(s.other.as_ref().map(|b| (other, b.pick.clone())));
             all
         }
+        // With half of the space between them, so that it does not flicker.
+        Item::Pets { now, names } => (0..=Animal::ALL.len())
+            .map(|n| (pet_tile(y, n), Pick::Pet(pet(n))))
+            .map(|((x, y, w, h), pick)| ((x - 5.0, y - 5.0, w + 10.0, h + 10.0), pick))
+            .chain(now.map(|pet| (naming(y, nickname(names, pet)).0, Pick::NamePet(pet))))
+            .collect(),
         Item::Shapes { options, .. } => {
             let gap = 6.0;
             let n = options.len() as f32;
@@ -312,8 +324,8 @@ fn buttons(item: &Item, y: f32) -> Vec<(Area, Pick)> {
             let w = 84.0;
             let btn = (X + W - INSET - w, y + 12.0, w, 30.0);
             let pick = match target {
-                Some(id) => Pick::RenameCustom(id.clone()),
-                None => Pick::RenameDraft,
+                Named::Theme(id) => Pick::RenameCustom(id.clone()),
+                _ => Pick::RenameDraft,
             };
             vec![(btn, pick)]
         }
@@ -348,6 +360,8 @@ pub struct Settings {
     at: Option<(f32, f32)>,
     /// Slider being held, by item.
     held: Option<usize>,
+    /// The list that is open, by item.
+    unfolded: Option<usize>,
     /// Shortcut waiting for its keys.
     listening: Option<usize>,
     trouble: Option<&'static str>,
@@ -359,6 +373,9 @@ pub struct Settings {
     under: ContainerVisual,
     text: Layer,
     over: ContainerVisual,
+    /// The open list, above all that moves on the page. Empty and tiny until then.
+    fold: Layer,
+    folded: bool,
     live: Live,
     /// Glass on what is pressed, and a light on the row below the pointer.
     bead: Bead,
@@ -374,6 +391,8 @@ pub struct Settings {
     /// Where the light is, and whether the question was drawn.
     washed: Option<Area>,
     asked: bool,
+    /// The pet on show, only while that is seen.
+    pet: Option<Shows>,
     /// The moving drawing of a step, only while it is seen.
     art: Option<Guide>,
     /// The page turned without a click.
@@ -391,8 +410,8 @@ pub struct Settings {
     custom_thumbs: HashMap<String, (Option<String>, crate::theme::Spot, (Vec<u8>, u32))>,
     /// Centered delete confirmation modal: (theme_id, theme_name).
     pub delete_modal: Option<(String, String)>,
-    /// Active inline rename input: (target_id or None for draft, edited text).
-    pub rename_edit: Option<(Option<String>, String)>,
+    /// Active inline rename input: what it is for, and the edited text.
+    pub rename_edit: Option<(Named, String)>,
     /// Whether the entire inline rename text is selected (auto Ctrl+A on focus).
     pub rename_all_selected: bool,
     /// What was typed to search for, whether more goes there, and the page to go
@@ -438,6 +457,7 @@ impl Settings {
         let text = drawn(&sheet, nothing)?;
         text.visual.SetOffset(ui.v3(PAGE))?;
         let over = plain(&sheet)?;
+        let fold = drawn(&sheet, nothing)?;
         let below = plain(&root)?;
         let thumbs = [Thumb::new(ui, &below, true)?, Thumb::new(ui, &below, false)?];
         let (side, head, ask) = (drawn(&root, (SIDE, SIZE.1))?, drawn(&root, (SIZE.0 - SIDE, PAGE.1))?, drawn(&root, nothing)?);
@@ -445,7 +465,7 @@ impl Settings {
         let frame = Frame::open(ui, proc, SIZE, glass::ROUND, &root)?;
         Ok(Self {
             frame, glass, seen: None, page: Page::Look, last: std::array::from_fn(|i| SECTIONS[i].tabs[0].0), title: "", items: vec![], theme: Theme::default(), scroll: 0.0,
-            at: None, held: None, listening: None, trouble: None, sheet, under, text, over, live: Live::default(), bead, wash, side, head, thumbs, ask, tall: 0.0, washed: None, asked: false, art: None, turned: None,
+            at: None, held: None, unfolded: None, listening: None, trouble: None, sheet, under, text, over, fold, folded: true, live: Live::default(), bead, wash, side, head, thumbs, ask, tall: 0.0, washed: None, asked: false, pet: None, art: None, turned: None,
             pictured: 0,
             samples: Default::default(),
             sky: None,
@@ -492,7 +512,7 @@ impl Settings {
         self.draw(ui)
     }
 
-    pub fn start_rename(&mut self, ui: &Ui, target: Option<String>, current: String) -> Result<()> {
+    pub fn start_rename(&mut self, ui: &Ui, target: Named, current: String) -> Result<()> {
         self.delete_modal = None;
         self.rename_edit = Some((target, current));
         self.rename_all_selected = true;
@@ -555,6 +575,7 @@ impl Settings {
         if turned {
             self.scroll = 0.0;
             self.held = None;
+            self.unfolded = None;
             self.listening = None;
             self.rename_edit = None;
             self.rename_all_selected = false;
@@ -667,9 +688,10 @@ impl Settings {
         self.listens() || (self.typing || !self.query.is_empty()) && matches!(key, BACK | ENTER | ESCAPE)
     }
 
-    /// True while the next keys go to a shortcut, the delete modal, or rename input.
+    /// True while the next keys go to a shortcut, an open list, the delete modal,
+    /// or rename input.
     pub fn listens(&self) -> bool {
-        self.listening.is_some() || self.delete_modal.is_some() || self.rename_edit.is_some()
+        self.listening.is_some() || self.unfolded.is_some() || self.delete_modal.is_some() || self.rename_edit.is_some()
     }
 
     fn longest(&self) -> f32 {
@@ -717,6 +739,7 @@ impl Settings {
         let was = self.lit();
         self.at = None;
         self.point(ui)?;
+        self.present(ui)?;
         self.relight(ui, was)
     }
 
@@ -732,6 +755,7 @@ impl Settings {
         }
         self.bead.follow(ui, (x, y + self.scroll))?;
         self.point(ui)?;
+        self.present(ui)?;
         self.relight(ui, was)?;
         Ok(None)
     }
@@ -752,6 +776,7 @@ impl Settings {
             }
             if now.2 != was.2 {
                 self.text.redraw_from(ui, PAGE, |c| self.draw_items(ui, c))?;
+                self.paint_list(ui)?;
             }
             Ok(())
         })
@@ -759,7 +784,7 @@ impl Settings {
 
     /// Puts the light on the row below the pointer.
     fn point(&mut self, ui: &Ui) -> Result<()> {
-        let row = self.spot().filter(|at| self.held.is_none() && self.delete_modal.is_none() && (X..X + W).contains(&at.0)).and_then(|at| {
+        let row = self.spot().filter(|at| self.held.is_none() && self.unfolded.is_none() && self.delete_modal.is_none() && (X..X + W).contains(&at.0)).and_then(|at| {
             self.placed().find(|(_, _, r)| r.contains(&at.1)).filter(|(_, i, _)| presses(i)).map(|(_, _, r)| r)
         });
         let area = row.map(|r| (X + 5.0, r.start + 3.0, W - 10.0, r.end - r.start - 6.0));
@@ -801,10 +826,15 @@ impl Settings {
                         areas.extend([delete_icon_area(tile), tile]);
                     }
                 }
+                if let Item::List { options, .. } = item {
+                    areas.push(list_areas(options, r.start).0);
+                }
                 let key = matches!(item, Item::Key { .. }).then_some((n, usize::MAX));
                 areas.iter().position(|a| inside(*a, at)).map(|i| (n, i)).or(key)
             })
         });
+        // An open list lies over the rest.
+        let on = if let Some(list) = self.open_list() { list.over.map(|n| (usize::MAX, n)) } else { on };
         let modal = self.delete_modal.is_some() && [modal_layout().1, modal_layout().2].iter().any(|a| inside(*a, (x, y)));
         (section, tab, on, inside(CLOSE, (x, y)) || modal)
     }
@@ -825,7 +855,7 @@ impl Settings {
     }
 
     pub fn down(&mut self, ui: &Ui, x: f32, y: f32) -> Result<Option<Pick>> {
-        let typing = self.typing;
+        let (typing, open) = (self.typing, self.unfolded.is_some());
         let mut pick = self.hit(x, y);
         if pick.is_none() && typing && !self.typing {
             // Only to take the cursor out of the field.
@@ -834,7 +864,7 @@ impl Settings {
         if let Some(i) = self.held {
             self.live.hold(ui, &self.items[i], true)?;
             self.point(ui)?;
-        } else if pick.is_some() {
+        } else if pick.is_some() && !open {
             self.press(ui)?;
         }
         Ok(pick)
@@ -845,7 +875,8 @@ impl Settings {
         let Some(at) = self.spot() else { return Ok(()) };
         let Some((_, item, r)) = self.placed().find(|(_, _, r)| r.contains(&at.1)) else { return Ok(()) };
         // A plugin is a button as a whole, below those on it.
-        let button = buttons(item, r.start).into_iter().map(|b| b.0).find(|a| inside(*a, at));
+        // The glass that slides to a chosen pet is enough.
+        let button = buttons(item, r.start).into_iter().filter(|b| !matches!(b.1, Pick::Pet(_))).map(|b| b.0).find(|a| inside(*a, at));
         let row = presses(item).then_some((X + 5.0, r.start + 3.0, W - 10.0, r.end - r.start - 6.0));
         match button.filter(|a| a.2 < W).or(row) {
             Some(area) => self.bead.press_on(ui, area),
@@ -876,6 +907,11 @@ impl Settings {
         if self.listening.take().is_some() {
             return Some(Pick::Quiet);
         }
+        if let Some(OpenList { what, over, .. }) = self.open_list() {
+            // A click beside it only closes it.
+            self.unfolded = None;
+            return Some(over.map_or(Pick::Quiet, |n| Pick::Choose(what, n)));
+        }
         let page = y + self.scroll;
         if let Some((target, name)) = self.rename_edit.take() {
             let save_hit = self.placed().find_map(|(_, item, r)| {
@@ -894,7 +930,7 @@ impl Settings {
                 self.rename_edit = Some((target, name));
                 return Some(Pick::SaveCustom);
             }
-            return Some(Pick::SetCustomName(target, name));
+            return Some(Pick::SetName(target, name));
         }
         if inside(FIND, (x, y)) {
             if x > FIND.0 + FIND.2 - 30.0 {
@@ -919,7 +955,7 @@ impl Settings {
         let (i, from) = self.placed().find(|(_, _, r)| r.contains(&y)).map(|(i, _, r)| (i, r.start))?;
         match &self.items[i] {
             Item::Row(row) => row.pick.clone(),
-            item @ (Item::Path(_) | Item::Link { .. } | Item::Plugin(_) | Item::Guide(_) | Item::StudioBar { .. } | Item::CustomRow { .. } | Item::RenameField { .. } | Item::Shapes { .. }) => {
+            item @ (Item::Path(_) | Item::Link { .. } | Item::Plugin(_) | Item::Guide(_) | Item::StudioBar { .. } | Item::CustomRow { .. } | Item::RenameField { .. } | Item::Shapes { .. } | Item::Pets { .. }) => {
                 buttons(item, from).into_iter().find(|b| inside(b.0, (x, y))).map(|b| b.1)
             }
             Item::Slide { .. } if x >= X + W - INSET - SLIDER - 12.0 => {
@@ -931,6 +967,13 @@ impl Settings {
                 let pick = Pick::Choose(*what, n);
                 self.held = Some(i);
                 Some(pick)
+            }
+            Item::List { options, .. } => {
+                if !inside(list_areas(options, from).0, (x, y)) {
+                    return None;
+                }
+                self.unfolded = Some(i);
+                Some(Pick::Quiet)
             }
             Item::Themes { custom, .. } => {
                 let total = PRESETS.len() + custom.len() + 1;
@@ -958,12 +1001,6 @@ impl Settings {
                 let (column, row) = (((x - X - INSET) / (PET.0 + 10.0)).floor(), ((y - from - INSET) / (PET.1 + 10.0)).floor());
                 let on = column >= 0.0 && column < PETS as f32 && row >= 0.0;
                 on.then(|| Thing::ALL.get(row as usize * PETS + column as usize)).flatten().map(|t| Pick::Example(*t))
-            }
-            Item::Pets(_) => {
-                let column = ((x - X - INSET) / (PET.0 + 10.0)).floor();
-                let row = ((y - from - INSET) / (PET.1 + 10.0)).floor();
-                let n = row * PETS as f32 + column;
-                (column >= 0.0 && column < PETS as f32 && row >= 0.0 && (n as usize) <= Animal::ALL.len()).then(|| Pick::Pet(pet(n as usize)))
             }
             Item::Key { which, .. } => {
                 self.listening = Some(*which);
@@ -1013,7 +1050,7 @@ impl Settings {
     /// Adds to the name being typed, in the place of all that is selected.
     pub fn insert(&mut self, text: &str) {
         let mut new = text.chars().filter(|c| !c.is_control()).peekable();
-        let Some((_, name)) = &mut self.rename_edit else {
+        let Some((what, name)) = &mut self.rename_edit else {
             if self.typing {
                 let room = 48usize.saturating_sub(self.query.chars().count());
                 self.query.extend(new.take(room));
@@ -1027,7 +1064,8 @@ impl Settings {
         if std::mem::take(&mut self.rename_all_selected) {
             name.clear();
         }
-        let room = 48usize.saturating_sub(name.chars().count());
+        let most: usize = if matches!(what, Named::Pet(_)) { NICKNAME } else { 48 };
+        let room = most.saturating_sub(name.chars().count());
         name.extend(new.take(room));
     }
 
@@ -1049,7 +1087,7 @@ impl Settings {
             }
             if key == ENTER {
                 self.rename_all_selected = false;
-                return Some(Pick::SetCustomName(target, name));
+                return Some(Pick::SetName(target, name));
             }
             if ctrl && key == 0x41 {
                 // Ctrl+A selects the entire name.
@@ -1067,6 +1105,12 @@ impl Settings {
             }
             self.rename_edit = Some((target, name));
             return Some(Pick::Quiet);
+        }
+        if self.unfolded.is_some() {
+            return (key == ESCAPE).then(|| {
+                self.unfolded = None;
+                Pick::Quiet
+            });
         }
         if self.listening.is_none() {
             match key {
@@ -1128,6 +1172,7 @@ impl Settings {
             self.tall = tall;
         }
         self.text.redraw_from(ui, PAGE, |c| self.draw_items(ui, c))?;
+        self.paint_list(ui)?;
         self.side.redraw(ui, |c| self.draw_side(c))?;
         self.paint_head(ui)?;
         self.paint_ask(ui)
@@ -1152,6 +1197,7 @@ impl Settings {
 
     /// Sends what moves by itself to where it belongs now.
     fn settle(&mut self, ui: &Ui) -> Result<()> {
+        self.present(ui)?;
         let mut live = std::mem::take(&mut self.live);
         let items: Vec<_> = self.placed().collect();
         let done = live.sync(ui, (&self.under, &self.over), &items, self.held);
@@ -1164,11 +1210,6 @@ impl Settings {
         self.thumbs[1].go(ui, tab)
     }
 
-}
-
-/// The pet on this tile. The first has none.
-fn pet(tile: usize) -> Option<Animal> {
-    Some(Animal::ALL[tile.checked_sub(1)?])
 }
 
 #[cfg(test)]

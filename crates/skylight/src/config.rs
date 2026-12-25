@@ -1,7 +1,7 @@
 //! Settings: a plain `key = value` file the user can also edit by hand.
 
 use crate::i18n::Lang;
-use crate::pets::Animal;
+use crate::pets::{Animal, NICKNAME};
 use crate::sources::bluetooth::Device;
 use skylight_model::{Buds, Thing, Tone};
 use crate::theme::{hex, unhex, Back, Corner, Kit, Spot, Theme, LENT};
@@ -150,6 +150,8 @@ pub struct Config {
     pub memory: Memory,
     /// The animal that lives on the closed bar, if one does.
     pub pet: Option<Animal>,
+    /// The nicknames, in the order of the animals.
+    pub pet_names: Vec<(Animal, String)>,
     /// It comes by in a card of its own now and then.
     pub visits: bool,
     /// About how many minutes until it does so again.
@@ -258,7 +260,7 @@ impl Default for Config {
         Self { theme: Theme::default(), active_custom: None, notch: false, notch_split: false, split_long: false, settings_black: 100, fullscreen: false,
             // A Mac keeps the island below the camera or the menu bar, where an
             // app window is nearly always under it.
-            hide: if cfg!(target_os = "macos") { Hide::Off } else { Hide::Apps }, edge: true, alerts: true, motion: Motion::Windows, stretchy: true, single: true, power: true, devices: true, low: 20, memory: Memory::Open, pet: None, visits: true, visit_minutes: 45, visit_done: false, visit_notice: false,
+            hide: if cfg!(target_os = "macos") { Hide::Off } else { Hide::Apps }, edge: true, alerts: true, motion: Motion::Windows, stretchy: true, single: true, power: true, devices: true, low: 20, memory: Memory::Open, pet: None, pet_names: vec![], visits: true, visit_minutes: 45, visit_done: false, visit_notice: false,
             hide_when_idle: false, wide: true, lyrics: true, lyrics_beside: false, replies: true, private: false, updates: true, calls: true, numbers: true, offered: false, hooked: true, logged: true, agent: true, commands: false, usage: true, startup: true, focus: 25, rest: 5, quiet_break: false, focus_card: true, todo_card: false, plugin_news: true, plugin_auto: false, bar_icon: String::new(), bar_ai: true, bar_date: false, bar_clock: false, bar_battery: false, bar_tasks: false, shortcuts: true,
             keys: ["Ctrl+Alt+I", "Ctrl+Alt+M", "Ctrl+Alt+P"].map(Into::into), lang: Lang::System, font: None, favourite: None, notify: vec![], looks: vec![], discord_app: String::new() }
     }
@@ -548,6 +550,14 @@ impl Config {
                     }
                 }
                 "pet" => c.pet = Animal::named(value),
+                "pet_names" => {
+                    c.pet_names.clear();
+                    for (pet, name) in value.split(';').filter_map(|one| one.split_once(':')) {
+                        if let Some(pet) = Animal::named(pet.trim()) {
+                            c.name_pet(pet, name);
+                        }
+                    }
+                }
                 "pet_visits" => c.visits = on,
                 "pet_minutes" => c.visit_minutes = number(45).clamp(5, 600),
                 "pet_after_ai" => c.visit_done = on,
@@ -609,6 +619,23 @@ impl Config {
         }
         c.theme = c.theme.tidy();
         c
+    }
+
+    /// What the user calls this pet.
+    pub fn nickname(&self, pet: Animal) -> Option<&str> {
+        self.pet_names.iter().find(|n| n.0 == pet).map(|n| n.1.as_str())
+    }
+
+    /// Gives a pet a name, or takes it away with an empty one.
+    pub fn name_pet(&mut self, pet: Animal, name: &str) {
+        // One line of the file has them all, with these between them.
+        let clean: String = name.chars().filter(|c| !c.is_control() && *c != ';').collect();
+        let clean: String = clean.trim().chars().take(NICKNAME).collect();
+        self.pet_names.retain(|n| n.0 != pet);
+        if !clean.is_empty() {
+            self.pet_names.push((pet, clean.trim_end().to_owned()));
+            self.pet_names.sort_by_key(|n| Animal::ALL.iter().position(|a| *a == n.0));
+        }
     }
 
     fn text(&self) -> String {
@@ -679,6 +706,8 @@ impl Config {
              memory = {}\n\
              # A small animal on the closed bar that reacts to music and builds.\n\
              pet = {}\n\
+             # What you call them, such as owl: Hoot; red panda: Rosie\n\
+             pet_names = {}\n\
              # The pet comes by in a card of its own now and then.\n\
              pet_visits = {}\n\
              # About how many minutes until it does so again.\n\
@@ -714,7 +743,9 @@ impl Config {
                 Memory::Open => "open",
                 Memory::Bar => "bar",
             },
-            self.pet.map_or("no".into(), |p| p.name().to_lowercase()), yes(self.visits), self.visit_minutes, yes(self.visit_done), yes(self.visit_notice),
+            self.pet.map_or("no".into(), |p| p.name().to_lowercase()),
+            self.pet_names.iter().map(|(p, name)| format!("{}: {name}", p.name().to_lowercase())).collect::<Vec<_>>().join("; "),
+            yes(self.visits), self.visit_minutes, yes(self.visit_done), yes(self.visit_notice),
         );
         looks + &format!(
             "\
@@ -1314,6 +1345,7 @@ mod tests {
             low: 15,
             memory: Memory::Bar,
             pet: Some(Animal::RedPanda),
+            pet_names: vec![(Animal::Owl, "Mr. Hoot: the = 2nd".into()), (Animal::RedPanda, "\u{5c0f}\u{7ea2}".into())],
             visits: false,
             visit_minutes: 90,
             visit_done: true,
@@ -1429,6 +1461,25 @@ mod tests {
         assert!(!Config::default().visit_done && !Config::default().visit_notice);
         assert!(valid_value("pet_minutes", "20") && !valid_value("pet_minutes", "often"));
         assert!(valid_value("pet_visits", "no") && !valid_value("pet_visits", "often"));
+    }
+
+    #[test]
+    fn each_pet_keeps_its_own_nickname() {
+        let mut c = Config::default();
+        c.name_pet(Animal::Otter, "  Pebble ");
+        c.name_pet(Animal::Fox, "Ru;by\n");
+        c.name_pet(Animal::Owl, " ; ");
+        assert_eq!((c.nickname(Animal::Otter), c.nickname(Animal::Fox), c.nickname(Animal::Owl)), (Some("Pebble"), Some("Ruby"), None));
+        assert!(c.text().contains("pet_names = fox: Ruby; otter: Pebble\n"));
+        assert_eq!(Config::parse(&c.text()), c);
+        // One with an empty name is just an otter again, also in the file.
+        let before = c.text();
+        c.name_pet(Animal::Otter, "");
+        c.name_pet(Animal::Fox, "");
+        assert!(merge_changes(&before, &c.text(), &before).contains("pet_names = \n"));
+        c.name_pet(Animal::Cat, &"\u{732b}".repeat(50));
+        assert_eq!(c.nickname(Animal::Cat).map(|n| n.chars().count()), Some(NICKNAME));
+        assert_eq!(Config::parse("pet_names = dragon: Smaug; fox; bear: ; pig: Truffle").pet_names, [(Animal::Pig, "Truffle".into())]);
     }
 
     #[test]

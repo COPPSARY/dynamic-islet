@@ -1,6 +1,7 @@
 //! What the pet feels like. Pure logic: it is told what happens and when, and
 //! says what mood that makes, and when to look again.
 
+use crate::pets::Animal;
 use std::time::{Duration, Instant};
 
 /// Someone pointed at it.
@@ -12,8 +13,9 @@ const FRESH: Duration = Duration::from_secs(20);
 /// How long after the last thing that happened it falls asleep.
 const AWAKE: Duration = Duration::from_secs(20);
 /// With nothing to do it naps for so long, then plays by itself, and naps again.
-/// After playing everything its naps get longer, up to so many times.
+/// After every so many games its naps get longer, up to so many times.
 const NAP: Duration = Duration::from_secs(3 * 60);
+const GAMES: usize = 7;
 const LONGER: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,39 +32,78 @@ pub enum Mood {
     Play(Act),
 }
 
+/// What a pet does when nothing happens. Each has games that no other one plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
-    /// Runs after a butterfly.
-    Butterfly,
-    /// Kicks a ball from one end of the island to the other.
-    Ball,
-    /// Walks from end to end.
-    Stroll,
-    /// Eats a strawberry.
-    Snack,
-    /// Dances without music.
-    Disco,
-    /// Pops soap bubbles.
-    Bubbles,
-    /// A duckling comes to see it.
+    Bath,
     Duckling,
+    Butterfly,
+    Leaves,
+    Fly,
+    Star,
+    /// Hunts a dot of light.
+    Light,
+    Wool,
+    /// Runs after its own.
+    Tail,
+    Ball,
+    Bamboo,
+    Roll,
+    Puddle,
+    Mushroom,
+    Frog,
+    Berry,
+    Snow,
+    Slide,
+    Honey,
+    /// Licks up what drips from one.
+    Hive,
+    Juggle,
+    Bubbles,
 }
 
 impl Act {
-    pub const ALL: [Self; 7] =
-        [Self::Butterfly, Self::Ball, Self::Stroll, Self::Snack, Self::Disco, Self::Bubbles, Self::Duckling];
-    /// What it can do without room to run.
-    pub const SMALL: [Self; 3] = [Self::Butterfly, Self::Disco, Self::Bubbles];
+    /// The games of this animal, in turn. The first needs no room to run.
+    pub fn of(animal: Animal) -> &'static [Self] {
+        match animal {
+            Animal::Capybara => &[Self::Bath, Self::Duckling],
+            Animal::Fox => &[Self::Butterfly, Self::Leaves],
+            Animal::Owl => &[Self::Fly, Self::Star],
+            Animal::Cat => &[Self::Light, Self::Wool],
+            Animal::Dog => &[Self::Tail, Self::Ball],
+            Animal::Panda => &[Self::Bamboo, Self::Roll],
+            Animal::Pig => &[Self::Puddle, Self::Mushroom],
+            Animal::RedPanda => &[Self::Frog, Self::Berry],
+            Animal::Penguin => &[Self::Snow, Self::Slide],
+            Animal::Bear => &[Self::Honey, Self::Hive],
+            Animal::Otter => &[Self::Juggle, Self::Bubbles],
+        }
+    }
 
     pub fn lasts(self) -> Duration {
         Duration::from_millis(match self {
-            Self::Butterfly => 11_700,
-            Self::Ball => 10_400,
-            Self::Stroll => 10_300,
-            Self::Snack => 8_300,
-            Self::Disco => 8_000,
-            Self::Bubbles => 9_300,
-            Self::Duckling => 11_300,
+            Self::Bath => 11_000,
+            Self::Duckling => 10_800,
+            Self::Butterfly => 11_100,
+            Self::Leaves => 11_900,
+            Self::Fly => 12_200,
+            Self::Star => 9_300,
+            Self::Light => 12_500,
+            Self::Wool => 12_600,
+            Self::Tail => 9_800,
+            Self::Ball => 9_400,
+            Self::Bamboo => 9_100,
+            Self::Roll => 9_700,
+            Self::Puddle => 10_400,
+            Self::Mushroom => 14_900,
+            Self::Frog => 10_200,
+            Self::Berry => 7_800,
+            Self::Snow => 10_300,
+            Self::Slide => 10_400,
+            Self::Honey => 10_000,
+            Self::Hive => 13_800,
+            Self::Juggle => 10_100,
+            Self::Bubbles => 9_000,
         })
     }
 }
@@ -72,6 +113,8 @@ impl Act {
 pub enum Why {
     /// It has just moved in.
     New,
+    /// It has just got a name.
+    Named,
     /// Only to say hi.
     Passing,
     /// An AI tool is done.
@@ -200,7 +243,7 @@ impl Mind {
         let idle = self.idle.get_or_insert((None, now + NAP));
         if now >= idle.1 {
             *idle = match idle.0 {
-                Some(_) => (None, now + NAP * (1 + self.alone / acts.len()).min(LONGER) as u32),
+                Some(_) => (None, now + NAP * (1 + self.alone / GAMES).min(LONGER) as u32),
                 None => {
                     let act = acts[self.plays % acts.len()];
                     (self.plays, self.alone) = (self.plays + 1, self.alone + 1);
@@ -250,43 +293,52 @@ mod tests {
     }
 
     #[test]
+    fn no_two_animals_play_the_same() {
+        let all: Vec<Act> = Animal::ALL.into_iter().flat_map(Act::of).copied().collect();
+        assert!(Animal::ALL.into_iter().all(|a| Act::of(a).len() == 2));
+        assert!((0..all.len()).all(|i| !all[..i].contains(&all[i])));
+    }
+
+    #[test]
     fn with_nothing_to_do_it_plays_between_its_naps() {
         let (mut m, mut now) = (Mind::default(), Instant::now());
+        let both = Act::of(Animal::Fox);
         m.stir(now);
         let mut all = vec![];
         for _ in 0..34 {
-            let mood = m.look(now, true, &Act::ALL);
+            let mood = m.look(now, true, both);
             let wait = m.next(now).unwrap();
             all.push((mood, wait));
             now += wait;
         }
         assert_eq!((all[0], all[1]), ((Awake, AWAKE), (Asleep, NAP)));
         for (i, two) in all[1..].chunks(2).enumerate() {
-            // Everything in turn, and longer naps from round to round.
-            assert_eq!(two[0], (Asleep, NAP * (1 + i as u32 / 7)), "{i}");
+            // Its games in turn, and longer naps from time to time.
+            assert_eq!(two[0], (Asleep, NAP * (1 + (i / GAMES) as u32)), "{i}");
             if let Some(play) = two.get(1) {
-                let act = Act::ALL[i % 7];
+                let act = both[i % 2];
                 assert_eq!(*play, (Play(act), act.lasts()), "{i}");
             }
         }
         // They do not get longer for ever, and where there is no room to run it
         // only plays what needs none.
         m.alone = 9999;
-        while !matches!(m.look(now, true, &Act::SMALL), Play(_)) {
+        let small = &both[..1];
+        while !matches!(m.look(now, true, small), Play(_)) {
             now += m.next(now).unwrap();
         }
-        assert!(matches!(m.look(now, true, &Act::SMALL), Play(act) if Act::SMALL.contains(&act)));
+        assert_eq!(m.look(now, true, small), Play(both[0]));
         now += m.next(now).unwrap();
-        assert_eq!((m.look(now, true, &Act::SMALL), m.next(now)), (Asleep, Some(NAP * LONGER as u32)));
+        assert_eq!((m.look(now, true, small), m.next(now)), (Asleep, Some(NAP * LONGER as u32)));
         // Out of sight it needs no timer, and begins with a nap after that.
-        assert_eq!((m.look(now, false, &Act::ALL), m.next(now)), (Asleep, None));
-        assert_eq!((m.look(now, true, &Act::ALL), m.next(now)), (Asleep, Some(NAP)));
+        assert_eq!((m.look(now, false, both), m.next(now)), (Asleep, None));
+        assert_eq!((m.look(now, true, both), m.next(now)), (Asleep, Some(NAP)));
         // Whatever happens comes first, also in the middle of a game.
-        m.look(now + NAP, true, &Act::ALL);
+        m.look(now + NAP, true, both);
         for (what, mood) in [(Mind::pet as fn(&mut Mind, Instant), Glad), (|m, now| m.built(true, now), Cheer), (|m, now| m.play(true, now), Dance)] {
-            let mut m = Mind { idle: Some((Some(Act::Stroll), now + NAP)), ..Mind::default() };
+            let mut m = Mind { idle: Some((Some(both[1]), now + NAP)), ..Mind::default() };
             what(&mut m, now);
-            assert_eq!(m.look(now, true, &Act::ALL), mood);
+            assert_eq!(m.look(now, true, both), mood);
         }
     }
 

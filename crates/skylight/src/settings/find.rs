@@ -111,6 +111,7 @@ fn says(item: &Item) -> Option<(&str, String)> {
         Item::Row(row) if row.pick.is_some() => (&row.label, row.note.clone()),
         Item::Slide { label, .. } | Item::Key { label, .. } => (label, String::new()),
         Item::Choice { label, note, options, .. } => (label, format!("{note} {}", options.join(" "))),
+        Item::List { label, options, .. } => (label, options.join(" ")),
         Item::Link { label, note, .. } => (label, note.clone()),
         Item::Plugin(p) => (&p.name, p.about.text.clone()),
         // They have no name but that of their group.
@@ -157,11 +158,13 @@ fn found(typed: &str, tab: &str, items: Vec<Item>) -> (u32, Vec<Item>) {
                 }
                 continue;
             }
-            Item::Pets(_) => {
+            Item::Pets { names, .. } => {
                 for pet in Animal::ALL {
-                    if let Some(s) = score(typed, tr(pet.name()), "", "") {
+                    // By its nickname or by what it is.
+                    let name = nickname(names, pet).unwrap_or(tr(pet.name()));
+                    if let Some(s) = score(typed, name, tr(pet.name()), "") {
                         best = best.min(s);
-                        all.push(Item::Row(Row::new(tr(pet.name()), End::Word(tr("Use")), Pick::Pet(Some(pet)))));
+                        all.push(Item::Row(Row::new(name, End::Word(tr("Use")), Pick::Pet(Some(pet)))));
                     }
                 }
                 continue;

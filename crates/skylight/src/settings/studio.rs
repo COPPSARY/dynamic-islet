@@ -218,32 +218,36 @@ impl Settings {
         Ok(())
     }
 
-    pub(super) fn draw_rename_field(&self, c: &Canvas, target: Option<&str>, name: &str, y: f32) -> Result<()> {
-        let editing = self.rename_edit.as_ref().filter(|(t, _)| t.as_deref() == target);
+    pub(super) fn draw_rename_field(&self, c: &Canvas, target: &Named, name: &str, y: f32) -> Result<()> {
+        let editing = self.rename_edit.as_ref().filter(|(t, _)| t == target);
         let shown = editing.map_or(name, |(_, s)| s.as_str());
-        let field = (X + INSET, y + 10.0, W - INSET * 2.0 - 96.0, 34.0);
-        let field_bg = if editing.is_some() { (0.06, 0.07, 0.1) } else { (0.09, 0.09, 0.11) };
-        c.card(field, 8.0, &c.color(field_bg, 1.0)?);
-        let border = if editing.is_some() { c.color(BLUE, 0.95)? } else { c.white(0.16)? };
-        c.frame(field, 8.0, if editing.is_some() { 1.6 } else { 1.0 }, &border);
-
-        let text_x = field.0 + 10.0;
-        let text_style = style(14.0, 520.0, Align::Left);
-        let text_w = c.text.width(shown, text_style).unwrap_or(0.0).min(field.2 - 22.0);
-        if editing.is_some() && self.rename_all_selected && !shown.is_empty() {
-            c.card((text_x - 2.0, field.1 + 7.0, text_w + 4.0, 20.0), 4.0, &c.color(BLUE, 0.42)?);
-        }
-        c.text.draw(c.dc, shown, text_style, (text_x, field.1, field.2 - 20.0, field.3), &c.white(1.0)?)?;
-        if editing.is_some() {
-            // Visible caret at the end of the editable text.
-            let cx = (text_x + text_w + 2.0).min(field.0 + field.2 - 8.0);
-            c.card((cx, field.1 + 8.0, 1.8, 18.0), 0.9, &c.color((1.0, 1.0, 1.0), 0.95)?);
-        }
+        self.draw_input(c, (X + INSET, y + 10.0, W - INSET * 2.0 - 96.0, 34.0), shown, editing.is_some())?;
 
         let btn = (X + W - INSET - 84.0, y + 12.0, 84.0, 30.0);
         let over = self.spot().is_some_and(|at| inside(btn, at));
         c.card(btn, 8.0, &if editing.is_some() { c.color(BLUE, 0.9)? } else { c.white(if over { 0.2 } else { 0.12 })? });
-        c.text.draw(c.dc, if editing.is_some() { tr("Editing") } else { tr("Rename") }, style(13.0, 580.0, Align::Center), btn, &c.white(1.0)?)?;
+        c.text.draw(c.dc, if editing.is_some() { tr("Editing") } else { tr("Rename") }, style(13.0, 580.0, Align::Center), btn, &c.white(1.0)?)
+    }
+
+    /// A field with text in it, with a caret behind that while it is typed.
+    pub(super) fn draw_input(&self, c: &Canvas, field: Area, shown: &str, editing: bool) -> Result<()> {
+        let field_bg = if editing { (0.06, 0.07, 0.1) } else { (0.09, 0.09, 0.11) };
+        c.card(field, 8.0, &c.color(field_bg, 1.0)?);
+        let border = if editing { c.color(BLUE, 0.95)? } else { c.white(0.16)? };
+        c.frame(field, 8.0, if editing { 1.6 } else { 1.0 }, &border);
+
+        let text_x = field.0 + 10.0;
+        let text_style = style(14.0, 520.0, Align::Left);
+        let text_w = c.text.width(shown, text_style).unwrap_or(0.0).min(field.2 - 22.0);
+        if editing && self.rename_all_selected && !shown.is_empty() {
+            c.card((text_x - 2.0, field.1 + 7.0, text_w + 4.0, 20.0), 4.0, &c.color(BLUE, 0.42)?);
+        }
+        c.text.draw(c.dc, shown, text_style, (text_x, field.1, field.2 - 20.0, field.3), &c.white(1.0)?)?;
+        if editing {
+            // Visible caret at the end of the editable text.
+            let cx = (text_x + text_w + 2.0).min(field.0 + field.2 - 8.0);
+            c.card((cx, field.1 + 8.0, 1.8, 18.0), 0.9, &c.color((1.0, 1.0, 1.0), 0.95)?);
+        }
         Ok(())
     }
 

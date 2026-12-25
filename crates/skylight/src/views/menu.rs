@@ -106,6 +106,16 @@ pub enum Which {
     Tone(u8),
 }
 
+/// What the name being typed is for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Named {
+    /// The theme in the editor.
+    Draft,
+    /// A theme in the library, by its ID.
+    Theme(String),
+    Pet(Animal),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick {
     /// Shows how a device of this kind comes in.
@@ -121,7 +131,9 @@ pub enum Pick {
     RenameDraft,
     /// Puts the clipboard into the name being typed.
     PasteName,
-    SetCustomName(Option<String>, String),
+    SetName(Named, String),
+    /// Starts typing a nickname for this pet.
+    NamePet(Animal),
     DuplicateCustom(String),
     AskDeleteCustom(String, String),
     CancelDeleteCustom,

@@ -83,20 +83,54 @@ Choose one on the **Pet** page of the settings, and it moves in at the right end
 capybara, fox, owl, cat, dog, panda, pig, red panda, penguin, bear or otter. The bar gets a little wider for it, so it
 never covers anything.
 
+Point at a pet there to see what it is like. **Give it a name** beside the chosen one gives it a nickname, which it also has
+in its card. Each pet keeps its own, and an empty name takes it away again.
+
 - It dances while music plays.
 - It cheers when a build or test you started with [`sky`](#builds-and-tests) passes, and sulks when it fails. The
   card with the result shows first, and the pet once that has closed.
 - Point at it and it is glad. The island opens when you click it, or move on along the bar.
 - It yawns and falls asleep when nothing has happened for 20 seconds.
-- About every 45 minutes it pops up in a small card to say hi. **Pops up now and then**, on the same page, turns that
-  off, and the slider below it sets how often, from 5 minutes to 2 hours.
+- About every 45 minutes it pops up in a small card to say hi, and brings you something: the owl a letter, the pig a
+  cake, the panda a balloon. **Pops up now and then**, on the same page, turns that off, and the slider below it sets
+  how often, from 5 minutes to 2 hours.
 - It can also come when an AI tool is done, and after a notification (not on a Mac), at most once a minute. The card about that shows
   first, and the pet once it has closed. If you point at the card, the pet stays away, as you have seen it. Both are off
   at first.
 - It never pops up in a call, in a round of the focus timer, or over a fullscreen app.
-- Every few minutes it wakes up and plays by itself. It runs after a butterfly, kicks a ball, goes for a stroll, eats
-  a strawberry, dances, pops soap bubbles, or takes a walk with a duckling. With something else on the bar there is no
-  room to run, so it only does what it can on the spot. The naps get longer when nobody is there for a while.
+- Every few minutes it wakes up and plays by itself. Each pet has two games that no other one plays, listed below.
+  With something else on the bar there is no room to run, so it only plays the first. The naps get longer when nobody
+  is there for a while.
+
+| Pet | On the spot | With room to run |
+|---|---|---|
+| Capybara | Takes a hot bath | Goes for a walk with a duckling |
+| Fox | Follows a butterfly | Jumps into a heap of leaves |
+| Owl | Flies through the night sky | Flies to a fallen star and brings it back |
+| Cat | Hunts a dot of light | Gets tangled up in wool |
+| Dog | Runs after its tail | Kicks a ball |
+| Panda | Munches bamboo | Rolls head over heels |
+| Pig | Jumps in a puddle | Sniffs out a mushroom |
+| Red panda | Tries to scare a frog | Eats a strawberry |
+| Penguin | Catches snowflakes | Slides on its belly |
+| Bear | Eats honey from the pot, with a bee about | Raids a hive, and the bees chase it |
+| Otter | Juggles stones | Pops soap bubbles |
+
+Each also has its own way with everything else:
+
+| Pet | Awake | Music | Passed | Failed | Pointed at | Asleep |
+|---|---|---|---|---|---|---|
+| Capybara | Dozes | Nods, and its orange hops | Throws its orange up | Its orange rolls off | Its orange jumps for joy | With a duckling on its back |
+| Fox | Swishes its tail | Twists | Turns a backflip | Cries behind its tail | Cannot keep still | Curled up |
+| Owl | Turns its head all the way round | Sways its head | Takes off | Turns its back | Flaps its wings | Sitting, under the moon |
+| Cat | Washes | Beckons with its paws | Spins in the air | Cries in a box | Rubs its head on you | In its box |
+| Dog | Pants | Bounces | Gets a bone | Gets rained on | Jumps up at you | Dreams of a bone |
+| Panda | Nearly nods off | Drums on its belly | Rolls over and over | Stamps its feet | Turns a somersault | Hugging its bamboo |
+| Pig | Sniffs | Twirls on its toes | Is a piggy bank | Cries out loud | Twirls | Snores |
+| Red panda | Stands up to look | Points up and down | Wins the cup | Covers its eyes | Is shy | On a branch |
+| Penguin | Bows | Waddles | Waves a flag | Its heart breaks | Hops from foot to foot | With a nightcap on |
+| Bear | Scratches its back | Sways | Puts on a party hat | Comforts itself with honey | Hugs you | Under a blanket |
+| Otter | Turns its shell over | Shakes rattles | Blows a horn | Breaks its shell | Shows you its shell | Floats on water |
 
 It holds still when animations are off. While **Hide when nothing is active** is on, it goes away with the bar.
 
@@ -246,4 +280,4 @@ Click the gear beside the open island, or open Skylight again from your apps.
 | **Shortcuts** | On or off, and which keys |
 | **General** | Opening at sign-in, screenshots (not on Linux), language, font, version, updates, support, quit |
 
-The interface follows a Simplified Chinese desktop, and is in English otherwise. In **General** under **Language**, pick **System**, **English** or **简体中文** to switch right away. In `settings.txt` this is `language = system`, `english` or `chinese`.
+The interface follows a Simplified Chinese desktop, and is in English otherwise. In **General**, open the list beside **Language** and pick **System**, **English** or **Chinese (简体中文)** to switch right away. In `settings.txt` this is `language = system`, `english` or `chinese`.

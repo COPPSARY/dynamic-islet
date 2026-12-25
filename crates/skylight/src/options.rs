@@ -15,7 +15,7 @@ use crate::custom::CustomTheme;
 use crate::theme::{set_accent, set_busy, angel, cute, set_angel, set_cute, on_paper, set_paper, from_hsv, Art, Back, Corner, BLUR, COVER, LIGHT, PEN, PRESETS, ROUND, VIVID, ZOOM, Theme};
 use crate::render::text::Text;
 use crate::shape::Under;
-use crate::views::menu::{CustomFlag, End, Pick, Row, Slide, Which};
+use crate::views::menu::{CustomFlag, End, Named, Pick, Row, Slide, Which};
 use crate::{autostart, keys};
 use skylight_model::{Buds, Thing, Tone};
 use crate::config::discord_id;
@@ -399,9 +399,9 @@ impl App {
                 } else {
                     items.push(Item::Head(tr("Your themes")));
                     for ct in &self.custom_store.themes {
-                        if let Some((Some(ref rid), ref draft_name)) = renaming {
+                        if let Some((Named::Theme(ref rid), ref draft_name)) = renaming {
                             if rid == &ct.id {
-                                items.push(Item::RenameField { target: Some(ct.id.clone()), name: draft_name.clone() });
+                                items.push(Item::RenameField { target: Named::Theme(ct.id.clone()), name: draft_name.clone() });
                             }
                         }
                         let active = c.active_custom.as_deref() == Some(ct.id.as_str());
@@ -418,8 +418,8 @@ impl App {
                 if let Some(draft) = &self.studio_draft {
                     items.push(Item::Preview(draft.clone()));
                     let renaming = self.settings.as_ref().and_then(|s| s.rename_edit.clone());
-                    if let Some((None, ref draft_name)) = renaming {
-                        items.push(Item::RenameField { target: None, name: draft_name.clone() });
+                    if let Some((Named::Draft, ref draft_name)) = renaming {
+                        items.push(Item::RenameField { target: Named::Draft, name: draft_name.clone() });
                     } else {
                         items.push(Item::Row(Row::new(tr("Name"), End::Word(tr("Rename")), Pick::RenameDraft).note(draft.name.clone())));
                     }
@@ -537,7 +537,7 @@ impl App {
                 items.push(on(tr("Stretch when pulled"), c.stretchy, Pick::Stretchy, tr("Follows your fingers and springs back")));
             }
             Page::Pet => {
-                items.push(Item::Pets(c.pet));
+                items.push(Item::Pets { now: c.pet, names: c.pet_names.clone() });
                 if c.pet.is_some() {
                     items.push(on(tr("Pops up now and then"), c.visits, Pick::Visits, tr("Just to say hi. Not in calls or focus rounds")));
                     if c.visits {
@@ -691,8 +691,8 @@ impl App {
                 };
                 #[cfg(any(windows, target_os = "macos"))]
                 items.push(on(tr("Hide from screenshots and sharing"), c.private, Pick::Private, glass));
-                items.push(Item::Choice {
-                    label: tr("Language"), note: String::new(), options: vec![tr("System"), "English", "简体中文"],
+                items.push(Item::List {
+                    label: tr("Language"), options: vec![tr("System"), "English", "Chinese (简体中文)"],
                     at: LANGS.iter().position(|l| *l == c.lang), what: Which::Language,
                 });
                 items.push(Item::Choice {
@@ -983,29 +983,36 @@ impl App {
             Pick::RenameCustom(id) => {
                 if let Some(name) = self.custom_store.get(&id).map(|ct| ct.name.clone()) {
                     if let Some(s) = &mut self.settings {
-                        s.start_rename(&self.ui, Some(id), name)?;
+                        s.start_rename(&self.ui, Named::Theme(id), name)?;
                     }
                 }
             }
             Pick::RenameDraft => {
                 if let Some(name) = self.studio_draft.as_ref().map(|d| d.name.clone()) {
                     if let Some(s) = &mut self.settings {
-                        s.start_rename(&self.ui, None, name)?;
+                        s.start_rename(&self.ui, Named::Draft, name)?;
                     }
                 }
             }
-            Pick::SetCustomName(target, name) => match target {
-                Some(id) => match self.custom_store.rename(&id, &name) {
+            Pick::NamePet(pet) => {
+                let name = c.nickname(pet).unwrap_or_default().to_owned();
+                if let Some(s) = &mut self.settings {
+                    s.start_rename(&self.ui, Named::Pet(pet), name)?;
+                }
+            }
+            Pick::SetName(target, name) => match target {
+                Named::Pet(pet) => c.name_pet(pet, &name),
+                Named::Theme(id) => match self.custom_store.rename(&id, &name) {
                     Ok(()) => self.custom_trouble = None,
                     Err(e) => {
                         self.custom_trouble = Some(e);
                         if let Some(s) = &mut self.settings {
-                            s.rename_edit = Some((Some(id), name));
+                            s.rename_edit = Some((Named::Theme(id), name));
                             s.rename_all_selected = true;
                         }
                     }
                 },
-                None => {
+                Named::Draft => {
                     let ignore = self.studio_draft.as_ref().map(|d| d.id.as_str());
                     match self.custom_store.validate_name(&name, ignore) {
                         Ok(clean) => {
@@ -1017,7 +1024,7 @@ impl App {
                         Err(e) => {
                             self.custom_trouble = Some(e);
                             if let Some(s) = &mut self.settings {
-                                s.rename_edit = Some((None, name));
+                                s.rename_edit = Some((Named::Draft, name));
                                 s.rename_all_selected = true;
                             }
                         }
@@ -1099,7 +1106,7 @@ impl App {
                         s.rename_edit.take()
                     });
                 let mut valid = true;
-                if let Some((None, pending_name)) = pending_rename {
+                if let Some((Named::Draft, pending_name)) = pending_rename {
                     let ignore = self.studio_draft.as_ref().map(|d| d.id.as_str());
                     match self.custom_store.validate_name(&pending_name, ignore) {
                         Ok(clean) => {
@@ -1110,7 +1117,7 @@ impl App {
                         Err(e) => {
                             self.custom_trouble = Some(e);
                             if let Some(s) = &mut self.settings {
-                                s.rename_edit = Some((None, pending_name));
+                                s.rename_edit = Some((Named::Draft, pending_name));
                                 s.rename_all_selected = true;
                             }
                             valid = false;
@@ -1536,6 +1543,11 @@ impl App {
             // It comes at once, so that one sees what was chosen.
             if now.pet.is_some() && now.visits {
                 self.visit(Why::New)?;
+            }
+        } else if let (Some(pet), true) = (now.pet, now.pet_names != before.pet_names) {
+            // It says how it likes the name.
+            if now.visits && now.nickname(pet).is_some() && now.nickname(pet) != before.nickname(pet) {
+                self.visit(Why::Named)?;
             }
         } else if now.visit_minutes != before.visit_minutes {
             self.plan_visit();

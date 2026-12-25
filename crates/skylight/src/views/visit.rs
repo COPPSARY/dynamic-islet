@@ -1,11 +1,12 @@
 //! The pet comes up in a card of its own: once in a while, and to say hello
 //! when it has just moved in.
 
-use super::pet::{dot, happy, Film, Play, Reel, Step};
-use super::{left, Activity, Form, Pointer, PILL};
+use super::pet::{dot, Film, Reel};
+use super::play::{Play, Step};
+use super::{left, nature, Activity, Form, Pointer, PILL};
 use crate::i18n::tr;
 use crate::island::pet::Why;
-use crate::pets::{Air, Animal, Eye, Mouth, Paw, Pose, COLUMNS, ROWS};
+use crate::pets::{Air, Animal, Eye, Mouth, Paw, Pose, CALM, COLUMNS, HAPPY, ROWS};
 use crate::render::text::{style, Align};
 use crate::shape::Shape;
 use crate::ui::{Layer, Ui};
@@ -27,6 +28,8 @@ pub const SAYS: [&str; 8] = [
     "Hello!", "Just saying hi", "Had some water yet?", "Look what I can do", "Time to stretch?", "You are doing great",
     "Take a little break?", "I was thinking of you",
 ];
+/// When it has just got a name.
+pub const NAMED: &str = "I like that name!";
 /// When an AI tool is done, and when a notification came.
 pub const DONE: [&str; 3] = ["Your AI is done!", "All finished!", "Come and have a look!"];
 pub const NOTICED: [&str; 3] = ["Something new for you!", "Did you see that?", "You got a notification!"];
@@ -45,6 +48,7 @@ pub struct Visit {
 /// What it says the next time. The greeting is only for the first.
 fn says(why: Why, times: usize) -> &'static str {
     match why {
+        Why::Named => NAMED,
         Why::Done => DONE[times % DONE.len()],
         Why::Notice => NOTICED[times % NOTICED.len()],
         _ if times == 0 => SAYS[0],
@@ -62,52 +66,46 @@ fn way(why: Why, times: usize) -> usize {
 }
 
 /// What it does, and how many dots below its place it is meanwhile.
-fn comes(way: usize) -> Vec<(Step, i32)> {
-    let calm = Pose::default();
+fn comes(animal: Animal, way: usize) -> Vec<(Step, i32)> {
     let mut all: Vec<(Step, i32)> = vec![];
     // The card opens first.
-    all.push(((30, calm, vec![]), ROWS as i32));
+    all.push(((30, CALM, vec![]), ROWS as i32));
     let mut from = ROWS as i32;
     if way == 1 {
         // It has a look first who is there.
         for (time, y, look) in [(6, 13, 0), (6, 10, 0), (34, 9, -1), (34, 9, 1), (16, 9, 0)] {
-            all.push(((time, Pose { eye: Eye::Shiny, mouth: Mouth::Small, look, ..calm }, vec![]), y));
+            all.push(((time, Pose { eye: Eye::Shiny, mouth: Mouth::Small, look, ..CALM }, vec![]), y));
         }
         from = 9;
     }
-    let jumps = Pose { eye: Eye::Shiny, mouth: Mouth::Open, left: Paw::Up, right: Paw::Up, hop: 1, ..calm };
+    // Up it jumps, with what it has brought, unless it is here to dance.
+    let brings = |step| if way == 2 { (HAPPY, vec![]) } else { nature::brings(animal, step) };
     for y in [13, 8, 4, 1, -1, -1].into_iter().filter(|y| *y < from) {
-        all.push(((5, jumps, vec![]), y));
+        let (pose, with) = brings(0);
+        let paws = if way == 2 { (Paw::Up, Paw::Up) } else { (pose.left, pose.right) };
+        all.push(((5, Pose { eye: Eye::Shiny, mouth: Mouth::Open, left: paws.0, right: paws.1, hop: 1, ..pose }, with), y));
     }
-    let mut p = Play::new();
-    p.add(9, Pose { tall: -1, ..happy() }, vec![]);
-    match way {
-        0 => {
-            p.wave(8);
-            p.hop(0, None);
-            p.wave(6);
-        }
-        1 => {
-            p.hop(0, None);
-            p.wave(4);
-        }
-        _ => {
-            const NOTES: [(i32, i32); 3] = [(17, 4), (16, 2), (17, 0)];
-            for i in 0..8 {
-                let side = if i % 2 == 0 { -1 } else { 1 };
-                let paws = if side < 0 { (Paw::Up, Paw::Out) } else { (Paw::Out, Paw::Up) };
-                let (x, y) = NOTES[i % 3];
-                let note = vec![Air::Note(x, y, i / 3)];
-                let sway = Pose { dx: side, left: paws.0, right: paws.1, hop: 1, wag: -side, tilt: side, ..happy() };
-                p.add(8, Pose { tall: -1, left: Paw::Out, right: Paw::Out, ..happy() }, note.clone());
-                p.add(12, Pose { tall: 1, lean: side, foot: -side, ..sway }, note);
-            }
+    let mut p = Play::new(0, 0);
+    p.add(9, Pose { tall: -1, ..HAPPY }, brings(0).1);
+    if way == 2 {
+        p.steps.extend(nature::dance(animal));
+    } else {
+        for step in 0..12 {
+            let (pose, with) = brings(step);
+            p.add(12, pose, with);
         }
     }
-    p.love(0, 6, |_| None);
+    // On the side where nothing is held up.
+    let near = way == 2 || !matches!(animal, Animal::Panda | Animal::Penguin);
+    for i in 0..6 {
+        let (pose, mut with) = brings(i);
+        with.push(Air::Heart(near, 0, (6 - 2 * i).max(0), (i as usize).min(2)));
+        p.add(14, Pose { eye: Eye::Happy, blush: true, wag: i % 2, tilt: i % 2, ..pose }, with);
+    }
     // It stays for as long as the card does.
     for (time, eye) in [(40, Eye::Open), (8, Eye::Half), (10, Eye::Shut), (8, Eye::Half), (20, Eye::Shiny)] {
-        p.add(time, Pose { eye, ..calm }, vec![]);
+        let (pose, with) = brings(0);
+        p.add(time, Pose { eye, mouth: Mouth::Smile, foot: 0, dx: 0, lean: 0, ..pose }, with);
     }
     all.extend(p.steps.into_iter().map(|step| (step, 0)));
     all
@@ -118,16 +116,17 @@ fn film(animal: Animal, steps: &[(Step, i32)]) -> Film {
 }
 
 impl Visit {
-    pub fn new(ui: &Ui, main: &Shape, animal: Animal, why: Why, times: usize) -> Result<Self> {
+    pub fn new(ui: &Ui, main: &Shape, (animal, name): (Animal, Option<&str>), why: Why, times: usize) -> Result<Self> {
         let root = ui.c.CreateContainerVisual()?;
         root.SetOpacity(0.0)?;
         let reel = Reel::new(ui, (COLUMNS, ROWS), dot(ui.scale) * LARGE, &root)?;
         let (w, h) = SIZE;
         let x = PAD + dot(ui.scale) * LARGE * COLUMNS as f32 / ui.scale + 16.0;
+        let called = name.unwrap_or(tr(animal.name())).to_owned();
         let card = ui.still(SIZE, move |c| {
             let (says, name) = (style(16.0, 640.0, Align::Left), style(13.5, 520.0, Align::Left));
             c.text.draw(c.dc, tr(self::says(why, times)), says, (x, h / 2.0 - 21.0, w - x - 12.0, 23.0), &c.white(1.0)?)?;
-            c.text.draw(c.dc, tr(animal.name()), name, (x, h / 2.0 + 1.0, w - x - 12.0, 20.0), &c.white(0.55)?)
+            c.text.draw(c.dc, &called, name, (x, h / 2.0 + 1.0, w - x - 12.0, 20.0), &c.white(0.55)?)
         })?;
         let put = main.content.Children()?;
         put.InsertAtTop(&card.visual)?;
@@ -162,10 +161,11 @@ impl Activity for Visit {
             self.card.visual.SetOffset(ui.v3((x, 0.0)))?;
             let y = ((SIZE.1 - BELOW) * ui.scale - high).round();
             self.root.SetOffset(Vector3 { x: ((x + PAD) * ui.scale).round(), y, z: 0.0 })?;
-            let mut steps = comes(self.way);
+            let mut steps = comes(self.animal, self.way);
             if !ui.motion {
-                // It is just there, and waves.
-                steps = vec![((1, Pose { right: Paw::Up, mouth: Mouth::Open, ..happy() }, vec![]), 0)];
+                // It is just there with it.
+                let (pose, with) = nature::brings(self.animal, 0);
+                steps = vec![((1, pose, with), 0)];
             }
             self.reel.load(ui, &film(self.animal, &steps), false)?;
         }
@@ -193,16 +193,16 @@ mod tests {
 
     #[test]
     fn it_comes_up_and_is_done_before_the_card_closes() {
-        for times in 0..3 {
-            let steps = comes(times);
+        for (animal, way) in Animal::ALL.into_iter().flat_map(|a| [(a, 0), (a, 1), (a, 2)]) {
+            let steps = comes(animal, way);
             let long: u32 = steps.iter().map(|s| s.0 .0).sum();
-            assert!(u128::from(long) * 10 <= STAYS.as_millis() && long > 350, "{times}: {long}");
+            assert!(u128::from(long) * 10 <= STAYS.as_millis() && long > 350, "{animal:?} {way}: {long}");
             // From below the edge to its place, and it stays there.
             assert_eq!((steps[0].1, steps[steps.len() - 1].1), (ROWS as i32, 0));
-            assert!(steps.windows(2).all(|s| s[1].1 <= s[0].1 || s[1].1 == 0), "{times}");
-            for animal in Animal::ALL {
-                assert!(film(animal, &steps).size == (COLUMNS, ROWS));
-            }
+            assert!(steps.windows(2).all(|s| s[1].1 <= s[0].1 || s[1].1 == 0), "{animal:?} {way}");
+            // All of them side by side have to fit a surface, also at 300%.
+            let wide = film(animal, &steps).strip(1).1 .0;
+            assert!(wide * (dot(3.0) * LARGE) as u32 <= 16384, "{animal:?} {way}: {wide}");
         }
     }
 
