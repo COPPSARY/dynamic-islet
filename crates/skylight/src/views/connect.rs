@@ -2,6 +2,7 @@
 
 use super::{left, Activity, Form, Pointer, EXPANDED_WIDTH as W, PILL};
 use crate::connect::Pending;
+use crate::i18n::{fill, tr};
 use crate::render::text::{style, Align};
 use crate::shape::Shape;
 use crate::sources::ai;
@@ -15,12 +16,11 @@ const HALF: f32 = (WIDTH - 12.0) / 2.0;
 const ABOUT: &str = "Skylight will save a copy of each tool's settings, then add a few entries so usage and questions appear on the island.";
 
 fn question(pending: &[Pending]) -> String {
-    let mut names: Vec<_> = pending.iter().map(|p| ai::name(ai::TOOLS[p.tool])).collect();
-    let last = names.pop().unwrap_or_default();
-    match names.len() {
-        0 => format!("Connect to {last}?"),
-        1 => format!("Connect to {} and {last}?", names[0]),
-        _ => format!("Connect to {}, and {last}?", names.join(", ")),
+    let names: Vec<_> = pending.iter().map(|p| ai::name(ai::TOOLS[p.tool])).collect();
+    match &names[..] {
+        [a, b, c] => fill(tr("Connect to {}, {}, and {}?"), &[("", a), ("", b), ("", c)]),
+        [a, b] => fill(tr("Connect to {} and {}?"), &[("", a), ("", b)]),
+        _ => fill(tr("Connect to {}?"), &[("", &names.join(", "))]),
     }
 }
 
@@ -60,7 +60,7 @@ impl Connect {
 
     pub fn fill(&mut self, ui: &Ui, pending: &[Pending]) -> Result<()> {
         let title = question(pending);
-        let mut text = ABOUT.to_string();
+        let mut text = tr(ABOUT).to_string();
         for why in pending.iter().filter_map(|p| p.trouble.as_ref()) {
             text.push('\n');
             text.push_str(why);
@@ -79,9 +79,9 @@ impl Connect {
             let [later, yes] = buttons(self.top);
             let label = style(15.0, 620.0, Align::Center);
             c.pill(later, &c.white(0.14)?);
-            c.text.draw(c.dc, "Not now", label, later, &c.white(1.0)?)?;
+            c.text.draw(c.dc, tr("Not now"), label, later, &c.white(1.0)?)?;
             c.pill(yes, &c.white(1.0)?);
-            c.text.draw(c.dc, "Connect", label, yes, &c.color(crate::theme::inverse(), 1.0)?)
+            c.text.draw(c.dc, tr("Connect"), label, yes, &c.color(crate::theme::inverse(), 1.0)?)
         })
     }
 

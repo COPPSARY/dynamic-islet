@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::guide::Step;
+use crate::i18n::{Lang, fill, tr, tr_ctx};
 use crate::settings::Item;
 use crate::sources::voice::BACK;
 use crate::sources::picture::{self, Picture};
@@ -22,6 +23,7 @@ const CORNERS: [Corner; 3] = [Corner::Round, Corner::Cut, Corner::Slash];
 const MOTIONS: [Motion; 3] = [Motion::Windows, Motion::On, Motion::Off];
 const HIDING: [Hide; 3] = [Hide::Off, Hide::Apps, Hide::Always];
 const MEMORY: [Shown; 3] = [Shown::Off, Shown::Open, Shown::Bar];
+const LANGS: [Lang; 3] = [Lang::System, Lang::English, Lang::Chinese];
 const SPONSOR: &str = "https://github.com/sponsors/COPPSARY";
 
 fn switch(label: &str, on: bool, pick: Pick) -> Row {
@@ -62,8 +64,8 @@ fn talk_items(
     let chat = sources::voice::name();
     let (note, button) = stage.say();
     let note = match stage {
-        Stage::Offer => "Not connected. Needs its desktop app, not the browser".into(),
-        Stage::On => "Connected. The island shows who is talking".into(),
+        Stage::Offer => tr("Not connected. Needs its desktop app, not the browser").into(),
+        Stage::On => tr("Connected. The island shows who is talking").into(),
         _ => note,
     };
     let good = match stage {
@@ -73,20 +75,20 @@ fn talk_items(
     };
     let mut items = vec![
         Item::Head(""),
-        Item::Row(switch("Show calls", calls, Pick::Calls).note("Time, mute and volume while the microphone is used".into())),
-        Item::Head("Who is talking"),
+        Item::Row(switch(tr("Show calls"), calls, Pick::Calls).note(tr("Time, mute and volume while the microphone is used").into())),
+        Item::Head(tr("Who is talking")),
         Item::Link { label: chat.clone(), note, good, button },
     ];
     if own {
-        let remove = Row::new(&format!("Your own {chat} app"), End::Word("Remove"), Pick::RemoveApp);
-        items.push(Item::Row(remove.note("Goes back to the one that comes with Skylight".into())));
+        let remove = Row::new(&fill(tr("Your own {chat} app"), &[("chat", &chat)]), End::Word(tr("Remove")), Pick::RemoveApp);
+        items.push(Item::Row(remove.note(tr("Goes back to the one that comes with Skylight").into())));
     }
     if *stage != Stage::On {
-        let how = Row::new(&format!("{chat} does not let you in?"), End::More, Pick::Guide(Step::Make));
-        items.push(Item::Row(how.note("Four steps show how. Free, once, and takes a few minutes".into())));
+        let how = Row::new(&fill(tr("{chat} does not let you in?"), &[("chat", &chat)]), End::More, Pick::Guide(Step::Make));
+        items.push(Item::Row(how.note(tr("Four steps show how. Free, once, and takes a few minutes").into())));
     }
     if let Some((note, good, button)) = messages {
-        items.push(Item::Head("Who wrote to you"));
+        items.push(Item::Head(tr("Who wrote to you")));
         items.push(Item::Link { label: notices::CHAT.into(), note: note.into(), good, button });
     }
     items
@@ -106,6 +108,7 @@ impl App {
         if let Some(why) = connect::change(&mut self.pending, i, on, write) {
             return Ok(Some(why));
         }
+        self.disconnect_trouble[i] = None;
         match i {
             0 => self.config.hooked = on,
             1 => self.config.logged = on,
@@ -128,14 +131,14 @@ impl App {
         match page {
             Page::Music => {
                 let mut rows = vec![
-                    switch("Synced lyrics", c.lyrics, Pick::Lyrics).note("Sends title and artist to a lyrics service".into()),
+                    switch(tr("Synced lyrics"), c.lyrics, Pick::Lyrics).note(tr("Sends title and artist to a lyrics service").into()),
                 ];
                 // A split card has its own place for them.
                 if c.lyrics && !self.split() {
-                    let row = switch("Lyrics beside the player", c.lyrics_beside, Pick::LyricsBeside);
-                    rows.push(row.note("Off, the full lyrics open over it".into()));
+                    let row = switch(tr("Lyrics beside the player"), c.lyrics_beside, Pick::LyricsBeside);
+                    rows.push(row.note(tr("Off, the full lyrics open over it").into()));
                 }
-                rows.push(switch("Pause during focus breaks", c.quiet_break, Pick::Hush));
+                rows.push(switch(tr("Pause during focus breaks"), c.quiet_break, Pick::Hush));
                 rows
             }
             Page::Ai => {
@@ -144,29 +147,36 @@ impl App {
                     let (found, on) = (connect::available(i), self.tool_on(i));
                     let heard = self.views.ai.as_ref().is_some_and(|v| v.heard(i));
                     let note = match (found, on, heard) {
-                        (false, ..) => if cfg!(target_os = "macos") { "Not found on this Mac" } else { "Not found on this PC" },
-                        (_, false, _) => "Off",
+                        (false, ..) => if cfg!(target_os = "macos") { tr("Not found on this Mac") } else { tr("Not found on this PC") },
+                        (_, false, _) => tr_ctx("Off", "ai"),
+                        // Switched on in the file, which never adds a hook.
+                        (_, true, _) if i == 1 && !connect::connected(1) => tr("On. To answer it here, turn it off and on again"),
                         // It runs nothing of others until the user agrees.
-                        (_, true, _) if i == 1 => "On. To answer it here, type /hooks in it and trust Skylight",
-                        (_, true, false) if i == 2 => "On. Appears after your next message",
-                        (_, true, false) => "On. Appears after your next message in a terminal",
-                        (_, true, true) => "On",
+                        (_, true, _) if i == 1 => tr("On. To answer it here, type /hooks in it and trust Skylight"),
+                        (_, true, false) if i == 2 => tr("On. Appears after your next message"),
+                        (_, true, false) => tr("On. Appears after your next message in a terminal"),
+                        (_, true, true) => tr_ctx("On", "ai"),
                     };
-                    let note = trouble.clone().filter(|t| t.contains(&ai::name(tool))).unwrap_or(note.into());
+                    let note = ai_row_note(
+                        trouble.as_deref(),
+                        self.disconnect_trouble[i].as_deref(),
+                        &ai::name(tool),
+                        note,
+                    );
                     let mut row = switch(&ai::name(tool), found && on, Pick::Tool(i)).note(note);
                     row.pick = row.pick.filter(|_| found);
                     rows.push(row);
                     if i == 2 && found && on {
-                        let label = format!("Approve {} commands here", ai::name(tool));
-                        let note = "Asks before every one, even those it runs by itself";
+                        let label = fill(tr("Approve {} commands here"), &[("", &ai::name(tool))]);
+                        let note = tr("Asks before every one, even those it runs by itself");
                         rows.push(switch(&label, c.commands, Pick::Commands).note(note.into()));
                     }
                 }
-                rows.push(switch("Show AI usage", c.usage, Pick::Usage).note("Finished work and requests still appear".into()));
+                rows.push(switch(tr("Show AI usage"), c.usage, Pick::Usage).note(tr("Finished work and requests still appear").into()));
                 if c.usage {
-                    rows.push(switch("Show usage as numbers", c.numbers, Pick::Numbers));
+                    rows.push(switch(tr("Show usage as numbers"), c.numbers, Pick::Numbers));
                 }
-                rows.push(switch("Show replies", c.replies, Pick::Replies));
+                rows.push(switch(tr("Show replies"), c.replies, Pick::Replies));
                 rows
             }
             Page::Notices => {
@@ -179,21 +189,21 @@ impl App {
                         continue;
                     }
                     let note = match (on, cfg!(windows)) {
-                        (true, true) => "Needs \u{201c}Use Windows notifications\u{201d} on in its own settings",
-                        _ => "Shows who wrote, never what they wrote",
+                        (true, true) => tr("Needs \u{201c}Use Windows notifications\u{201d} on in its own settings"),
+                        _ => tr("Shows who wrote, never what they wrote"),
                     };
                     rows.push(row.note(note.into()));
                     #[cfg(windows)]
                     if on {
-                        let hide = Row::new(&format!("Hide the {app} pop-up"), End::More, Pick::Popups);
-                        rows.push(hide.note(format!("Click {app} there, then turn off notification banners")));
+                        let hide = Row::new(&fill(tr("Hide the {app} pop-up"), &[("app", &app)]), End::More, Pick::Popups);
+                        rows.push(hide.note(fill(tr("Click {app} there, then turn off notification banners"), &[("app", &app)])));
                     }
                 }
                 if rows.is_empty() {
                     let label = if cfg!(target_os = "macos") {
-                        "macOS keeps them to itself".into()
+                        tr("macOS keeps them to itself").into()
                     } else {
-                        "Apps appear here after they notify you".into()
+                        tr("Apps appear here after they notify you").into()
                     };
                     rows.push(Row { label, note: String::new(), end: End::Nothing, pick: None });
                 }
@@ -202,13 +212,13 @@ impl App {
             // In the window it looks different.
             Page::Talk => {
                 let stage = self.stage();
-                let note = if stage == Stage::Offer { "Not connected".into() } else { stage.say().0 };
+                let note = if stage == Stage::Offer { tr("Not connected").into() } else { stage.say().0 };
                 let mut rows = vec![
-                    switch("Show calls", c.calls, Pick::Calls),
+                    switch(tr("Show calls"), c.calls, Pick::Calls),
                     Row::new(&sources::voice::name(), End::More, Pick::Chat).note(note),
                 ];
                 rows.extend(self.messages().map(|m| {
-                    let note = m.0.split('.').next().unwrap_or_default();
+                    let note = m.0.split(['.', '。']).next().unwrap_or_default();
                     Row::new(notices::CHAT, End::More, Pick::Chat).note(note.into())
                 }));
                 rows
@@ -228,42 +238,47 @@ impl App {
     }
 
     fn timing(&self) -> Row {
-        switch("Show focus timer", self.config.focus_card, Pick::Focus)
+        switch(tr("Show focus timer"), self.config.focus_card, Pick::Focus)
     }
 
     fn listing(&self) -> Row {
-        switch("Show to-do list", self.config.todo_card, Pick::Todo)
+        switch(tr("Show to-do list"), self.config.todo_card, Pick::Todo)
     }
 
     /// The quick menu on the island. Everything else is in the window.
     pub(super) fn fill_menu(&mut self, page: Page, trouble: Option<String>) -> Result<()> {
         let more = |label, page| Row::new(label, End::More, Pick::Page(page));
-        let (title, rows) = match page {
+        let (title, mut rows) = match page {
             Page::Look => {
                 let now = self.config.theme.preset();
                 let all = PRESETS.iter().enumerate();
-                let mut rows = vec![Row::new("Customize", End::More, Pick::Window)];
+                let mut rows = vec![Row::new(tr("Customize"), End::More, Pick::Window)];
                 rows.extend(all.map(|(i, p)| {
-                    Row::new(p.name, if now == Some(i) { End::Word("On") } else { End::Nothing }, Pick::Theme(i))
+                    Row::new(tr(p.name), if now == Some(i) { End::Word(tr_ctx("On", "theme")) } else { End::Nothing }, Pick::Theme(i))
                 }));
-                ("Themes", rows)
+                (tr("Themes"), rows)
             }
-            Page::Music => ("Music", self.rows(page, trouble)),
-            Page::Ai => ("AI tools", self.rows(page, trouble)),
-            Page::Notices => ("Notifications", self.rows(page, trouble)),
-            Page::Talk => ("Calls", self.rows(page, trouble)),
-            _ => ("Quick settings", vec![
+            Page::Music => (tr("Music"), self.rows(page, trouble)),
+            Page::Ai => (tr("AI tools"), self.rows(page, trouble)),
+            Page::Notices => (tr("Notifications"), self.rows(page, trouble)),
+            Page::Talk => (tr("Calls"), self.rows(page, trouble)),
+            _ => (tr("Quick settings"), vec![
                 self.timing(),
                 self.listing(),
-                more("Themes", Page::Look),
-                more("Music", Page::Music),
-                more("AI tools", Page::Ai),
-                more("Notifications", Page::Notices),
-                more("Calls", Page::Talk),
-                Row::new("All settings", End::More, Pick::Window),
-                Row::new("Quit", End::Nothing, Pick::Quit),
+                more(tr("Themes"), Page::Look),
+                more(tr("Music"), Page::Music),
+                more(tr("AI tools"), Page::Ai),
+                more(tr("Notifications"), Page::Notices),
+                more(tr("Calls"), Page::Talk),
+                Row::new(tr("All settings"), End::More, Pick::Window),
+                Row::new(tr("Quit"), End::Nothing, Pick::Quit),
             ]),
         };
+        if let Some(note) = &self.save_trouble {
+            rows.insert(0, Row { label: tr("Changes were not saved").into(), note: note.clone(), end: End::Nothing, pick: None });
+        } else if let Some(note) = &self.watch_trouble {
+            rows.insert(0, Row { label: tr("Live reload is off").into(), note: note.clone(), end: End::Nothing, pick: None });
+        }
         if let Some(menu) = &mut self.views.menu {
             menu.fill(&self.ui, page, title, rows)?;
         }
@@ -280,205 +295,226 @@ impl App {
         match page {
             Page::Look => {
                 items.push(Item::Themes(t.preset()));
-                items.push(Item::Head("Colour"));
+                items.push(Item::Head(tr("Colour")));
                 let [(h, s, v), (line, rich, _)] = self.shades;
-                items.push(slide("Hue", "\u{b0}", (0, 360), (h * 360.0).round() as u32, Slide::Hue));
-                items.push(slide("Richness", "%", (0, 100), (s * 100.0).round() as u32, Slide::Rich));
-                items.push(slide("Brightness", "%", (0, 100), (v / LIGHT * 100.0).round().min(100.0) as u32, Slide::Light));
+                items.push(slide(tr("Hue"), "\u{b0}", (0, 360), (h * 360.0).round() as u32, Slide::Hue));
+                items.push(slide(tr("Richness"), "%", (0, 100), (s * 100.0).round() as u32, Slide::Rich));
+                items.push(slide(tr("Brightness"), "%", (0, 100), (v / LIGHT * 100.0).round().min(100.0) as u32, Slide::Light));
                 if t.back != Back::Solid {
-                    items.push(Item::Head(if t.back == Back::Glass { "Glass" } else { "Picture" }));
-                    items.push(slide("Blur", " px", BLUR, t.blur, Slide::Blur));
-                    items.push(slide("Tint", "%", COVER, t.cover, Slide::Cover));
-                    items.push(slide("Colour strength", "%", VIVID, t.vivid, Slide::Vivid));
+                    items.push(Item::Head(if t.back == Back::Glass { tr("Glass") } else { tr("Picture") }));
+                    items.push(slide(tr("Blur"), " px", BLUR, t.blur, Slide::Blur));
+                    items.push(slide(tr("Tint"), "%", COVER, t.cover, Slide::Cover));
+                    items.push(slide(tr("Colour strength"), "%", VIVID, t.vivid, Slide::Vivid));
                 }
                 if t.art().is_some() {
                     let spot = t.spot();
-                    items.push(slide("Zoom", "%", ZOOM, spot.zoom, Slide::Zoom));
-                    items.push(slide("Left to right", "%", (0, 100), spot.across, Slide::Across));
-                    items.push(slide("Top to bottom", "%", (0, 100), spot.down, Slide::Down));
+                    items.push(slide(tr("Zoom"), "%", ZOOM, spot.zoom, Slide::Zoom));
+                    items.push(slide(tr("Left to right"), "%", (0, 100), spot.across, Slide::Across));
+                    items.push(slide(tr("Top to bottom"), "%", (0, 100), spot.down, Slide::Down));
                 }
-                items.push(Item::Head("Corners"));
+                items.push(Item::Head(tr("Corners")));
                 items.push(Item::Choice {
-                    label: "Corner style", note: "Round, cut straight across, or cut on two sides".into(),
-                    options: vec!["Round", "Cut", "Slash"], at: CORNERS.iter().position(|k| *k == t.corner), what: Which::Corner,
+                    label: tr("Corner style"), note: tr("Round, cut straight across, or cut on two sides").into(),
+                    options: vec![tr("Round"), tr("Cut"), tr("Slash")], at: CORNERS.iter().position(|k| *k == t.corner), what: Which::Corner,
                 });
-                items.push(slide("Corner size", " px", ROUND, t.round, Slide::Round));
-                items.push(Item::Head("Outline"));
-                items.push(slide("Strength", "%", (0, 100), t.edge, Slide::Edge));
-                items.push(slide("Width", " px", PEN, t.pen, Slide::Pen));
-                items.push(slide("Hue", "\u{b0}", (0, 360), (line * 360.0).round() as u32, Slide::LineHue));
-                items.push(slide("Richness", "%", (0, 100), (rich * 100.0).round() as u32, Slide::LineRich));
-                items.push(slide("Light from above", "%", (0, 100), t.shine, Slide::Shine));
-                items.push(Item::Head("Christmas"));
-                items.push(on("Snow globe", t.snow, Pick::Snow, "With any theme. Open, swipe or pull the island to shake it"));
-                items.push(on("Tree and lights", t.tree, Pick::Tree, "With any theme. The trees show while the island is open"));
-                items.push(Item::Head("Ribbon"));
-                items.push(on("Bow and pattern", t.ribbon, Pick::Ribbon, "With any theme. Takes the colour of the outline"));
-                items.push(Item::Head("Angel"));
-                items.push(on("Wings", t.angel, Pick::Angel, "With any theme. The inside turns pearly on a light colour"));
-                items.push(Item::Head("Background picture"));
+                items.push(slide(tr("Corner size"), " px", ROUND, t.round, Slide::Round));
+                items.push(Item::Head(tr("Outline")));
+                items.push(slide(tr("Strength"), "%", (0, 100), t.edge, Slide::Edge));
+                items.push(slide(tr("Width"), " px", PEN, t.pen, Slide::Pen));
+                items.push(slide(tr("Hue"), "\u{b0}", (0, 360), (line * 360.0).round() as u32, Slide::LineHue));
+                items.push(slide(tr("Richness"), "%", (0, 100), (rich * 100.0).round() as u32, Slide::LineRich));
+                items.push(slide(tr("Light from above"), "%", (0, 100), t.shine, Slide::Shine));
+                items.push(Item::Head(tr("Christmas")));
+                items.push(on(tr("Snow globe"), t.snow, Pick::Snow, tr("With any theme. Open, swipe or pull the island to shake it")));
+                items.push(on(tr("Tree and lights"), t.tree, Pick::Tree, tr("With any theme. The trees show while the island is open")));
+                items.push(Item::Head(tr("Ribbon")));
+                items.push(on(tr("Bow and pattern"), t.ribbon, Pick::Ribbon, tr("With any theme. Takes the colour of the outline")));
+                items.push(Item::Head(tr("Angel")));
+                items.push(on(tr("Wings"), t.angel, Pick::Angel, tr("With any theme. The inside turns pearly on a light colour")));
+                items.push(Item::Head(tr("Background picture")));
                 let own = &t.pictures[t.slot()];
                 let name = own.as_deref().map(std::path::Path::new).and_then(|p| p.file_name());
                 let note = trouble.or(name.map(|n| n.to_string_lossy().into_owned()));
                 let note = note.unwrap_or(match t.kit {
-                    Some(_) => "This theme's own picture. You can use one of yours instead".into(),
-                    None => "Any photo or image. A copy is kept, so you can move the original".into(),
+                    Some(_) => tr("This theme's own picture. You can use one of yours instead").into(),
+                    None => tr("Any photo or image. A copy is kept, so you can move the original").into(),
                 });
-                items.push(Item::Row(Row::new("Choose a picture", End::More, Pick::Picture).note(note)));
+                items.push(Item::Row(Row::new(tr("Choose a picture"), End::More, Pick::Picture).note(note)));
                 if own.is_some() {
-                    let label = if t.kit.is_some() { "Use the original picture" } else { "Remove the picture" };
+                    let label = if t.kit.is_some() { tr("Use the original picture") } else { tr("Remove the picture") };
                     items.push(Item::Row(Row::new(label, End::Nothing, Pick::NoPicture)));
                 }
             }
             Page::Island => {
                 items.push(Item::Choice {
-                    label: "Style", note: "Floating, or joined to the edge of the screen".into(),
-                    options: vec!["Island", "Notch"], at: Some(c.notch as usize), what: Which::Style,
+                    label: tr("Style"), note: tr("Floating, or joined to the edge of the screen").into(),
+                    options: vec![tr("Island"), tr("Notch")], at: Some(c.notch as usize), what: Which::Style,
                 });
                 // Only a screen with a camera has the choice.
                 let camera = self.windows.camera().is_some();
                 if camera {
                     items.push(Item::Choice {
-                        label: "Notch layout", note: "Under the camera, or a part on each side of it".into(),
-                        options: vec!["Below", "Split"], at: Some(c.notch_split as usize), what: Which::NotchLayout,
+                        label: tr("Notch layout"), note: tr("Under the camera, or a part on each side of it").into(),
+                        options: vec![tr("Below"), tr("Split")], at: Some(c.notch_split as usize), what: Which::NotchLayout,
                     });
                 }
                 if camera && c.notch_split {
                     items.push(Item::Choice {
-                        label: "Split bar", note: "Short leaves more of the menu bar free".into(),
-                        options: vec!["Short", "Long"], at: Some(c.split_long as usize), what: Which::SplitLength,
+                        label: tr("Split bar"), note: tr("Short leaves more of the menu bar free").into(),
+                        options: vec![tr("Short"), tr("Long")], at: Some(c.split_long as usize), what: Which::SplitLength,
                     });
                 }
                 // Split, it is always the wide bar.
                 if !(camera && c.notch_split) {
-                    items.push(on("Wide bar", c.wide, Pick::Wide, "Music and AI usage side by side"));
+                    items.push(on(tr("Wide bar"), c.wide, Pick::Wide, tr("Music and AI usage side by side")));
                 }
-                items.push(Item::Head("When it shows"));
+                items.push(Item::Head(tr("When it shows")));
                 #[cfg(target_os = "linux")]
-                let hiding = if crate::desk::missing() { "Sees all apps once its GNOME extension runs. Sign out and in" } else { "Over apps, or until you call it" };
+                let hiding = if crate::desk::missing() { tr("Sees all apps once its GNOME extension runs. Sign out and in") } else { tr("Over apps, or until you call it") };
                 #[cfg(not(target_os = "linux"))]
-                let hiding = "Over apps, or until you call it";
+                let hiding = tr("Over apps, or until you call it");
                 items.push(Item::Choice {
-                    label: "Auto hide", note: hiding.into(),
-                    options: vec!["Off", "Over apps", "Always"], at: HIDING.iter().position(|h| *h == c.hide), what: Which::Hide,
+                    label: tr("Auto hide"), note: hiding.into(),
+                    options: vec![tr("Off"), tr("Over apps"), tr_ctx("Always", "hide")], at: HIDING.iter().position(|h| *h == c.hide), what: Which::Hide,
                 });
                 if c.hide != Hide::Off {
-                    let key = if c.shortcuts && !c.keys[0].is_empty() { format!("{} always works", c.keys[0]) } else { "Set a shortcut to call it otherwise".into() };
-                    items.push(on("Rest on the top edge to call it", c.edge, Pick::Edge, &key));
-                    items.push(on("Alerts while hidden", c.alerts, Pick::Alerts, "Questions from AI tools always show"));
+                    let key = if c.shortcuts && !c.keys[0].is_empty() { fill(tr("{} always works"), &[("", &c.keys[0])]) } else { tr("Set a shortcut to call it otherwise").into() };
+                    items.push(on(tr("Rest on the top edge to call it"), c.edge, Pick::Edge, &key));
+                    items.push(on(tr("Alerts while hidden"), c.alerts, Pick::Alerts, tr("Questions from AI tools always show")));
                 }
-                items.push(on("Show over fullscreen apps", c.fullscreen, Pick::Fullscreen, "Such as games and videos"));
-                items.push(on("Hide when nothing is active", c.hide_when_idle, Pick::Idle, ""));
-                items.push(Item::Head("Movement"));
-                let note = if os::animations_on() { "" } else { UNANIMATED };
+                items.push(on(tr("Show over fullscreen apps"), c.fullscreen, Pick::Fullscreen, tr("Such as games and videos")));
+                items.push(on(tr("Hide when nothing is active"), c.hide_when_idle, Pick::Idle, ""));
+                items.push(Item::Head(tr("Movement")));
+                let note = if os::animations_on() { "" } else { tr(UNANIMATED) };
                 items.push(Item::Choice {
-                    label: "Animations", note: note.into(), options: vec![LIKE_SYSTEM, "On", "Off"],
+                    label: tr("Animations"), note: note.into(), options: vec![tr(LIKE_SYSTEM), tr("On"), tr("Off")],
                     at: MOTIONS.iter().position(|m| *m == c.motion), what: Which::Animations,
                 });
                 items.push(Item::Choice {
-                    label: "One swipe moves", note: "Several goes further with a long or strong swipe".into(),
-                    options: vec!["One card", "Several"], at: Some(!c.single as usize), what: Which::Swipe,
+                    label: tr("One swipe moves"), note: tr("Several goes further with a long or strong swipe").into(),
+                    options: vec![tr("One card"), tr("Several")], at: Some(!c.single as usize), what: Which::Swipe,
                 });
-                items.push(on("Stretch when pulled", c.stretchy, Pick::Stretchy, "Follows your fingers and springs back"));
-                items.push(Item::Head("Memory"));
+                items.push(on(tr("Stretch when pulled"), c.stretchy, Pick::Stretchy, tr("Follows your fingers and springs back")));
+                items.push(Item::Head(tr("Memory")));
                 items.push(Item::Choice {
-                    label: "Memory use", note: "Shows by itself when memory runs low".into(),
-                    options: vec!["Off", "When open", "Always"], at: MEMORY.iter().position(|m| *m == c.memory), what: Which::Memory,
+                    label: tr("Memory use"), note: tr("Shows by itself when memory runs low").into(),
+                    options: vec![tr("Off"), tr("When open"), tr("Always")], at: MEMORY.iter().position(|m| *m == c.memory), what: Which::Memory,
                 });
             }
             Page::Notices => {
-                items.push(on("Charging and power mode", c.power, Pick::Power, "Also low battery and energy saver"));
+                items.push(on(tr("Charging and power mode"), c.power, Pick::Power, tr("Also low battery and energy saver")));
                 if c.power {
-                    items.push(slide("Low battery at", "%", (5, 50), c.low, Slide::Low));
+                    items.push(slide(tr("Low battery at"), "%", (5, 50), c.low, Slide::Low));
                 }
-                items.push(on("Bluetooth devices", c.devices, Pick::Devices, "Headphones, earbuds, keyboards and more"));
+                items.push(on(tr("Bluetooth devices"), c.devices, Pick::Devices, tr("Headphones, earbuds, keyboards and more")));
                 items.push(Item::Head(if cfg!(target_os = "macos") {
-                    "Notifications from apps"
+                    tr("Notifications from apps")
                 } else {
-                    "Apps that may show notifications"
+                    tr("Apps that may show notifications")
                 }));
                 items.extend(self.rows(page, trouble).into_iter().map(Item::Row));
             }
             Page::Focus => {
-                let add = if c.notch { "Add to notch" } else { "Add to island" };
+                let add = if c.notch { tr("Add to notch") } else { tr("Add to island") };
                 let card = switch(add, c.focus_card, Pick::Focus);
-                items.push(Item::Row(card.note("Swipe sideways on the open card to find it, then press play".into())));
-                items.push(slide("Work", " min", (1, 120), c.focus.min(120), Slide::Work));
-                items.push(slide("Break", " min", (1, 60), c.rest.min(60), Slide::Rest));
-                items.push(on("Pause music during breaks", c.quiet_break, Pick::Hush, ""));
+                items.push(Item::Row(card.note(tr("Swipe sideways on the open card to find it, then press play").into())));
+                items.push(slide(tr("Work"), tr(" min"), (1, 120), c.focus.min(120), Slide::Work));
+                items.push(slide(tr("Break"), tr(" min"), (1, 60), c.rest.min(60), Slide::Rest));
+                items.push(on(tr("Pause music during breaks"), c.quiet_break, Pick::Hush, ""));
             }
             Page::Todo => {
-                let add = if c.notch { "Add to notch" } else { "Add to island" };
+                let add = if c.notch { tr("Add to notch") } else { tr("Add to island") };
                 let card = switch(add, c.todo_card, Pick::Todo);
-                items.push(Item::Row(card.note("Swipe sideways on the open card to find it, then type a task".into())));
+                items.push(Item::Row(card.note(tr("Swipe sideways on the open card to find it, then type a task").into())));
             }
             Page::Bar => {
                 // Split round a camera, it is always the wide bar.
                 let room = if c.notch_split && self.windows.camera().is_some() {
-                    "On both sides of the camera"
+                    tr("On both sides of the camera")
                 } else if c.wide {
-                    "Left of the music"
+                    tr("Left of the music")
                 } else {
-                    "Needs Wide bar, under Island"
+                    tr("Needs Wide bar, under Island")
                 };
-                items.push(on("Time", c.bar_clock, Pick::BarClock, room));
-                items.push(on("Date", c.bar_date, Pick::BarDate, "The weekday and the day"));
-                items.push(on("Battery", c.bar_battery, Pick::BarBattery, "On a computer that has one"));
-                items.push(on("Tasks left", c.bar_tasks, Pick::BarTasks, "Needs the to-do list"));
-                items.push(on("AI tools", c.bar_ai, Pick::BarAi, "Usage and work in progress. Requests still pop up"));
-                items.push(Item::Head("Your icon"));
+                items.push(on(tr("Time"), c.bar_clock, Pick::BarClock, room));
+                items.push(on(tr("Date"), c.bar_date, Pick::BarDate, tr("The weekday and the day")));
+                items.push(on(tr("Battery"), c.bar_battery, Pick::BarBattery, tr("On a computer that has one")));
+                items.push(on(tr("Tasks left"), c.bar_tasks, Pick::BarTasks, tr("Needs the to-do list")));
+                items.push(on(tr("AI tools"), c.bar_ai, Pick::BarAi, tr("Usage and work in progress. Requests still pop up")));
+                items.push(Item::Head(tr("Your icon")));
                 let picture = std::path::Path::new(&c.bar_icon).is_absolute();
                 let note = match &trouble {
                     Some(trouble) => trouble.clone(),
-                    None if picture => "Using your picture".into(),
-                    None => "Or copy your own and paste it below".into(),
+                    None if picture => tr("Using your picture").into(),
+                    None => tr("Or copy your own and paste it below").into(),
                 };
                 items.push(Item::Choice {
-                    label: "Emoji", note, options: EMOJI.to_vec(),
+                    label: tr("Emoji"), note, options: EMOJI.to_vec(),
                     at: EMOJI.iter().position(|e| *e == c.bar_icon), what: Which::BarIcon,
                 });
-                items.push(Item::Row(Row::new("Paste emoji or emoticon", End::Nothing, Pick::PasteIcon)));
-                items.push(Item::Row(Row::new("Choose a picture", End::More, Pick::IconPicture).note("Such as a PNG".into())));
+                items.push(Item::Row(Row::new(tr("Paste emoji or emoticon"), End::Nothing, Pick::PasteIcon)));
+                items.push(Item::Row(Row::new(tr("Choose a picture"), End::More, Pick::IconPicture).note(tr("Such as a PNG").into())));
                 if !c.bar_icon.is_empty() {
-                    items.push(Item::Row(Row::new("Remove the icon", End::Nothing, Pick::NoIcon)));
+                    items.push(Item::Row(Row::new(tr("Remove the icon"), End::Nothing, Pick::NoIcon)));
                 }
             }
             Page::Keys => {
-                let note = if self.taken.is_empty() { String::new() } else { format!("{} in use elsewhere", self.taken.join(", ")) };
-                items.push(on("Keyboard shortcuts", c.shortcuts, Pick::Keys, &note));
-                items.push(Item::Head("Click one, then press the keys. Backspace removes it"));
-                for (which, label) in ["Open or close", "Next player", "Play or pause"].into_iter().enumerate() {
+                let note = if self.taken.is_empty() { String::new() } else { fill(tr("{} in use elsewhere"), &[("", &self.taken.join(", "))]) };
+                items.push(on(tr("Keyboard shortcuts"), c.shortcuts, Pick::Keys, &note));
+                items.push(Item::Head(tr("Click one, then press the keys. Backspace removes it")));
+                for (which, label) in [tr("Open or close"), tr("Next player"), tr("Play or pause")].into_iter().enumerate() {
                     items.push(Item::Key { label, value: c.keys[which].clone(), which });
                 }
             }
             Page::General => {
-                items.push(on(STARTUP, autostart::enabled(), Pick::Start, ""));
+                items.push(on(tr(STARTUP), autostart::enabled(), Pick::Start, ""));
                 // Linux has no way to keep a window out of screenshots.
                 #[cfg(any(windows, target_os = "macos"))]
                 let glass = match (cfg!(windows), t.back == Back::Glass && behind::hides()) {
-                    (true, true) => "Glass always does this, or it would see itself",
+                    (true, true) => tr("Glass always does this, or it would see itself"),
                     (true, false) => "",
                     // A Mac decides itself what recorders may see.
-                    (false, _) => "Some screen recorders show it anyway",
+                    (false, _) => tr("Some screen recorders show it anyway"),
                 };
                 #[cfg(any(windows, target_os = "macos"))]
-                items.push(on("Hide from screenshots and sharing", c.private, Pick::Private, glass));
+                items.push(on(tr("Hide from screenshots and sharing"), c.private, Pick::Private, glass));
                 items.push(Item::Choice {
-                    label: "Font", note: String::new(), options: FONTS.iter().map(|f| f.0).collect(),
+                    label: tr("Language"), note: String::new(), options: vec![tr("System"), "English", "简体中文"],
+                    at: LANGS.iter().position(|l| *l == c.lang), what: Which::Language,
+                });
+                items.push(Item::Choice {
+                    label: tr("Font"), note: String::new(), options: FONTS.iter().map(|f| tr(f.0)).collect(),
                     at: FONTS.iter().position(|f| f.1 == c.font.as_deref()), what: Which::Font,
                 });
                 items.push(Item::Head(""));
                 let version = End::Word(env!("CARGO_PKG_VERSION"));
-                items.push(Item::Row(Row { label: "Version".into(), note: String::new(), end: version, pick: None }));
-                items.push(Item::Row(Row::new("Support Skylight", End::More, Pick::Sponsor)));
-                items.push(Item::Row(Row::new("Quit Skylight", End::Nothing, Pick::Quit)));
+                items.push(Item::Row(Row { label: tr("Version").into(), note: String::new(), end: version, pick: None }));
+                items.push(Item::Row(Row::new(tr("Support Skylight"), End::More, Pick::Sponsor)));
+                items.push(Item::Row(Row::new(tr("Quit Skylight"), End::Nothing, Pick::Quit)));
             }
             Page::Talk => {
-                return talk_items(c.calls, !c.discord_app.is_empty(), &self.stage(), self.step, self.gone, trouble, self.messages());
+                let mut talk = talk_items(c.calls, !c.discord_app.is_empty(), &self.stage(), self.step, self.gone, trouble, self.messages());
+                if let Some(item) = self.diagnostic_item() {
+                    talk.insert(0, item);
+                }
+                return talk;
             }
             _ => items.extend(self.rows(page, trouble).into_iter().map(Item::Row)),
         }
+        if let Some(item) = self.diagnostic_item() {
+            items.insert(0, item);
+        }
         items
+    }
+
+    fn diagnostic_item(&self) -> Option<Item> {
+        if let Some(note) = &self.save_trouble {
+            Some(Item::Row(Row { label: tr("Changes were not saved").into(), note: note.clone(), end: End::Nothing, pick: None }))
+        } else {
+            self.watch_trouble.as_ref().map(|note| {
+                Item::Row(Row { label: tr("Live reload is off").into(), note: note.clone(), end: End::Nothing, pick: None })
+            })
+        }
     }
 
     /// Brings the window up to date, if it is open. With `only`, only when it
@@ -575,7 +611,7 @@ impl App {
         if let Some(id) = copied.filter(|id| *id != before.discord_app) {
             self.adopt(id);
             self.follow(&before)?;
-            let _ = self.config.save();
+            self.save_config();
             self.follow_link()?;
         }
         if self.step == at {
@@ -674,6 +710,7 @@ impl App {
             Pick::Choose(Which::Hide, i) => c.hide = HIDING[i],
             Pick::Choose(Which::Memory, i) => c.memory = MEMORY[i],
             Pick::Choose(Which::Font, i) => c.font = FONTS[i].1.map(Into::into),
+            Pick::Choose(Which::Language, i) => c.lang = LANGS[i],
             Pick::Picture => picture::choose(c.theme.slot()),
             Pick::NoPicture => {
                 let slot = c.theme.slot();
@@ -713,7 +750,7 @@ impl App {
             Pick::Choose(Which::BarIcon, i) => c.bar_icon = EMOJI.get(i).copied().unwrap_or_default().into(),
             Pick::PasteIcon => match window::clipboard(self.windows.input).as_deref().and_then(short) {
                 Some(text) => c.bar_icon = text,
-                None => trouble = Some("Copy one first: up to 16 characters, no spaces".into()),
+                None => trouble = Some(tr("Copy one first: up to 16 characters, no spaces").into()),
             },
             Pick::IconPicture => picture::choose_icon(),
             Pick::NoIcon => c.bar_icon.clear(),
@@ -759,7 +796,7 @@ impl App {
             }
             Pick::Commands => {
                 let failed = connect::set(2, true, !c.commands).err();
-                trouble = failed.map(|e| format!("{} was not changed: {e}", ai::name(ai::AGENT)));
+                trouble = failed.map(|e| fill(tr("{} was not changed: {e}"), &[("", &ai::name(ai::AGENT)), ("e", &e)]));
                 if trouble.is_none() {
                     c.commands ^= true;
                 }
@@ -819,7 +856,7 @@ impl App {
                 let copied = window::clipboard(self.windows.input);
                 match copied.and_then(|text| discord_id(&text)) {
                     Some(id) => self.adopt(id),
-                    None => trouble = Some("No ID copied yet. Click Copy under Application ID first".into()),
+                    None => trouble = Some(tr("No ID copied yet. Click Copy under Application ID first").into()),
                 }
             }
             Pick::RemoveApp => {
@@ -855,8 +892,8 @@ impl App {
         }
         self.follow(&before)?;
         // Leaves edits made in the file alone unless something changed here.
-        if let_go || (save && self.config != before) {
-            let _ = self.config.save();
+        if let_go || (save && (self.config != before || self.save_trouble.is_some())) {
+            self.save_config();
         }
         self.follow_link()?;
         if window {
@@ -869,7 +906,7 @@ impl App {
     }
 
     /// Applies what is different from `before`.
-    fn follow(&mut self, before: &Config) -> Result<()> {
+    pub(super) fn follow(&mut self, before: &Config) -> Result<()> {
         let now = self.config.clone();
         if let Some(chat) = self.chat.as_ref().filter(|_| now.discord_app != before.discord_app) {
             chat.use_app(&now.discord_app);
@@ -884,6 +921,27 @@ impl App {
             self.ui.text = Text::new(now.font.as_deref())?;
             self.sync_connect()?;
             self.shown = None;
+        }
+        if now.lang != before.lang {
+            crate::i18n::set(now.lang);
+            self.shown = None;
+            self.clock();
+            // Layers that only redraw on change get the new words at once.
+            let menu_page = self.views.menu.as_ref().map_or(Page::Main, |m| m.page);
+            self.fill_menu(menu_page, None)?;
+            self.sync_connect()?;
+            if let Some(music) = &self.views.music {
+                music.refresh_text(&self.ui)?;
+            }
+            if let Some(status) = &self.views.status {
+                status.refresh_text(&self.ui)?;
+            }
+            if let Some(notice) = &mut self.views.notice {
+                notice.refresh_text(&self.ui)?;
+            }
+            if let Some(settings) = &self.settings {
+                settings.frame.set_title(tr("Skylight settings"));
+            }
         }
         if now.split_long != before.split_long {
             self.shown = None;
@@ -928,6 +986,117 @@ impl App {
         Ok(())
     }
 
+    /// Applies `config` if it differs from the current one, returning whether
+    /// anything changed.
+    pub(super) fn sync_config(&mut self, mut config: Config) -> Result<bool> {
+        let before = self.config.clone();
+        // Never allow an external settings edit to enable AI-tool hooks or
+        // silently alter command approval prompts.
+        apply_external_ai_consent(&before, &mut config);
+        if config == before {
+            return Ok(false);
+        }
+        self.config = config;
+        // First, and whatever becomes of the rest: a tool that was switched off
+        // must not keep our hook because something could not be drawn.
+        let disconnects = external_ai_disconnects(&before, &self.config);
+        for tool in (0..disconnects.len()).filter(|t| disconnects[*t]) {
+            // Nothing of ours is in a tool that still waits for an answer.
+            if self.pending.iter().any(|p| p.tool == tool) {
+                self.pending.retain(|p| p.tool != tool);
+            } else {
+                self.let_go(tool);
+            }
+        }
+        if self.config.discord_app != before.discord_app {
+            // A sign-in belongs to the app that made it.
+            if let Some(chat) = &self.chat {
+                chat.unlink();
+            }
+            (self.waiting, self.trouble) = (false, None);
+        }
+        if self.config.theme.back == Back::Picture && self.config.theme.art().is_none() {
+            self.loaded = None;
+        }
+        // This edit is not seen again, so a step that fails does not stop the others.
+        let mut done = self.follow(&before);
+        self.shades = self.config.theme.shades();
+        self.state.wide = self.config.wide;
+        self.state.quiet = self.config.hide_when_idle && self.settings.is_none();
+        self.state.no_ai = !self.config.usage;
+        self.state.ai_off_bar = !self.config.bar_ai;
+        if self.config.numbers != before.numbers {
+            if let Some(view) = &mut self.views.ai {
+                view.numbers = self.config.numbers;
+            }
+        }
+        if !self.config.replies && before.replies {
+            if let Some(view) = &mut self.views.ai {
+                view.forget_replies();
+            }
+        }
+        if !self.config.calls && before.calls {
+            done = done.and(self.voice(None));
+            done = done.and(self.call(None));
+        }
+        if self.config.notify != before.notify {
+            self.notices.allow(self.config.notify.clone());
+        }
+        if self.config.shortcuts != before.shortcuts || self.config.keys != before.keys {
+            self.set_keys();
+        }
+        if self.config.logged != before.logged {
+            ai::follow(self.config.logged);
+        }
+        if let Some(view) = self.views.ai.as_mut().filter(|_| disconnects.contains(&true)) {
+            for tool in (0..disconnects.len()).filter(|t| disconnects[*t]) {
+                done = done.and(view.disconnect(&self.ui, tool));
+            }
+            self.sync_ai();
+        }
+        if disconnects.contains(&true) {
+            done = done.and(self.sync_connect());
+        }
+        if self.config.startup != before.startup {
+            autostart::set(self.config.startup);
+        }
+        if self.config.favourite != before.favourite {
+            let seq = self.fav_sync.begin_external();
+            let _ = self.player.send(media::Command::SetFavourite(self.config.favourite.clone(), seq));
+        }
+        done.map(|()| true)
+    }
+
+    /// Takes our hook out of a tool that was switched off in the file. An edit
+    /// there may do that, but never add one. What went wrong stays on the
+    /// tool's row until it is solved.
+    pub(super) fn let_go(&mut self, tool: usize) {
+        self.disconnect_trouble[tool] = connect::set(tool, false, false).err().map(|err| {
+            let message = disconnect_error_message(tool, &err);
+            eprintln!("skylight: {message}");
+            message
+        });
+    }
+
+    pub(super) fn save_config(&mut self) {
+        match self.config.save_pending(&mut self.saved_config) {
+            Ok(Some(merged)) => {
+                self.save_trouble = None;
+                let _ = self.sync_config(merged);
+                self.saved_config = self.config.clone();
+            }
+            Ok(None) => {
+                self.save_trouble = None;
+            }
+            Err(error) => {
+                let message = save_error_message(&error);
+                eprintln!("skylight: {message}");
+                self.save_trouble = Some(message);
+                let _ = self.fill_settings(None, None);
+            }
+        }
+    }
+
     /// Gives the island the look from the settings.
     pub(super) fn dress(&mut self) -> Result<()> {
         let mut theme = self.config.theme.clone();
@@ -937,13 +1106,17 @@ impl App {
         }
         // Much is drawn only once, so a change of ink or icons starts afresh.
         if self.dressed && (theme.paper(), theme.ribbon, theme.angel) != (on_paper(), cute(), angel()) {
-            let _ = self.config.save();
+            // Saving can bring in an edit of the file and come back here, and
+            // one new start is enough.
+            self.dressed = false;
+            self.save_config();
             if let Ok(exe) = std::env::current_exe() {
                 if std::process::Command::new(exe).args([AGAIN, SHOW]).spawn().is_ok() {
                     os::quit();
                     return Ok(());
                 }
             }
+            self.dressed = true;
         }
         set_paper(theme.paper());
         set_cute(theme.ribbon);
@@ -991,7 +1164,7 @@ impl App {
                 if old != self.config.bar_icon {
                     picture::forget_icon(&old);
                 }
-                let _ = self.config.save();
+                self.save_config();
                 // Also when a file of the same name took its place.
                 self.load_icon();
                 self.refresh()?;
@@ -1018,7 +1191,7 @@ impl App {
                 theme.apply(PRESETS.iter().position(|p| p.back == Back::Picture).unwrap_or(0));
                 self.shades = theme.shades();
             }
-            let _ = self.config.save();
+            self.save_config();
         }
         // The theme may be another one by now.
         if self.config.theme.art().as_ref() == Some(&picture.art) {
@@ -1054,6 +1227,46 @@ fn recolour((h, s, v): (f32, f32, f32), what: Slide, to: f32) -> (f32, f32, f32)
         Slide::Rich => (h, to, lit),
         _ => (h, s, to * LIGHT),
     }
+}
+
+fn apply_external_ai_consent(before: &Config, incoming: &mut Config) {
+    if !before.hooked && incoming.hooked {
+        incoming.hooked = false;
+    }
+    if !before.agent && incoming.agent {
+        incoming.agent = false;
+    }
+    // Command approval prompts may only be changed explicitly in the settings window.
+    incoming.commands = before.commands;
+}
+
+fn external_ai_disconnects(before: &Config, now: &Config) -> [bool; 3] {
+    [
+        before.hooked && !now.hooked,
+        before.logged && !now.logged,
+        before.agent && !now.agent,
+    ]
+}
+
+fn save_error_message(error: &std::io::Error) -> String {
+    fill(tr("Settings were not saved: {error}"), &[("error", &error)])
+}
+
+fn disconnect_error_message(tool: usize, error: &std::io::Error) -> String {
+    fill(tr("{} was not disconnected: {error}"), &[("", &ai::name(ai::TOOLS[tool])), ("error", &error)])
+}
+
+fn ai_row_note(
+    trouble: Option<&str>,
+    disconnect_trouble: Option<&str>,
+    tool_name: &str,
+    default_note: &str,
+) -> String {
+    trouble
+        .filter(|t| t.contains(tool_name))
+        .or(disconnect_trouble)
+        .unwrap_or(default_note)
+        .to_owned()
 }
 
 #[cfg(test)]
@@ -1095,5 +1308,66 @@ mod tests {
         // Going dark and back again keeps the colour.
         let dark = recolour(c, Slide::Light, 0.0);
         assert_eq!(recolour(dark, Slide::Light, 0.5).0, c.0);
+    }
+
+    #[test]
+    fn external_ai_edits_disconnect_disabled_tools_and_never_enable_hooks() {
+        let all_off = Config { hooked: false, logged: false, agent: false, commands: true, ..Config::default() };
+        let mut incoming_on = Config { hooked: true, logged: true, agent: true, commands: false, ..Config::default() };
+        apply_external_ai_consent(&all_off, &mut incoming_on);
+        assert!(!incoming_on.hooked);
+        assert!(!incoming_on.agent);
+        assert!(incoming_on.commands);
+        assert!(incoming_on.logged);
+        assert_eq!(external_ai_disconnects(&all_off, &incoming_on), [false, false, false]);
+
+        let all_on = Config { hooked: true, logged: true, agent: true, commands: true, ..Config::default() };
+        let mut incoming_off = all_off.clone();
+        apply_external_ai_consent(&all_on, &mut incoming_off);
+        assert_eq!(external_ai_disconnects(&all_on, &incoming_off), [true, true, true]);
+        assert_eq!(
+            external_ai_disconnects(&all_on, &Config { hooked: false, logged: true, agent: true, ..all_on.clone() }),
+            [true, false, false],
+        );
+    }
+
+    #[test]
+    fn error_messages_say_what_went_wrong() {
+        let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        assert!(save_error_message(&denied).contains("denied"));
+        let msg = disconnect_error_message(0, &denied);
+        assert!(msg.contains(&ai::name(ai::TOOLS[0])));
+        assert!(msg.contains("denied"));
+    }
+
+    #[test]
+    fn disconnect_trouble_persists_through_config_refresh_for_all_tools() {
+        let err0 = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied0");
+        let err2 = std::io::Error::new(std::io::ErrorKind::InvalidData, "malformed2");
+        let name0 = ai::name(ai::TOOLS[0]);
+        let name2 = ai::name(ai::TOOLS[2]);
+
+        let mut disconnect_trouble = [
+            Some(disconnect_error_message(0, &err0)),
+            None,
+            Some(disconnect_error_message(2, &err2)),
+        ];
+
+        // Subsequent Event::Config calls fill_settings(None, None), passing trouble = None.
+        // Both tool 0 and tool 2 failures must remain visible without discarding either one.
+        let note0 = ai_row_note(None, disconnect_trouble[0].as_deref(), &name0, "Off");
+        let note2 = ai_row_note(None, disconnect_trouble[2].as_deref(), &name2, "Off");
+        assert!(note0.contains(&name0) && note0.contains("denied0"));
+        assert!(note2.contains(&name2) && note2.contains("malformed2"));
+
+        // A transient trouble for tool 0 overrides only tool 0, leaving tool 2 intact.
+        let fresh0 = format!("{name0} was not changed: busy");
+        assert_eq!(ai_row_note(Some(&fresh0), disconnect_trouble[0].as_deref(), &name0, "Off"), fresh0);
+        assert_eq!(ai_row_note(Some(&fresh0), disconnect_trouble[2].as_deref(), &name2, "Off"), note2);
+
+        // Once resolved, the row reverts to its normal note.
+        disconnect_trouble[0] = None;
+        assert_eq!(ai_row_note(None, disconnect_trouble[0].as_deref(), &name0, "Off"), "Off");
+        assert_eq!(ai_row_note(None, disconnect_trouble[2].as_deref(), &name2, "Off"), note2);
     }
 }

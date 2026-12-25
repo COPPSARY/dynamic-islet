@@ -54,7 +54,8 @@ Skylight. Its usage and replies work without that. The hooked tool's usage appea
 message in a terminal.
 
 To disconnect a tool, right-click, then "AI tools", and turn it off. That removes the entries, and
-it stays off.
+it stays off. Turning it off in `settings.txt` does the same, but turning it on there does not
+connect it: only the switch does, or **Connect** when the island asks at its next start.
 
 "Show AI usage" on the same page takes usage out of the bar.
 
