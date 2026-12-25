@@ -93,9 +93,24 @@ never covers anything.
   first, and the pet once it has closed. If you point at the card, the pet stays away, as you have seen it. Both are off
   at first.
 - It never pops up in a call, in a round of the focus timer, or over a fullscreen app.
-- Every few minutes it wakes up and plays by itself. It runs after a butterfly, kicks a ball, goes for a stroll, eats
-  a strawberry, dances, pops soap bubbles, or takes a walk with a duckling. With something else on the bar there is no
-  room to run, so it only does what it can on the spot. The naps get longer when nobody is there for a while.
+- Awake, each has a habit: the cat washes, the owl turns its face from side to side, the pig sniffs.
+- Every few minutes it wakes up and plays by itself. Each pet has two games that no other one plays, listed below.
+  With something else on the bar there is no room to run, so it only plays the first. The naps get longer when nobody
+  is there for a while.
+
+| Pet | On the spot | With room to run |
+|---|---|---|
+| Capybara | Takes a hot bath | Goes for a walk with a duckling |
+| Fox | Follows a butterfly | Jumps into a heap of leaves |
+| Owl | Turns its head all the way round | Flies to a fallen star |
+| Cat | Hunts a dot of light | Gets tangled up in wool |
+| Dog | Runs after its tail | Kicks a ball |
+| Panda | Munches bamboo | Rolls head over heels |
+| Pig | Jumps in a puddle | Sniffs out a mushroom |
+| Red panda | Tries to scare a frog | Eats a strawberry |
+| Penguin | Catches snowflakes | Slides on its belly |
+| Bear | Eats honey, with a bee about | Dances |
+| Otter | Juggles stones | Pops soap bubbles |
 
 It holds still when animations are off. While **Hide when nothing is active** is on, it goes away with the bar.
 

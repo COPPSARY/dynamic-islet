@@ -1,11 +1,12 @@
 //! The pet comes up in a card of its own: once in a while, and to say hello
 //! when it has just moved in.
 
-use super::pet::{dot, happy, Film, Play, Reel, Step};
+use super::pet::{dot, Film, Reel};
+use super::play::{Play, Step};
 use super::{left, Activity, Form, Pointer, PILL};
 use crate::i18n::tr;
 use crate::island::pet::Why;
-use crate::pets::{Air, Animal, Eye, Mouth, Paw, Pose, COLUMNS, ROWS};
+use crate::pets::{Air, Animal, Eye, Mouth, Paw, Pose, CALM, COLUMNS, HAPPY, ROWS};
 use crate::render::text::{style, Align};
 use crate::shape::Shape;
 use crate::ui::{Layer, Ui};
@@ -63,7 +64,7 @@ fn way(why: Why, times: usize) -> usize {
 
 /// What it does, and how many dots below its place it is meanwhile.
 fn comes(way: usize) -> Vec<(Step, i32)> {
-    let calm = Pose::default();
+    let calm = CALM;
     let mut all: Vec<(Step, i32)> = vec![];
     // The card opens first.
     all.push(((30, calm, vec![]), ROWS as i32));
@@ -79,8 +80,8 @@ fn comes(way: usize) -> Vec<(Step, i32)> {
     for y in [13, 8, 4, 1, -1, -1].into_iter().filter(|y| *y < from) {
         all.push(((5, jumps, vec![]), y));
     }
-    let mut p = Play::new();
-    p.add(9, Pose { tall: -1, ..happy() }, vec![]);
+    let mut p = Play::new(0, 0);
+    p.add(9, Pose { tall: -1, ..HAPPY }, vec![]);
     match way {
         0 => {
             p.wave(8);
@@ -98,8 +99,8 @@ fn comes(way: usize) -> Vec<(Step, i32)> {
                 let paws = if side < 0 { (Paw::Up, Paw::Out) } else { (Paw::Out, Paw::Up) };
                 let (x, y) = NOTES[i % 3];
                 let note = vec![Air::Note(x, y, i / 3)];
-                let sway = Pose { dx: side, left: paws.0, right: paws.1, hop: 1, wag: -side, tilt: side, ..happy() };
-                p.add(8, Pose { tall: -1, left: Paw::Out, right: Paw::Out, ..happy() }, note.clone());
+                let sway = Pose { dx: side, left: paws.0, right: paws.1, hop: 1, wag: -side, tilt: side, ..HAPPY };
+                p.add(8, Pose { tall: -1, left: Paw::Out, right: Paw::Out, ..HAPPY }, note.clone());
                 p.add(12, Pose { tall: 1, lean: side, foot: -side, ..sway }, note);
             }
         }
@@ -165,7 +166,7 @@ impl Activity for Visit {
             let mut steps = comes(self.way);
             if !ui.motion {
                 // It is just there, and waves.
-                steps = vec![((1, Pose { right: Paw::Up, mouth: Mouth::Open, ..happy() }, vec![]), 0)];
+                steps = vec![((1, Pose { right: Paw::Up, mouth: Mouth::Open, ..HAPPY }, vec![]), 0)];
             }
             self.reel.load(ui, &film(self.animal, &steps), false)?;
         }

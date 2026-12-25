@@ -20,6 +20,7 @@ pub mod music;
 pub mod notice;
 pub mod parts;
 pub mod pet;
+pub mod play;
 pub mod plugin;
 pub mod run;
 pub mod status;

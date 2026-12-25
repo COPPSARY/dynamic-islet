@@ -73,13 +73,13 @@ impl Animal {
 
     /// How it looks when nothing happens.
     pub fn portrait(self) -> Drawing {
-        self.draw(&Pose::default(), &[])
+        self.draw(&CALM, &[])
     }
 
     /// The first column of it and the one after its last, near the ground, when
     /// it goes left, -1, or right, 1.
     pub fn span(self, way: i32) -> (i32, i32) {
-        let drawing = self.draw(&Pose { turned: way, ..Pose::default() }, &[]);
+        let drawing = self.draw(&Pose { turned: way, ..CALM }, &[]);
         let low = drawing.0.chunks(COLUMNS).skip(ROWS / 2);
         let all: Vec<i32> = low.flat_map(|row| (0..COLUMNS).filter(|x| row[*x].is_some())).map(|x| x as i32).collect();
         (all.iter().copied().min().unwrap_or(0), all.iter().copied().max().unwrap_or(0) + 1)
@@ -112,6 +112,7 @@ impl Animal {
         if pose.turned == -way {
             g.mirror();
         }
+        (0..pose.roll.rem_euclid(4)).for_each(|_| g.roll());
         for a in air {
             a.draw(&mut g, side);
         }
@@ -127,6 +128,8 @@ pub enum Eye {
     Half,
     Shut,
     Happy,
+    /// Pressed together, as it is dizzy or cold.
+    Tight,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -148,6 +151,20 @@ pub enum Paw {
     /// Up, and further out where no tail is in the way.
     Wave,
     Cheek,
+}
+
+/// What it has got on its head or face.
+#[derive(Clone, Copy, PartialEq)]
+pub enum On {
+    Nothing,
+    /// So many splashes.
+    Mud(usize),
+    /// So deep.
+    Snow(i32),
+    Honey,
+    Leaf,
+    /// It is tangled up in it.
+    Wool,
 }
 
 /// How a pet holds itself. What only some of them have, such as the capybara's
@@ -186,6 +203,14 @@ pub struct Pose {
     pub lying: bool,
     /// Lying, its back goes up and down.
     pub breath: i32,
+    /// Its face turned aside by so many dots. From nine on it is seen from
+    /// behind.
+    pub face: i32,
+    /// Quarter turns, head over heels.
+    pub roll: i32,
+    /// Wings up, 1, level, 2, or down, 3.
+    pub wings: usize,
+    pub on: On,
     /// The orange: how far above the head, to its side, leaning which way, and
     /// where it is while it falls.
     pub hop: i32,
@@ -210,11 +235,31 @@ pub enum Thing {
     Bubble(usize),
     /// Goes left, -1, or right, 1, and which foot is in front.
     Duckling(i32, bool),
+    /// A heap of leaves, how high, and the row of one that still falls.
+    Leaves(usize, Option<i32>),
+    /// Whether it twinkles.
+    Star(bool),
+    /// A dot of light on the floor.
+    Light,
+    /// How far a ball of wool has rolled, and on which side its end lies.
+    Wool(i32, i32),
+    /// How many rows of it are out of the ground.
+    Mushroom(usize),
+    Frog(Frog),
+    /// Whether its wings are up.
+    Bee(bool),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Frog {
+    Sits,
+    Croaks,
+    Jumps,
 }
 
 impl Thing {
     /// Dots to each side that it needs at most.
-    pub const SIZE: usize = 8;
+    pub const SIZE: usize = 16;
 
     /// In the top left corner of a drawing.
     pub fn draw(self) -> Drawing {
@@ -243,18 +288,69 @@ impl Thing {
             &["...yyy..", "...ykyoo", "y..yyy..", "yyyyyyy.", ".yYYyyy.", "..yyyy..", "..o..o.."],
             &["...yyy..", "...ykyoo", "y..yyy..", "yyyyyyy.", ".yYYyyy.", "..yyyy..", "...oo..."],
         ];
+        // Each lies on the lowest row.
+        const LEAVES: [Part; 5] = [
+            &[],
+            &["....aarr...."],
+            &["....yarr....", "..raayanra.."],
+            &["....yarr....", "..raayanra..", ".arynaraaya."],
+            &[".....ry.....", "...yarrana..", "..raayanrar.", ".aryanaraayr", "rayraanryara"],
+        ];
+        const STAR: [Part; 2] = [
+            &["...y...", "...y...", "yyywyyy", ".ywwwy.", "..yyy..", ".yy.yy.", ".y...y."],
+            &["y..y..y", "...y...", ".yywyy.", "yywwwyy", "..yyy..", ".yy.yy.", "y.....y"],
+        ];
+        const LIGHT: Part = &[".r.", "rwr", ".r."];
+        const WOOL: [Part; 2] = [
+            &[".pPpp.", "pPppPp", "PppPpp", "ppPppP", "pPppPp", ".ppPp."],
+            &[".ppPp.", "PppPpp", "pPppPp", "ppPppP", "PppPpp", ".pPpp."],
+        ];
+        const MUSHROOM: Part = &["..mmmm..", ".mmwmmm.", "mwmmmmwm", "mmmmwmmm", "..nnnn..", "..nnnn.."];
+        const FROG: [Part; 3] = [
+            &["ww...ww", "wkgggkw", "ggggggg", "GqqqqqG", ".ggggg.", "gg...gg"],
+            &["ww...ww", "wkgggkw", "ggggggg", "GqqqqqG", "gwwwwwg", "ggwwwgg"],
+            &["ww...ww", "wkgggkw", "ggggggg", "GqqqqqG", "ggggggg", "g.....g", "g.....g"],
+        ];
+        const BEE: [Part; 2] = [&[".....", "www..", ".ww..", "yKyKy", ".KyK."], &["w.w..", ".ww..", ".ww..", "yKyKy", ".KyK."]];
         const INKS: &[(char, Ink)] = &[
             ('b', 0x7cc4ff), ('B', 0xffe27a), ('r', 0xff5964), ('w', 0xfff6e4), ('g', 0x6ccf6a), ('s', 0xffe08a),
-            ('o', 0xa9dcff), ('y', 0xffd84d), ('Y', 0xf0ad2e), ('k', DARK),
+            ('o', 0xa9dcff), ('y', 0xffd84d), ('Y', 0xf0ad2e), ('k', DARK), ('a', 0xf5973f), ('n', 0xb9703c), ('p', 0xff8fb3),
+            ('P', 0xd65c8a), ('m', 0xe0935a), ('G', 0xff9fb0), ('q', 0x3f8a48), ('K', 0x7a5230),
         ];
+        let mut all = Drawing::EMPTY;
+        let mut set = |x: i32, y: i32, ink: Ink| {
+            if (0..Self::SIZE as i32).contains(&x) && (0..Self::SIZE as i32).contains(&y) {
+                all.0[y as usize * COLUMNS + x as usize] = Some(ink);
+            }
+        };
+        // What is more than one part.
+        match self {
+            Self::Leaves(_, Some(y)) => {
+                let x = 4 + [0, 1, 2, 1][y as usize / 2 % 4];
+                LEAF.each(|(i, j), ink| set(x + i, y + j, ink));
+            }
+            Self::Wool(_, side) => (0..5).for_each(|i| set(if side < 0 { i } else { 11 + i }, 6 - (i % 4 == 1) as i32, 0xd65c8a)),
+            _ => {}
+        }
+        let (dx, dy) = match self {
+            Self::Leaves(high, _) => (0, Self::SIZE - LEAVES[high].len()),
+            Self::Wool(..) => (5, 1),
+            _ => (0, 0),
+        };
         let part = match self {
             Self::Butterfly(open) => BUTTERFLY[open as usize],
             Self::Ball(turn) => BALL[turn.rem_euclid(4) as usize],
             Self::Berry(eaten) => BERRY[eaten],
             Self::Bubble(n) => BUBBLE[n],
             Self::Duckling(_, foot) => DUCKLING[foot as usize],
+            Self::Leaves(high, _) => LEAVES[high],
+            Self::Star(twinkles) => STAR[twinkles as usize],
+            Self::Light => LIGHT,
+            Self::Wool(turn, _) => WOOL[turn.rem_euclid(2) as usize],
+            Self::Mushroom(out) => &MUSHROOM[..out],
+            Self::Frog(frog) => FROG[frog as usize],
+            Self::Bee(up) => BEE[up as usize],
         };
-        let mut all = Drawing::EMPTY;
         for (j, row) in part.iter().enumerate() {
             for (i, letter) in row.chars().enumerate().filter(|l| l.1 != '.') {
                 let x = if matches!(self, Self::Duckling(-1, _)) { row.len() - 1 - i } else { i };
@@ -262,24 +358,51 @@ impl Thing {
                 let ink = match (self, letter) {
                     (Self::Butterfly(_), 'k') => 0xf3ecff,
                     (Self::Duckling(..), 'o') => 0xff9a3c,
+                    (Self::Light, 'w') => 0xffc9cd,
                     _ => ink(INKS, letter),
                 };
-                all.0[j * COLUMNS + x] = Some(ink);
+                set((dx + x) as i32, (dy + j) as i32, ink);
             }
         }
         all
     }
 }
 
-impl Default for Pose {
-    fn default() -> Self {
-        Self {
-            eye: Eye::Open, mouth: Mouth::Smile, left: Paw::Down, right: Paw::Down, dx: 0, dy: 0, tall: 0, up: 0, at: 0, turned: 0, look: 0,
-            ears: 0, twitch: 0, lean: 0, wag: 0, foot: 0, blush: false, sad: false, lying: false, breath: 0, hop: 0, aside: 0,
-            tilt: 0, falls: None, with: None,
+/// Nothing happens.
+pub const CALM: Pose = Pose {
+    eye: Eye::Open, mouth: Mouth::Smile, left: Paw::Down, right: Paw::Down, dx: 0, dy: 0, tall: 0, up: 0, at: 0, turned: 0, look: 0,
+    ears: 0, twitch: 0, lean: 0, wag: 0, foot: 0, blush: false, sad: false, lying: false, breath: 0, face: 0, roll: 0, wings: 0,
+    on: On::Nothing, hop: 0, aside: 0, tilt: 0, falls: None, with: None,
+};
+pub const HAPPY: Pose = Pose { eye: Eye::Happy, ..CALM };
+
+/// Something that is drawn with the pet.
+pub struct Item(Part, &'static [(char, Ink)]);
+
+impl Item {
+    fn each(&self, mut put: impl FnMut((i32, i32), Ink)) {
+        for (j, row) in self.0.iter().enumerate() {
+            row.chars().enumerate().filter(|l| l.1 != '.').for_each(|(i, l)| put((i as i32, j as i32), ink(self.1, l)));
         }
     }
 }
+
+const FALLEN: [Ink; 4] = [0xf5973f, 0xff5964, 0xffd84d, 0xb9703c];
+pub const LEAF: Item = Item(&[".aa", "aar", "ra."], &[('a', 0xf5973f), ('r', 0xe0603c)]);
+/// Full of hot water.
+pub const TUB: Item = Item(
+    &[
+        ".~~w~~~~~~~~~~~w~~~.", "tttttttttttttttttttt", ".ppPpppPpppPpppPppp.", ".bbbbbbbbbbbbbbbbbb.", ".ppPpppPpppPpppPppp.",
+        ".ppPpppPpppPpppPppp.", "..pPpppPpppPpppPpp..",
+    ],
+    &[('~', 0x8fd4ff), ('w', WHITE), ('t', 0xf0c48c), ('p', 0xcf955c), ('P', 0xa9713f), ('b', 0x97a3bd)],
+);
+pub const PUDDLE: Item = Item(&["..mmmmmmMMMmmmmmm...", "mmMMMmmmmmmmmMMmmmm."], &[('m', 0x99694a), ('M', 0xbd8a64)]);
+/// The otter juggles with it.
+pub const STONE: Item = Item(&["ab", "bb"], &[('a', 0xd5deee), ('b', 0x9fb0cc)]);
+pub const HONEY: Item = Item(
+    &[".lyyyyyyl.", "lqyyqyyqql", "lqqyqqyqql", "lqqqqqqqql", ".lqqqqqql."], &[('l', LINE), ('y', 0xffcf4a), ('q', 0xe58a50)],
+);
 
 /// Where a pet leaves room beside it.
 #[derive(Clone, Copy, PartialEq)]
@@ -307,6 +430,31 @@ pub enum Air {
     Splash,
     Sigh(i32),
     Confetti(i32),
+    /// Before the pet, and where.
+    Front(&'static Item, i32, i32),
+    /// Small and light, above hot water: place and which of two.
+    Steam(i32, i32, i32),
+    /// Blown under water: how far up.
+    Bubbles(i32),
+    /// Thrown up to both sides, and how long ago.
+    Spray(i32, Stuff),
+    Flakes(i32),
+    /// From its mouth to the right: where it begins, and how much is left.
+    Bamboo(i32, i32),
+    /// Three stones in turn.
+    Juggle(i32),
+    /// Snow behind who slides left, -1, or right, 1.
+    Dust(i32, i32),
+    /// Stars round its head.
+    Dizzy(i32),
+}
+
+#[derive(Clone, Copy)]
+pub enum Stuff {
+    Water,
+    Mud,
+    Leaves,
+    Snow,
 }
 
 impl Air {
@@ -343,6 +491,82 @@ impl Air {
             }
             Self::Splash => g.over.extend([((eye.0 - 1, GROUND), 0xa9d6ff), ((eye.0 + 1, GROUND), 0xa9d6ff)]),
             Self::Sigh(y) => g.fly((17, y), &[".d", "dd"], &[('d', 0xcfd6e4)]),
+            Self::Front(item, x, y) => item.each(|(i, j), ink| g.over.push(((x + i, y + j), ink))),
+            Self::Steam(x, y, n) => g.fly((x, y), [&[".s", "s.", ".s"], &["s.", ".s", "s."]][n as usize % 2], &[('s', 0xd5deee)]),
+            Self::Bubbles(n) => {
+                for (i, x) in [16, 18, 17].into_iter().enumerate() {
+                    let up = (n + 2 * i as i32) % 6;
+                    g.over.push(((x + (up / 2) % 2, 10 - up), 0xcdeeff));
+                }
+            }
+            Self::Spray(n, stuff) => {
+                let inks: &[Ink] = match stuff {
+                    Stuff::Water => &[0x8fd4ff, 0xcdeeff],
+                    Stuff::Mud => &[0x99694a, 0xbd8a64],
+                    Stuff::Leaves => &FALLEN,
+                    Stuff::Snow => &[WHITE, 0xcfe4ff],
+                };
+                for i in 0..14 {
+                    // Those that go furthest to the side do not go up as far.
+                    let (far, t) = (i / 2, n + 1);
+                    let out = 4 + (2 + 2 * far) * t / 5;
+                    let x = if i % 2 == 0 { 9 - out } else { 10 + out };
+                    let y = 14 - (19 - 2 * far) * t / 5 + t * t / 2;
+                    // Never before a face.
+                    for y in (y - 1..=y).filter(|y| *y <= GROUND && (*y < 5 || !(4..=15).contains(&x))) {
+                        g.over.push(((x, y), inks[far as usize % inks.len()]));
+                    }
+                }
+            }
+            Self::Flakes(n) => {
+                for i in 0..16 {
+                    let (x, y) = ((i * 7 + 2 + (n + i) / 3 % 2) % 20, (i * 11 + n) % 20 - 1);
+                    g.behind.push(((x, y), if i % 3 == 0 { WHITE } else { 0xbcd8ff }));
+                }
+            }
+            Self::Bamboo(from, left) => {
+                for i in 0..left {
+                    // What is eaten first is what is nearest.
+                    let knot = (left - i) % 4 == 0;
+                    let inks = if knot { [0x4f9a45, 0x3f8238] } else { [0x9be07a, 0x6fbf5a] };
+                    g.over.extend([((from + i, 12), LINE), ((from + i, 13), inks[0]), ((from + i, 14), inks[1]), ((from + i, 15), LINE)]);
+                }
+                let end = from + left;
+                for (x, y) in [(0, 13), (0, 12), (1, 11), (1, 12), (2, 10), (2, 11), (1, 14), (2, 15), (1, 15), (3, 10)] {
+                    g.over.push(((end + x, y), 0x7ed068));
+                }
+            }
+            Self::Juggle(n) => {
+                const WAY: [(i32, i32); 12] = [
+                    (0, 8), (0, 5), (1, 3), (3, 1), (5, 0), (8, 0), (11, 1), (13, 3), (14, 5), (14, 8), (10, 14), (4, 14),
+                ];
+                for (i, ink) in [0xffa9a0, 0xb7c6de, 0xffd98a].into_iter().enumerate() {
+                    let (x, y) = WAY[(n as usize + 4 * i) % 12];
+                    let light = shaded(ink, 0.3);
+                    g.over.extend([((x, y), ink), ((x + 1, y), ink), ((x, y + 1), ink), ((x + 1, y + 1), light)]);
+                }
+            }
+            Self::Dust(way, n) => {
+                for i in 0..5 {
+                    let back = (i * 2 + n) % 6;
+                    let x = if way > 0 { 3 - back } else { 16 + back };
+                    g.over.push(((x, GROUND - (i + n) % 3 - back / 3), if i % 2 == 0 { WHITE } else { 0xbcd8ff }));
+                }
+            }
+            Self::Dizzy(n) => {
+                const ROUND: [(i32, i32, usize); 8] =
+                    [(2, 3, 1), (4, 1, 0), (7, 0, 0), (10, 0, 0), (13, 1, 0), (15, 3, 1), (11, 4, 1), (6, 4, 1)];
+                for i in 0..3 {
+                    let (x, y, size) = ROUND[(n + i * 8 / 3) as usize % 8];
+                    let by = if side == Side::Middle { 1 } else { -1 };
+                    SPARKS[size].iter().enumerate().for_each(|(j, row)| {
+                        for (i, letter) in row.chars().enumerate().filter(|l| l.1 != '.') {
+                            let ink = if letter == 'w' { 0xfff6cf } else { 0xffc933 };
+                            g.over.push(((x + by + i as i32 - size as i32, y + j as i32 - size as i32), ink));
+                        }
+                    });
+                }
+            }
             Self::Confetti(n) => {
                 for i in 0..9 {
                     let (x, y) = ((i * 7 + 3) % 20, (i * 5 + n * 2) % 22 - 3);
@@ -380,6 +604,12 @@ impl Drawing {
         Ok(())
     }
 
+    /// Where its dots are.
+    #[cfg(test)]
+    pub fn dots(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        (0..COLUMNS * ROWS).filter(|i| self.0[*i].is_some()).map(|i| ((i % COLUMNS) as i32, (i / COLUMNS) as i32))
+    }
+
     /// Every dot as its colour, or as a dash where there is none.
     #[cfg(all(test, target_os = "linux"))]
     pub fn letters(&self) -> Vec<String> {
@@ -394,6 +624,8 @@ const HIGH: usize = ROWS + 2 * AROUND as usize;
 struct Grid {
     inks: &'static [(char, Ink)],
     dots: [Option<Ink>; WIDE * HIGH],
+    /// Single dots go only into these columns.
+    only: std::ops::RangeInclusive<i32>,
     behind: Vec<((i32, i32), Ink)>,
     over: Vec<((i32, i32), Ink)>,
 }
@@ -424,7 +656,7 @@ type Put = ((i32, i32), Part, bool);
 
 impl Grid {
     fn new(inks: &'static [(char, Ink)]) -> Self {
-        Self { inks, dots: [None; WIDE * HIGH], behind: vec![], over: vec![] }
+        Self { inks, dots: [None; WIDE * HIGH], only: -AROUND..=WIDE as i32, behind: vec![], over: vec![] }
     }
 
     fn at(&self, at: (i32, i32)) -> Option<Ink> {
@@ -432,7 +664,7 @@ impl Grid {
     }
 
     fn dot(&mut self, at: (i32, i32), ink: Ink) {
-        if let Some(i) = place(at) {
+        if let Some(i) = place(at).filter(|_| self.only.contains(&at.0)) {
             self.dots[i] = Some(ink);
         }
     }
@@ -487,6 +719,16 @@ impl Grid {
     /// Turns it to the other side.
     fn mirror(&mut self) {
         self.dots.chunks_mut(WIDE).for_each(<[_]>::reverse);
+    }
+
+    /// A quarter turn to the right, round the middle of a pet just off the
+    /// ground.
+    fn roll(&mut self) {
+        let old = self.dots;
+        for (i, to) in self.dots.iter_mut().enumerate() {
+            let (x, y) = ((i % WIDE) as i32 - AROUND, (i / WIDE) as i32 - AROUND);
+            *to = place((y, 19 - x)).and_then(|i| old[i]);
+        }
     }
 
     fn done(self) -> Drawing {
@@ -545,6 +787,12 @@ struct Look {
 
 const SHELL: Part = &[".ss.", "sSss", "ssSs"];
 const FEET: Part = &["ddd", "ddd"];
+/// The right one up, level and down.
+const WINGS: [Part; 3] = [
+    &["...dd", "..ddd", "..ddd", ".dddd", ".ddsd", "dddsd", "ddss.", "dd..."],
+    &["..dddd", "dddddd", "ddssds", ".ddsd."],
+    &["ddd...", "dddd..", ".ddsd.", "..dsdd", "...sd."],
+];
 const ARMS: [Part; 3] = [&["cc"], &["cc", "cc"], &["cc", "cc", "cc"]];
 const DARK_ARMS: [Part; 3] = [&["dd"], &["dd", "dd"], &["dd", "dd", "dd"]];
 const BACK: [Part; 3] = [&["..ccccc.."], &[".ccccccc."], &["ccccccccc"]];
@@ -739,6 +987,11 @@ fn stand(look: &Look, pose: &Pose) -> Grid {
             g.dot(at, shaded(ink, 0.16));
         }
     }
+    if let Some(wing) = pose.wings.checked_sub(1) {
+        let (out, up) = [(11, 9), (10, 4), (10, 2)][wing];
+        let part = WINGS[wing];
+        g.parts(&[((x + out, base - up), part, false), ((x + 12 - out - part[0].len() as i32, base - up), part, true)], true);
+    }
     let paws = [(pose.left, true), (pose.right, false)];
     for (_, left) in paws.into_iter().filter(|p| p.0 == Paw::Out) {
         let arm = look.arm[(tall > 1) as usize];
@@ -800,10 +1053,30 @@ fn head(g: &mut Grid, look: &Look, (x, y): (i32, i32), pose: &Pose, line: bool) 
             all.push(((x + 6 + pose.lean - (pose.twitch != 0) as i32, y - 2), &["c"], false));
         }
     }
+    let behind = pose.face.abs() > 8;
     for (j, row) in look.face.into_iter().enumerate() {
+        let row = if pose.face == 0 { row } else { [TOP, FULL][(j % 7 > 0) as usize] };
         all.push(((x + if j < 2 { pose.lean } else { 0 }, y + j as i32), row, false));
     }
     g.parts(&all, line);
+    if behind {
+        // Rows of feathers, which do not look like a face.
+        for (row, from) in [(1, 2), (3, 0), (5, 2)] {
+            (from..12).step_by(4).for_each(|i| g.dots(&[(x + i, y + row), (x + i + 1, y + row)], ink(look.inks, 'd')));
+        }
+        return;
+    }
+    if pose.face != 0 {
+        // What is left of its face on this side.
+        g.only = x..=x + 11;
+        for (j, row) in look.face.into_iter().enumerate().skip(1).take(6) {
+            for (i, letter) in row[0].chars().enumerate() {
+                g.dot((x + i as i32 + pose.face, y + j as i32), ink(look.inks, letter));
+            }
+        }
+    }
+    let ahead = x;
+    let x = x + pose.face;
     if let Some(ear) = look.side {
         for (side, x) in [(-1, x - 1), (1, x + 11)] {
             let y = y + 1 + pose.ears.min(1) - twitches(side) as i32;
@@ -813,8 +1086,8 @@ fn head(g: &mut Grid, look: &Look, (x, y): (i32, i32), pose: &Pose, line: bool) 
 
     let beak = matches!(look.nose, Nose::Beak | Nose::Bill);
     let shine = if beak { 0xa3abd0 } else { WHITE };
-    for x in [x + 2, x + 8] {
-        eye(g, (x, y + 3), pose, shine, look.lid.unwrap_or(DARK));
+    for (x, left) in [(x + 2, true), (x + 8, false)] {
+        eye(g, (x, y + 3), pose, shine, look.lid.unwrap_or(DARK), left);
     }
     let row = y + 6;
     if pose.blush {
@@ -867,14 +1140,46 @@ fn head(g: &mut Grid, look: &Look, (x, y): (i32, i32), pose: &Pose, line: bool) 
             }
         }
     }
+    g.only = -AROUND..=WIDE as i32;
+    wear(g, (ahead, y), pose.on);
+}
+
+/// What it has on. The corner is that of its face.
+fn wear(g: &mut Grid, (x, y): (i32, i32), on: On) {
+    let mut put = |all: &[(i32, i32)], ink| all.iter().for_each(|(i, j)| g.dot((x + i, y + j), ink));
+    match on {
+        On::Nothing => {}
+        On::Mud(n) => {
+            const SPLASHES: [&[(i32, i32)]; 4] = [
+                &[(9, 1), (10, 1), (9, 2), (10, 2), (11, 2)], &[(1, 1), (2, 1), (1, 2)], &[(4, 0), (5, 0), (5, 1), (6, 1)],
+                &[(3, 8), (4, 8), (8, 9), (3, 9), (0, 5)],
+            ];
+            SPLASHES[..n.min(4)].iter().for_each(|splash| put(splash, 0x99694a));
+        }
+        On::Snow(deep) => {
+            for j in 0..deep {
+                let (from, to) = [(3, 8), (2, 9), (4, 7), (5, 6)][j as usize % 4];
+                (from..=to).for_each(|i| put(&[(i, [0, 0, -1, -2][j as usize % 4])], if (i + j) % 4 == 0 { 0xcfe4ff } else { WHITE }));
+            }
+        }
+        On::Honey => put(&[(3, 6), (3, 7), (4, 7), (7, 7), (8, 7), (8, 6), (7, 8)], 0xffcf4a),
+        On::Leaf => LEAF.each(|(i, j), ink| put(&[(5 + i, j - 3)], ink)),
+        On::Wool => {
+            put(&[(0, 2), (1, 1), (2, 1), (3, 1), (4, 0), (5, 0), (6, 0), (7, 0), (8, 1), (9, 1), (10, 1), (11, 2)], 0xff8fb3);
+            put(&[(1, 7), (2, 8), (3, 8), (4, 9), (5, 9), (6, 8), (7, 8), (8, 8), (9, 9), (2, 10), (3, 9), (8, 10), (7, 10)], 0xff8fb3);
+            put(&[(4, -1), (5, -2), (6, -2), (7, -1)], 0xd65c8a);
+        }
+    }
 }
 
 /// Two dots wide and three high. Shut, it reaches a dot further on both sides.
-fn eye(g: &mut Grid, (x, y): (i32, i32), pose: &Pose, shine: Ink, lid: Ink) {
+fn eye(g: &mut Grid, (x, y): (i32, i32), pose: &Pose, shine: Ink, lid: Ink, left: bool) {
     let at = x + pose.look;
     let from = match pose.eye {
         Eye::Happy => return g.dots(&[(x - 1, y + 1), (x, y), (x + 1, y), (x + 2, y + 1)], lid),
         Eye::Shut => return g.dots(&[(x - 1, y), (x, y + 1), (x + 1, y + 1), (x + 2, y)], lid),
+        Eye::Tight if left => return g.dots(&[(x, y), (x + 1, y + 1), (x + 2, y + 1), (x, y + 2)], lid),
+        Eye::Tight => return g.dots(&[(x + 1, y), (x, y + 1), (x - 1, y + 1), (x + 1, y + 2)], lid),
         Eye::Half => 1,
         Eye::Open | Eye::Shiny | Eye::Wet => 0,
     };
@@ -958,7 +1263,7 @@ fn profile(g: &mut Grid, (x, y): (i32, i32), pose: &Pose, ears: i32) {
     g.dots(&[(x + 3, y), (x + 4, y)], ink(BROWN, 'w'));
     // Shut, its eye is lower than that of the others.
     let low = matches!(pose.eye, Eye::Shut | Eye::Happy) as i32;
-    eye(g, (x + 4, y + 2 + low), pose, WHITE, DARK);
+    eye(g, (x + 4, y + 2 + low), pose, WHITE, DARK, false);
     if pose.blush {
         g.dots(&[(x + 1, y + 5), (x + 2, y + 5), (x + 3, y + 5), (x + 1, y + 6), (x + 2, y + 6), (x + 3, y + 6)], BLUSH);
     } else {

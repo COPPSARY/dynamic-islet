@@ -4,9 +4,10 @@
 //! nothing moves. On a Mac the compositor is this process, which draws again
 //! only when the drawing changes.
 
+use super::play::{habit, play, Step};
 use super::PILL;
 use crate::island::pet::{Act, Mood};
-use crate::pets::{Air, Animal, Drawing, Eye, Mouth, Paw, Pose, Thing, COLUMNS, ROWS};
+use crate::pets::{Air, Animal, Drawing, Eye, Mouth, Paw, Pose, Thing, CALM, COLUMNS, HAPPY, ROWS};
 use crate::shape::Shape;
 use crate::ui::{ms, Canvas, Ui};
 use std::time::Instant;
@@ -49,364 +50,21 @@ pub fn dot(scale: f32) -> f32 {
     (DOT * scale).floor().max(1.0)
 }
 
-/// How long a pose shows, in hundredths of a second, and what is in the air.
-pub type Step = (u32, Pose, Vec<Air>);
-
-/// What it does by itself, step by step, and where it has got to.
-pub struct Play {
-    pub steps: Vec<Step>,
-    at: i32,
-    /// It can go so many dots to each side of its place.
-    reach: i32,
-}
-
-pub fn happy() -> Pose {
-    Pose { eye: Eye::Happy, ..Pose::default() }
-}
-
-/// Something it plays with, and where.
-pub type With = Option<(Thing, (i32, i32))>;
-
-impl Play {
-    /// Something it does in its place.
-    pub fn new() -> Self {
-        Self { steps: vec![], at: 0, reach: 0 }
-    }
-
-    pub fn add(&mut self, time: u32, pose: Pose, air: Vec<Air>) {
-        self.steps.push((time, Pose { at: self.at, ..pose }, air));
-    }
-
-    /// Walks or runs there, as far as it can. `with` says at each step where
-    /// what it plays with is, from where the pet is.
-    fn go(&mut self, to: i32, fast: bool, mut with: impl FnMut(i32) -> With) {
-        let to = to.clamp(-self.reach, self.reach);
-        for step in 0.. {
-            let way = (to - self.at).signum();
-            if way == 0 {
-                break;
-            }
-            self.at += if fast { way * (to - self.at).abs().min(2) } else { way };
-            let (foot, down) = ([-1, 0, 1, 0][step % 4], step as i32 % 2);
-            let walk = Pose { turned: way, foot, wag: down, tilt: 1 - down, with: with(self.at), ..Pose::default() };
-            if fast {
-                self.add(7, Pose { eye: Eye::Shiny, mouth: Mouth::Open, up: down, hop: down, ..walk }, vec![]);
-            } else {
-                self.add(9, Pose { dy: down, ..walk }, vec![]);
-            }
-        }
-    }
-
-    /// Hops on the spot, as it has seen something.
-    pub fn hop(&mut self, look: i32, with: With) {
-        let sees = Pose { eye: Eye::Shiny, look, with, ..Pose::default() };
-        self.add(10, Pose { tall: -1, mouth: Mouth::Small, ..sees }, vec![]);
-        for up in [1, 2, 1] {
-            self.add(7, Pose { up, hop: 1, mouth: Mouth::Open, left: Paw::Up, right: Paw::Up, ..sees }, vec![]);
-        }
-        self.add(9, Pose { tall: -1, ..sees }, vec![]);
-    }
-
-    /// Waves with both paws, one after the other.
-    pub fn wave(&mut self, times: i32) {
-        for i in 0..times {
-            let paws = if i % 2 == 0 { (Paw::Up, Paw::Wave) } else { (Paw::Wave, Paw::Up) };
-            let wag = 1 - i % 2;
-            self.add(11, Pose { left: paws.0, right: paws.1, wag, mouth: Mouth::Open, ..happy() }, vec![]);
-        }
-    }
-
-    /// Hearts go up while it is happy with what it has.
-    pub fn love(&mut self, turned: i32, times: i32, with: impl Fn(i32) -> With) {
-        for i in 0..times {
-            let heart = vec![Air::Heart(turned == 0, 0, (6 - 2 * i).max(0), (i as usize).min(2))];
-            self.add(14, Pose { turned, blush: true, wag: i % 2, tilt: i % 2, with: with(i), ..happy() }, heart);
-        }
-    }
-}
-
-/// From one end to the other in `t` from 0 to 1, steeply up and down a hill
-/// this high, so that it does not pass before the face of who kicked it.
-fn throw((from, to): (i32, i32), (ground, high): (i32, i32), t: f32) -> (i32, i32) {
-    let across = from as f32 + (to - from) as f32 * t;
-    (across.round() as i32, ground - (high as f32 * (1.0 - (2.0 * t - 1.0).powi(4))).round() as i32)
-}
-
-/// How high above the ground something is that falls and bounces.
-const FALL: [i32; 12] = [18, 15, 11, 6, 0, 4, 6, 4, 0, 2, 1, 0];
-
-/// What it does by itself, from where it is. It can go `reach` dots to each
-/// side of its place, and stays where it ends.
-fn play(animal: Animal, act: Act, from: i32, reach: i32) -> Vec<Step> {
-    use Air::*;
-    let calm = Pose::default();
-    let happy = happy();
-    let mut p = Play { steps: vec![], at: from, reach };
-    // It wakes up and stretches.
-    p.add(20, Pose { eye: Eye::Half, mouth: Mouth::Small, dy: 1, ..calm }, vec![]);
-    p.add(34, Pose { eye: Eye::Shut, mouth: Mouth::Open, tall: 1, left: Paw::Up, right: Paw::Up, ..calm }, vec![]);
-    p.add(16, Pose { eye: Eye::Shiny, tall: -1, ..calm }, vec![]);
-    let (left, right) = (animal.span(-1), animal.span(1));
-    match act {
-        Act::Butterfly => {
-            // How far left and right it flies, and how it flutters.
-            let (lo, hi) = (2 - reach, 11 + reach);
-            let mut beat = 0;
-            let mut fly = |x: i32, y: i32| {
-                beat += 1;
-                Some((Thing::Butterfly(beat % 2 == 0), (x, y + [0, -1, -1, 0, 1, 1][beat % 6])))
-            };
-            // It comes floating in from above, and the pet sees it.
-            for i in 0..12 {
-                let with = fly(hi - [0, 1, 2, 2, 1, 0][i as usize % 6], (i - 6).min(3));
-                let sees = if i > 4 { Pose { eye: Eye::Shiny, look: 1, twitch: (i == 6) as i32, ..calm } } else { calm };
-                p.add(10, Pose { with, ..sees }, vec![]);
-            }
-            let with = fly(hi, 2);
-            p.hop(1, with);
-            // There, and it flies away over the pet, to the other end.
-            p.go(hi + 2 - right.1, true, |_| fly(hi, 3));
-            let jump = Pose { turned: 1, mouth: Mouth::Open, left: Paw::Up, right: Paw::Up, hop: 1, ..calm };
-            for (time, up, x, y) in [(9, 0, 0, 2), (8, 1, 1, 1), (10, 2, 3, 0), (8, 1, 5, 0)] {
-                p.add(time, Pose { up, tall: -((up == 0) as i32), with: fly(hi - x, y), ..jump }, vec![]);
-            }
-            let mut x = hi - 5;
-            for _ in 0..4 {
-                x = (x - 2).max(lo);
-                p.add(8, Pose { eye: Eye::Shiny, look: -1, with: fly(x, 1), ..calm }, vec![]);
-            }
-            p.go(lo + 5 - left.0, true, |_| {
-                x = (x - 3).max(lo);
-                fly(x, 2)
-            });
-            while x > lo {
-                x = (x - 2).max(lo);
-                p.add(8, Pose { eye: Eye::Shiny, look: -1, with: fly(x, 2), ..calm }, vec![]);
-            }
-            for (time, up, y) in [(9, 0, 2), (8, 1, 0), (10, 2, -3), (8, 1, -6)] {
-                p.add(time, Pose { up, turned: -1, tall: -((up == 0) as i32), with: fly(lo, y), ..jump }, vec![]);
-            }
-            // Where did it go?
-            for look in [1, -1] {
-                p.add(28, Pose { look, mouth: Mouth::Small, ..calm }, vec![]);
-            }
-            // It sits down on the pet, which holds its breath.
-            let top = (p.at + animal.top().0, animal.top().1);
-            for i in 0..6 {
-                let with = Some((Thing::Butterfly(i % 2 == 0), (top.0 + [3, 2, 1, 1, 0, 0][i as usize], top.1 - 5 + i)));
-                p.add(10, Pose { eye: Eye::Shiny, mouth: Mouth::Small, with, ..calm }, vec![]);
-            }
-            for i in 0..9 {
-                let with = Some((Thing::Butterfly(i % 2 == 0), top));
-                let mouth = if i > 3 { Mouth::Smile } else { Mouth::Small };
-                p.add(16, Pose { blush: true, mouth, with, ..happy }, vec![]);
-            }
-            for i in 1..6 {
-                let with = Some((Thing::Butterfly(i % 2 == 0), (top.0 + i, top.1 - 2 * i)));
-                p.add(10, Pose { eye: Eye::Shiny, mouth: Mouth::Open, look: 1, with, ..calm }, vec![]);
-            }
-            p.wave(6);
-            p.go(0, false, |_| None);
-        }
-        Act::Ball => {
-            // Where it lies at each end, and the pet beside it.
-            let (lo, hi, ground) = (1 - reach, 14 + reach, 12);
-            for (i, high) in FALL.into_iter().enumerate() {
-                let sees = if i > 2 { Pose { eye: Eye::Shiny, look: 1, ..calm } } else { calm };
-                p.add(6, Pose { with: Some((Thing::Ball(i as i32 / 3), (hi, ground - high))), ..sees }, vec![]);
-            }
-            let lies = |x| Some((Thing::Ball(3), (x, ground)));
-            p.hop(1, lies(hi));
-            p.go(hi - right.1, true, |_| lies(hi));
-            for (ends, way) in [((hi, lo), 1), ((lo, hi), -1)] {
-                let kick = Pose { turned: way, eye: Eye::Shiny, ..calm };
-                p.add(10, Pose { tall: -1, with: lies(ends.0), ..kick }, vec![]);
-                // The pet looks after it, and then runs.
-                let mut t = 0.0;
-                let mut flies = |by: f32| {
-                    t = f32::min(t + by, 1.0);
-                    (t < 1.0, Some((Thing::Ball(3 - way * (t * 8.0) as i32), throw(ends, (ground, 11), t))))
-                };
-                for i in 0..4 {
-                    let turned = if i < 2 { way } else { -way };
-                    p.add(7, Pose { turned, up: (i == 0) as i32, mouth: Mouth::Open, foot: way, with: flies(0.09).1, ..kick }, vec![]);
-                }
-                p.go(if way > 0 { ends.1 + 5 - left.0 } else { ends.1 - right.1 }, true, |_| flies(0.06).1);
-                // It is there before the ball.
-                while let (true, with) = flies(0.06) {
-                    p.add(7, Pose { turned: -way, mouth: Mouth::Small, with, ..kick }, vec![]);
-                }
-            }
-            p.love(1, 5, |_| lies(hi));
-            // One last kick, up and away.
-            p.add(10, Pose { turned: 1, tall: -1, with: lies(hi), ..happy }, vec![]);
-            for i in 1..7 {
-                let with = Some((Thing::Ball(3 - i), (hi - i, ground - 4 * i)));
-                p.add(6, Pose { turned: 1, up: (i < 3) as i32, mouth: Mouth::Open, with, ..happy }, vec![]);
-            }
-            p.wave(6);
-            p.go(0, false, |_| None);
-        }
-        Act::Stroll => {
-            // To the nearer end first, then all the way, and home.
-            let near = if from > 0 { reach } else { -reach };
-            for to in [near, -near] {
-                let way = (to - p.at).signum();
-                p.go(to, false, |_| None);
-                // What is out there?
-                p.add(24, Pose { eye: Eye::Shiny, turned: way, ..calm }, vec![]);
-                p.add(8, Pose { twitch: 1, turned: way, ..calm }, vec![]);
-                p.add(16, Pose { turned: way, ..calm }, vec![]);
-                p.add(12, calm, vec![]);
-            }
-            p.go(0, false, |_| None);
-            p.wave(4);
-        }
-        Act::Snack => {
-            let (lo, ground) = (1 - reach, 11);
-            for (i, high) in FALL.into_iter().enumerate() {
-                let sees = if i > 2 { Pose { eye: Eye::Shiny, look: -1, ..calm } } else { calm };
-                p.add(6, Pose { with: Some((Thing::Berry(0), (lo, ground - high))), ..sees }, vec![]);
-            }
-            let lies = |eaten| Some((Thing::Berry(eaten), (lo, ground)));
-            p.hop(-1, lies(0));
-            p.go(lo + 5 - left.0, true, |_| lies(0));
-            let eats = Pose { turned: -1, ..calm };
-            // It smells good.
-            for i in 0..4 {
-                p.add(12, Pose { eye: Eye::Shiny, mouth: Mouth::Small, dy: i % 2, with: lies(0), ..eats }, vec![]);
-            }
-            for bite in 0..3 {
-                p.add(13, Pose { mouth: Mouth::Open, dy: 1, with: lies(bite), ..eats }, vec![]);
-                for i in 0..4 {
-                    let mouth = if i % 2 == 0 { Mouth::None } else { Mouth::Small };
-                    p.add(9, Pose { mouth, dy: i % 2, blush: true, with: lies(bite + 1), ..happy }, vec![]);
-                }
-            }
-            p.love(0, 6, |_| None);
-            p.go(0, false, |_| None);
-        }
-        Act::Disco => {
-            const NOTES: [(i32, i32); 4] = [(17, 4), (16, 2), (17, 0), (17, 0)];
-            for (turn, way) in [1, -1, -1, 1].into_iter().enumerate() {
-                // Four steps to a side.
-                for i in 0..4 {
-                    p.at = (p.at + 2 * way).clamp(-reach, reach);
-                    let side = if i % 2 == 0 { -1 } else { 1 };
-                    let paws = if side < 0 { (Paw::Up, Paw::Out) } else { (Paw::Out, Paw::Up) };
-                    let sway = Pose { dx: side, left: paws.0, right: paws.1, hop: 1, wag: -side, tilt: side, ..happy };
-                    let note = vec![Note(NOTES[i].0, NOTES[i].1, turn)];
-                    p.add(9, Pose { tall: -1, left: Paw::Out, right: Paw::Out, ..happy }, note.clone());
-                    p.add(12, Pose { tall: 1, lean: side, foot: -side, ..sway }, note);
-                }
-                // Round and round.
-                for i in 0..8 {
-                    let turned = [-1, 0, 1, 0][i % 4];
-                    let spin = Pose { turned, up: 1, hop: 1, left: Paw::Up, right: Paw::Up, ..happy };
-                    p.add(6, spin, vec![Spark(3, 4, i % 3)]);
-                }
-            }
-            p.add(12, Pose { tall: -1, left: Paw::Out, right: Paw::Out, ..happy }, vec![]);
-            for (n, up) in [(0, 1), (1, 2), (2, 1)] {
-                let sparks = vec![Spark(3, 4, n), Spark(17, 3, (n + 1) % 3), Confetti(n as i32)];
-                p.add(11, Pose { up, hop: 1, mouth: Mouth::Open, left: Paw::Up, right: Paw::Up, ..happy }, sparks);
-            }
-            // It bows.
-            for (time, dy) in [(12, 0), (50, 2), (20, 0)] {
-                p.add(time, Pose { dy, left: Paw::Out, right: Paw::Out, ..happy }, vec![]);
-            }
-        }
-        Act::Bubbles => {
-            for (n, to) in [reach, -reach, 0].into_iter().enumerate() {
-                let x = to + animal.top().0 + 1;
-                let look = (to - p.at).signum();
-                let mut y = 17;
-                let mut rises = || {
-                    y = (y - 1).max(1);
-                    (y, Some((Thing::Bubble((y < 12) as usize), (x + [0, 0, 1, 1][y as usize / 2 % 4], y))))
-                };
-                for _ in 0..4 {
-                    p.add(8, Pose { eye: Eye::Shiny, look, with: rises().1, ..calm }, vec![]);
-                }
-                p.go(to, true, |_| rises().1);
-                loop {
-                    let (y, with) = rises();
-                    p.add(8, Pose { eye: Eye::Shiny, mouth: Mouth::Small, with, ..calm }, vec![]);
-                    if y == 1 {
-                        break;
-                    }
-                }
-                let jump = Pose { mouth: Mouth::Open, left: Paw::Up, right: Paw::Up, hop: 1, ..calm };
-                p.add(10, Pose { tall: -1, eye: Eye::Shiny, with: Some((Thing::Bubble(1), (x, 1))), ..calm }, vec![]);
-                p.add(7, Pose { up: 1, with: Some((Thing::Bubble(1), (x, 0))), ..jump }, vec![]);
-                for up in [2, 1] {
-                    p.add(8, Pose { up, eye: Eye::Shut, with: Some((Thing::Bubble(2), (x, 0))), ..jump }, vec![]);
-                }
-                if n == 0 {
-                    // So that is what they do.
-                    p.add(30, Pose { eye: Eye::Shiny, mouth: Mouth::Small, tall: -1, ..calm }, vec![]);
-                }
-                p.wave(3);
-            }
-            p.love(0, 5, |_| None);
-        }
-        Act::Duckling => {
-            let ground = 10;
-            let mut foot = 0;
-            let mut duck = |way: i32, x: i32| {
-                foot += 1;
-                Some((Thing::Duckling(way, foot % 2 == 0), (x, ground)))
-            };
-            // It comes in from the right, up to the pet.
-            let (out, near) = (reach + 24, p.at + right.1 + 1);
-            for (i, x) in (near..=out).rev().enumerate() {
-                let sees = if i > 5 { Pose { turned: 1, eye: Eye::Shiny, twitch: (i == 7) as i32, ..calm } } else { calm };
-                p.add(8, Pose { with: duck(-1, x), ..sees }, vec![]);
-            }
-            p.love(1, 6, |i| Some((Thing::Duckling(-1, false), (near, ground - i % 2))));
-            // It follows the pet, and then the pet follows it.
-            p.go(-reach, false, |at| duck(-1, at + left.1 + 1));
-            let behind = p.at + left.1 + 1;
-            for i in 0..4 {
-                let with = Some((Thing::Duckling(-1, false), (behind, ground - i % 2)));
-                p.add(14, Pose { turned: 1, blush: true, mouth: Mouth::Open, wag: i % 2, with, ..happy }, vec![]);
-            }
-            let ahead = behind.max(p.at + right.1 + 1);
-            for x in behind..ahead {
-                p.add(8, Pose { turned: 1, with: duck(1, x), ..calm }, vec![]);
-            }
-            p.go(4, false, |at| duck(1, at + right.1 + 1));
-            for (i, x) in (p.at + right.1 + 2..=out).enumerate() {
-                let paw = if i / 2 % 2 == 0 { Paw::Up } else { Paw::Wave };
-                p.add(8, Pose { turned: 1, right: paw, left: paw, mouth: Mouth::Open, with: duck(1, x), ..happy }, vec![]);
-            }
-            p.go(0, false, |_| None);
-        }
-    }
-    // Then it sits for as long as is left.
-    let rest = (act.lasts().as_millis() as u32 / 10).saturating_sub(p.steps.iter().map(|s| s.0).sum());
-    for (time, eye) in [(rest / 2, Eye::Open), (8, Eye::Half), (10, Eye::Shut), (8, Eye::Half)] {
-        p.add(time, Pose { eye, ..calm }, vec![]);
-    }
-    p.add(rest.saturating_sub(rest / 2 + 26), calm, vec![]);
-    p.steps
-}
-
 /// All it does in a mood, from where it is. Apart from falling asleep it begins
 /// again after that.
 fn scene(animal: Animal, mood: Mood, from: i32, reach: i32) -> Vec<Step> {
     if let Mood::Play(act) = mood {
         return play(animal, act, from, reach);
     }
-    let mut all = react(mood);
+    let mut all = react(animal, mood);
     all.iter_mut().for_each(|step| step.1.at = from);
     all
 }
 
 /// What it does when something happens, or nothing yet.
-fn react(mood: Mood) -> Vec<Step> {
+fn react(animal: Animal, mood: Mood) -> Vec<Step> {
     use Air::*;
-    let calm = Pose::default();
+    let calm = CALM;
     let still = |time, pose| (time, pose, vec![]);
     let mut all = vec![];
     match mood {
@@ -416,11 +74,10 @@ fn react(mood: Mood) -> Vec<Step> {
             // It breathes and blinks.
             all.extend([still(45, calm), still(38, Pose { dy: 1, ..calm }), still(40, calm)]);
             all.extend(blink.clone());
+            all.push(still(28, calm));
+            all.extend(habit(animal));
             // It looks around, and an ear hears something.
-            all.extend([still(28, calm), still(34, left)]);
-            for time in [8, 16] {
-                all.extend([still(8, Pose { twitch: -1, ..left }), still(time, left)]);
-            }
+            all.extend([still(28, calm), still(34, left), still(8, Pose { twitch: -1, ..left }), still(16, left)]);
             all.extend([still(34, right), still(8, Pose { twitch: 1, ..right }), still(22, right)]);
             all.extend(blink);
             // It is pleased to see you.
@@ -431,7 +88,7 @@ fn react(mood: Mood) -> Vec<Step> {
             all.push(still(40, Pose { wag: 1, ..pleased }));
         }
         Mood::Dance => {
-            let happy = Pose { eye: Eye::Happy, ..calm };
+            let happy = HAPPY;
             let low = Pose { tall: -1, left: Paw::Out, right: Paw::Out, ..happy };
             const RIGHT: [(i32, i32); 8] = [(16, 5), (17, 4), (16, 3), (17, 2), (16, 1), (17, 0), (17, 0), (17, 0)];
             const LEFT: [(i32, i32); 6] = [(0, 6), (1, 5), (0, 4), (1, 3), (0, 2), (1, 1)];
@@ -721,7 +378,8 @@ impl Pet {
 
     /// What it can do by itself where it is.
     pub fn acts(&self) -> &'static [Act] {
-        if self.reach < SOME { &Act::SMALL } else { &Act::ALL }
+        let own = Act::of(self.animal);
+        if self.reach < SOME { &own[..1] } else { own }
     }
 
     /// Puts the middle of it at this canvas x, from where it can walk `reach`
@@ -808,6 +466,16 @@ mod tests {
     /// As far as it can go on a bar with nothing else on it.
     const FAR: i32 = 17;
 
+    /// Every pet with each of its games, and whether that needs room.
+    fn games() -> impl Iterator<Item = (Animal, Act, bool)> {
+        Animal::ALL.into_iter().flat_map(|a| Act::of(a).iter().enumerate().map(move |(i, act)| (a, *act, i > 0)))
+    }
+
+    /// How far it can go where it plays this.
+    fn rooms(needs: bool) -> &'static [i32] {
+        if needs { &[SOME, 15, FAR, 20] } else { &[0, 2, SOME, FAR, 20] }
+    }
+
     fn film(animal: Animal, mood: Mood) -> Film {
         Film::pet(animal, &scene(animal, mood, 0, FAR))
     }
@@ -815,9 +483,10 @@ mod tests {
     #[test]
     fn every_pet_can_do_everything() {
         for animal in Animal::ALL {
-            for mood in MOODS.into_iter().chain(Act::ALL.map(Play)) {
+            for mood in MOODS.into_iter().chain(Act::of(animal).iter().map(|act| Play(*act))) {
                 let film = film(animal, mood);
-                assert!(film.drawings.len() > 5, "{animal:?} {mood:?}");
+                // All of them side by side have to fit a surface, also at 300%.
+                assert!((6..=16384 / (6 * COLUMNS)).contains(&film.drawings.len()), "{animal:?} {mood:?}");
                 assert!(film.steps.iter().all(|s| s.1 >= 5 && (s.0 as usize) < film.drawings.len()), "{animal:?} {mood:?}");
             }
         }
@@ -832,8 +501,8 @@ mod tests {
             assert_eq!(Duration::from_millis(u64::from(film(Animal::Fox, mood).time()) * 10), long, "{mood:?}");
         }
         // From wherever it begins, and with much room, little or none.
-        for (animal, act) in Animal::ALL.into_iter().flat_map(|animal| Act::ALL.map(|act| (animal, act))) {
-            for (from, reach) in [(0, FAR), (FAR, FAR), (-FAR, FAR), (5, FAR), (20, 20), (0, 2), (0, 0)] {
+        for (animal, act, needs) in games() {
+            for (from, reach) in rooms(needs).iter().flat_map(|r| [(0, *r), (*r, *r), (-r, *r), (r / 3, *r)]) {
                 let time: u32 = scene(animal, Play(act), from, reach).iter().map(|s| s.0).sum();
                 assert_eq!(Duration::from_millis(u64::from(time) * 10), act.lasts(), "{animal:?} {act:?} {from} {reach}");
             }
@@ -843,39 +512,38 @@ mod tests {
     #[test]
     fn it_goes_step_by_step_and_stays_on_the_bar() {
         assert!(reach(BESIDE) == 0 && reach(126.0) == FAR && reach(9999.0) == 20);
-        for (animal, act) in Animal::ALL.into_iter().flat_map(|animal| Act::ALL.map(|act| (animal, act))) {
-            for reach in if Act::SMALL.contains(&act) { [0, 2, FAR] } else { [SOME, FAR, 20] } {
-                let steps = scene(animal, Play(act), 0, reach);
-                assert!(steps.iter().all(|s| s.1.at.abs() <= reach), "{animal:?} {act:?} {reach}");
-                assert!(steps.windows(2).all(|s| (s[1].1.at - s[0].1.at).abs() <= 2), "{animal:?} {act:?} {reach}");
-                // Nothing it plays with jumps from place to place.
+        for (animal, act, needs) in games() {
+            for (reach, from) in rooms(needs).iter().flat_map(|r| [(*r, 0), (*r, *r), (*r, -r)]) {
+                let steps = scene(animal, Play(act), from, reach);
+                let what = format!("{animal:?} {act:?} {reach} {from}");
+                assert!(steps.iter().all(|s| s.1.at.abs() <= reach), "{what}");
+                assert!(steps.windows(2).all(|s| (s[1].1.at - s[0].1.at).abs() <= 2), "{what}");
+                // It is home again at the end, without what it plays with.
+                let end = steps[steps.len() - 1].1;
+                assert!(end.at == 0 && end.with.is_none(), "{what}");
                 for two in steps.windows(2) {
+                    // Nothing jumps from place to place.
                     if let (Some((_, a)), Some((_, b))) = (two[0].1.with, two[1].1.with) {
                         let far = (a.0 - b.0).abs().max((a.1 - b.1).abs());
-                        assert!(far <= 6, "{animal:?} {act:?} {reach}: {a:?} {b:?}");
+                        assert!(far <= 6, "{what}: {a:?} {b:?}");
+                    }
+                }
+                // Nor does it cover what is beside the pet. What needs room is
+                // only played where there is nothing.
+                for (thing, (x, y)) in steps.iter().filter(|_| !needs).filter_map(|s| s.1.with) {
+                    for (i, _) in thing.draw().dots().filter(|(_, j)| (0..ROWS as i32).contains(&(y + j))) {
+                        assert!((-reach - 1..=reach + 24).contains(&(x + i)), "{what}: {}", x + i);
                     }
                 }
             }
         }
-        // It goes to both ends, and home again.
-        let path: Vec<i32> = scene(Animal::Fox, Play(Act::Stroll), 0, FAR).iter().map(|s| s.1.at).collect();
-        assert!(path.contains(&FAR) && path.contains(&-FAR) && path[path.len() - 1] == 0);
-    }
-
-    #[test]
-    fn what_it_plays_with_is_gone_at_the_end() {
-        for (animal, act) in Animal::ALL.into_iter().flat_map(|animal| Act::ALL.map(|act| (animal, act))) {
-            let steps = scene(animal, Play(act), 0, FAR);
-            let alone = matches!(act, Act::Stroll | Act::Disco);
-            assert!(Film::thing(&steps).is_none() == alone && steps[steps.len() - 1].1.with.is_none(), "{animal:?} {act:?}");
-        }
-        assert!(Act::SMALL.iter().all(|act| Act::ALL.contains(act)));
     }
 
     #[test]
     fn one_drawing_shows_at_any_time() {
-        for mood in MOODS.into_iter().chain(Act::ALL.map(Play)) {
-            let film = film(Animal::Capybara, mood);
+        let all = MOODS.map(|mood| (Animal::Capybara, mood)).into_iter().chain(games().map(|(animal, act, _)| (animal, Play(act))));
+        for (animal, mood) in all {
+            let film = film(animal, mood);
             let keys = keys(&film.steps);
             assert!(keys[0].0 == 0.0 && keys[keys.len() - 1].0 == 1.0, "{mood:?}");
             assert!(keys.windows(2).all(|k| k[0].0 < k[1].0), "{mood:?} {keys:?}");
