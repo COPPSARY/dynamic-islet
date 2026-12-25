@@ -161,6 +161,12 @@ until you turn it on. [What to know before you do](docs/plugins.md#is-it-safe)
 service. Turn them off in settings. Titles from a web
 browser are not sent unless you made the browser your favourite player.
 
+**GitHub pull requests.** Off by default. When turned on under Alerts, Skylight checks your open and
+recently merged pull requests through the [GitHub CLI](https://cli.github.com/) (`gh`). Install `gh`
+and sign in once with `gh auth login`; Skylight reuses that existing session and never requests,
+reads, prints or stores a GitHub token. Results stay in memory, and clicking an alert opens the pull
+request, review, or check run in your browser.
+
 ## Build
 
 You need [Rust](https://rustup.rs), and:

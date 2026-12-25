@@ -204,6 +204,13 @@ pub struct Config {
     /// The ID of the user's own app at the voice chat service, or empty for
     /// the one built in.
     pub discord_app: String,
+    /// Poll GitHub pull request activity via the existing `gh` CLI login.
+    /// Off by default.
+    pub github: bool,
+    pub github_checks: bool,
+    pub github_review_requests: bool,
+    pub github_reviews: bool,
+    pub github_merges: bool,
 }
 
 /// `text` as the ID of an app at the voice chat service, which is a long number.
@@ -237,7 +244,8 @@ impl Default for Config {
             // app window is nearly always under it.
             hide: if cfg!(target_os = "macos") { Hide::Off } else { Hide::Apps }, edge: true, alerts: true, motion: Motion::Windows, stretchy: true, single: true, power: true, devices: true, low: 20, memory: Memory::Open,
             hide_when_idle: false, wide: true, lyrics: true, lyrics_beside: false, replies: true, private: false, calls: true, numbers: true, offered: false, hooked: true, logged: true, agent: true, commands: false, usage: true, startup: true, focus: 25, rest: 5, quiet_break: false, focus_card: true, todo_card: false, bar_icon: String::new(), bar_ai: true, bar_date: false, bar_clock: false, bar_battery: false, bar_tasks: false, shortcuts: true,
-            keys: ["Ctrl+Alt+I", "Ctrl+Alt+M", "Ctrl+Alt+P"].map(Into::into), lang: Lang::System, font: None, favourite: None, notify: vec![], discord_app: String::new() }
+            keys: ["Ctrl+Alt+I", "Ctrl+Alt+M", "Ctrl+Alt+P"].map(Into::into), lang: Lang::System, font: None, favourite: None, notify: vec![], discord_app: String::new(),
+            github: false, github_checks: true, github_review_requests: true, github_reviews: true, github_merges: true }
     }
 }
 
@@ -304,6 +312,15 @@ impl Config {
 
     pub fn is_own_save(seen_gen: u64, text: &str) -> bool {
         save_tracker().should_ignore(seen_gen, text)
+    }
+
+    pub fn github_categories(&self) -> crate::sources::github::Categories {
+        crate::sources::github::Categories {
+            checks: self.github_checks,
+            review_requests: self.github_review_requests,
+            reviews: self.github_reviews,
+            merged: self.github_merges,
+        }
     }
 
     /// Saves all settings changed since `saved` and advances `saved` only when
@@ -544,6 +561,11 @@ impl Config {
                     c.notify = value.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
                 }
                 "discord_app" => c.discord_app = discord_id(value).unwrap_or_default(),
+                "github_alerts" => c.github = on,
+                "github_checks" => c.github_checks = on,
+                "github_review_requests" => c.github_review_requests = on,
+                "github_reviews" => c.github_reviews = on,
+                "github_merges" => c.github_merges = on,
                 other => match slot(other) {
                     Some((i, "")) => c.theme.pictures[i] = (!value.is_empty()).then(|| value.into()),
                     Some((i, "_place")) => {
@@ -709,7 +731,13 @@ impl Config {
              # App names whose notifications may appear, separated by commas.\n\
              notify = {}\n\
              # ID of your own Discord app, or empty for the built-in one.\n\
-             discord_app = {}\n",
+             discord_app = {}\n\
+             # GitHub pull request alerts via the existing gh CLI login (off by default).\n\
+             github_alerts = {}\n\
+             github_checks = {}\n\
+             github_review_requests = {}\n\
+             github_reviews = {}\n\
+             github_merges = {}\n",
             yes(self.hide_when_idle),
             yes(self.wide),
             yes(self.lyrics),
@@ -729,6 +757,11 @@ impl Config {
             self.favourite.as_deref().unwrap_or(""),
             self.notify.join(", "),
             self.discord_app,
+            yes(self.github),
+            yes(self.github_checks),
+            yes(self.github_review_requests),
+            yes(self.github_reviews),
+            yes(self.github_merges),
         )
     }
 }
@@ -1128,6 +1161,7 @@ fn valid_value(key: &str, value: &str) -> bool {
         "replies", "private", "connect_ai_tool", "logged_ai_tool", "third_ai_tool", "third_ai_tool_commands", "usage",
         "start_with_windows", "usage_percent", "calls", "voice_chat_offered", "pause_music_on_break", "focus_on_island",
         "todo_on_island", "bar_ai", "bar_date", "bar_clock", "bar_battery", "bar_tasks", "shortcuts",
+        "github_alerts", "github_checks", "github_review_requests", "github_reviews", "github_merges",
     ];
     if BOOLS.contains(&key) { return matches!(value, "yes" | "true" | "on" | "1" | "no" | "false" | "off" | "0"); }
     match key {
@@ -1246,9 +1280,59 @@ mod tests {
             favourite: Some("Player.exe".into()),
             notify: vec!["Mail".into(), "Team Chat".into()],
             discord_app: "123456789012345678".into(),
+            github: true,
+            github_checks: false,
+            github_review_requests: false,
+            github_reviews: true,
+            github_merges: false,
         };
         assert_eq!(Config::parse(&c.text()), c);
         assert_eq!(Config::parse(&Config::default().text()), Config::default());
+    }
+
+    #[test]
+    fn github_notifications_default_off_and_validate_booleans() {
+        let defaults = Config::default();
+        assert!(!defaults.github);
+        assert!(defaults.github_checks);
+        assert!(defaults.github_review_requests);
+        assert!(defaults.github_reviews);
+        assert!(defaults.github_merges);
+
+        let parsed = Config::parse(
+            "github_alerts = yes\ngithub_checks = no\ngithub_review_requests = false\ngithub_reviews = yes\ngithub_merges = 0\n",
+        );
+        assert!(parsed.github);
+        assert_eq!(
+            parsed.github_categories(),
+            crate::sources::github::Categories {
+                checks: false,
+                review_requests: false,
+                reviews: true,
+                merged: false,
+            }
+        );
+
+        // Invalid boolean value must be rejected by live Config::update.
+        assert!(Config::update("github_alerts = maybe\n", &defaults).is_none());
+        assert!(Config::update("github_review_requests = nope\n", &defaults).is_none());
+
+        // Persistence round-trip via save_pending_at into a temp directory.
+        let dir = std::env::temp_dir().join(format!("skylight-gh-cfg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.txt");
+        let tracker = SaveTracker::new();
+        let mut saved = Config::default();
+        let updated = Config { github: true, github_reviews: false, ..saved.clone() };
+        updated.save_pending_at(&mut saved, &path, &tracker).unwrap();
+        let loaded = Config::parse(&fs::read_to_string(&path).unwrap());
+        assert!(loaded.github);
+        assert!(!loaded.github_reviews);
+        assert!(loaded.github_checks);
+        assert!(loaded.github_review_requests);
+        assert!(loaded.github_merges);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -170,6 +170,13 @@ pub enum Pick {
     PluginFolder,
     /// The website a plugin names.
     PluginSite(String),
+    /// GitHub pull request notifications and category switches.
+    GitHub,
+    GitHubChecks,
+    GitHubReviewRequests,
+    GitHubReviews,
+    GitHubMerges,
+    GitHubCheck,
 }
 
 #[derive(Clone, Copy, PartialEq)]

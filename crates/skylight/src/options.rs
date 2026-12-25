@@ -381,6 +381,29 @@ impl App {
                     items.push(slide(tr("Low battery at"), "%", (5, 50), c.low, Slide::Low));
                 }
                 items.push(on(tr("Bluetooth devices"), c.devices, Pick::Devices, tr("Headphones, earbuds, keyboards and more")));
+                items.push(Item::Head(tr("GitHub")));
+                let gh_note = self.github_note();
+                items.push(on(tr("GitHub pull requests"), c.github, Pick::GitHub, &gh_note));
+                if c.github {
+                    items.push(on(tr("Checks"), c.github_checks, Pick::GitHubChecks, tr("Passed and failed check runs and statuses")));
+                    items.push(on(tr("Review requests"), c.github_review_requests, Pick::GitHubReviewRequests, tr("When your review is requested or removed")));
+                    items.push(on(tr("Reviews"), c.github_reviews, Pick::GitHubReviews, tr("Approvals, change requests and comments on your PRs")));
+                    items.push(on(tr("Merges"), c.github_merges, Pick::GitHubMerges, tr("When your pull requests are merged")));
+                    let checking = matches!(self.github_status, github::GhStatus::Checking);
+                    let check_note = if checking {
+                        tr("Checking now\u{2026}")
+                    } else {
+                        tr("Reuses gh CLI login; Skylight never stores a token")
+                    };
+                    let mut check_row = Row::new(
+                        tr("Check now"),
+                        End::Word(if checking { tr("Checking\u{2026}") } else { tr("Check") }),
+                        Pick::GitHubCheck,
+                    )
+                    .note(check_note.into());
+                    check_row.pick = check_row.pick.filter(|_| !checking);
+                    items.push(Item::Row(check_row));
+                }
                 items.push(Item::Head(if cfg!(target_os = "macos") {
                     tr("Notifications from apps")
                 } else {
@@ -504,6 +527,10 @@ impl App {
                 Item::Row(Row { label: tr("Live reload is off").into(), note: note.clone(), end: End::Nothing, pick: None })
             })
         }
+    }
+
+    fn github_note(&self) -> String {
+        github_status_note(self.config.github, &self.github_status)
     }
 
     /// Brings the window up to date, if it is open. With `only`, only when it
@@ -729,6 +756,19 @@ impl App {
             Pick::Stretchy => c.stretchy ^= true,
             Pick::Power => c.power ^= true,
             Pick::Devices => c.devices ^= true,
+            Pick::GitHub => c.github ^= true,
+            Pick::GitHubChecks => c.github_checks ^= true,
+            Pick::GitHubReviewRequests => c.github_review_requests ^= true,
+            Pick::GitHubReviews => c.github_reviews ^= true,
+            Pick::GitHubMerges => c.github_merges ^= true,
+            Pick::GitHubCheck => {
+                if !matches!(self.github_status, github::GhStatus::Checking) {
+                    if let Some(worker) = &self.github {
+                        self.github_status = github::GhStatus::Checking;
+                        worker.check_now();
+                    }
+                }
+            }
             Pick::Focus => c.focus_card ^= true,
             Pick::Todo => c.todo_card ^= true,
             Pick::BarClock => c.bar_clock ^= true,
@@ -995,7 +1035,37 @@ impl App {
                 view.lengths(&self.ui, now.focus, now.rest)?;
             }
         }
+        if (now.github, now.github_checks, now.github_review_requests, now.github_reviews, now.github_merges)
+            != (before.github, before.github_checks, before.github_review_requests, before.github_reviews, before.github_merges)
+        {
+            self.sync_github();
+        }
         Ok(())
+    }
+
+    /// Starts, updates, or stops the GitHub polling worker to match `self.config`.
+    pub(super) fn sync_github(&mut self) {
+        if !self.config.github {
+            if self.github.take().is_some() || !self.github_queue.is_empty() || self.github_status != github::GhStatus::Idle {
+                self.github_gen = self.github_gen.wrapping_add(1);
+                self.github_queue.clear();
+                self.github_status = github::GhStatus::Idle;
+            }
+            return;
+        }
+        let cats = self.config.github_categories();
+        prune_github_queue(&mut self.github_queue, cats);
+        if let Some(worker) = &self.github {
+            worker.set_categories(cats);
+        } else {
+            self.github_gen = self.github_gen.wrapping_add(1);
+            self.github_status = github::GhStatus::Checking;
+            self.github = Some(github::Worker::start(
+                cats,
+                self.github_gen,
+                Arc::clone(&self.github_gate),
+            ));
+        }
     }
 
     /// Applies `config` if it differs from the current one, returning whether
@@ -1273,6 +1343,46 @@ fn ai_row_note(
         .to_owned()
 }
 
+fn github_status_note(enabled: bool, status: &github::GhStatus) -> String {
+    github_status_note_at(enabled, status, github::now_epoch())
+}
+
+fn github_status_note_at(enabled: bool, status: &github::GhStatus, now_epoch: u64) -> String {
+    if !enabled {
+        return tr("Uses your existing gh CLI login. Skylight never requests or stores a token").into();
+    }
+    match status {
+        github::GhStatus::Idle => tr("Uses your existing gh CLI login. Skylight never requests or stores a token").into(),
+        github::GhStatus::Checking => tr("Checking pull requests via gh\u{2026}").into(),
+        github::GhStatus::MissingCli => tr("Install the GitHub CLI (gh) from cli.github.com").into(),
+        github::GhStatus::NotAuthenticated(_) => tr("Run `gh auth login` in a terminal to sign in").into(),
+        github::GhStatus::RateLimited { message, reset_at } => {
+            let base = if message.trim().is_empty() {
+                tr("GitHub rate limit reached").into()
+            } else {
+                fill(tr("GitHub rate limit reached: {msg}"), &[("msg", &message.trim())])
+            };
+            match reset_at {
+                Some(ts) => {
+                    let secs = ts.saturating_sub(now_epoch);
+                    let mins = secs.div_ceil(60).max(1);
+                    if secs == 0 {
+                        format!("{base} ({})", tr("resets shortly"))
+                    } else {
+                        format!("{base} ({})", fill(tr("resets in ~{mins} min"), &[("mins", &mins)]))
+                    }
+                }
+                None => base,
+            }
+        }
+        github::GhStatus::Error(msg) => msg.clone(),
+        github::GhStatus::Ok { truncation, .. } if truncation.any() => {
+            tr("Watching PRs via gh. Some lists hit page limits").into()
+        }
+        github::GhStatus::Ok { .. } => tr("Watching PRs via gh. Skylight never requests or stores a token").into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1373,5 +1483,30 @@ mod tests {
         disconnect_trouble[0] = None;
         assert_eq!(ai_row_note(None, disconnect_trouble[0].as_deref(), &name0, "Off"), "Off");
         assert_eq!(ai_row_note(None, disconnect_trouble[2].as_deref(), &name2, "Off"), note2);
+    }
+
+    #[test]
+    fn github_status_notes_explain_auth_and_states() {
+        let off = github_status_note(false, &github::GhStatus::MissingCli);
+        assert!(off.contains("gh") && off.contains("never requests or stores a token"));
+
+        let missing = github_status_note(true, &github::GhStatus::MissingCli);
+        assert!(missing.contains("cli.github.com"));
+
+        let unauth = github_status_note(true, &github::GhStatus::NotAuthenticated("401".into()));
+        assert!(unauth.contains("gh auth login"));
+
+        let limited = github_status_note_at(true, &github::GhStatus::RateLimited { message: "slow down".into(), reset_at: Some(1_000 + 601) }, 1_000);
+        assert!(limited.contains("rate limit") && limited.contains("slow down") && limited.contains("~11 min"));
+
+        let limited_now = github_status_note_at(true, &github::GhStatus::RateLimited { message: "".into(), reset_at: Some(900) }, 1_000);
+        assert!(limited_now.contains("resets shortly"));
+
+        let trunc = github::Truncation { requested: true, ..Default::default() };
+        let ok_trunc = github_status_note(true, &github::GhStatus::Ok { last_poll_epoch: 1, tracked: 1, truncation: trunc });
+        assert!(ok_trunc.contains("page limits"));
+
+        let ok = github_status_note(true, &github::GhStatus::Ok { last_poll_epoch: 1, tracked: 1, truncation: github::Truncation::default() });
+        assert!(ok.contains("never requests or stores a token"));
     }
 }
