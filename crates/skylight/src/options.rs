@@ -691,8 +691,8 @@ impl App {
                 };
                 #[cfg(any(windows, target_os = "macos"))]
                 items.push(on(tr("Hide from screenshots and sharing"), c.private, Pick::Private, glass));
-                items.push(Item::Choice {
-                    label: tr("Language"), note: String::new(), options: vec![tr("System"), "English", "简体中文"],
+                items.push(Item::List {
+                    label: tr("Language"), options: vec![tr("System"), "English", "Chinese (简体中文)"],
                     at: LANGS.iter().position(|l| *l == c.lang), what: Which::Language,
                 });
                 items.push(Item::Choice {

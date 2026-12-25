@@ -86,23 +86,6 @@ impl Animal {
         }
     }
 
-    /// What it plays with, for the games it has in `Act::of`.
-    pub fn loves(self) -> [&'static str; 2] {
-        match self {
-            Self::Capybara => ["Hot baths", "Walks with a duckling"],
-            Self::Fox => ["Butterflies", "Heaps of leaves"],
-            Self::Owl => ["Night flights", "Fallen stars"],
-            Self::Cat => ["Dots of light", "Balls of wool"],
-            Self::Dog => ["Its own tail", "Playing ball"],
-            Self::Panda => ["Bamboo", "Rolling about"],
-            Self::Pig => ["Mud puddles", "Mushrooms"],
-            Self::RedPanda => ["Strawberries", "Scaring frogs"],
-            Self::Penguin => ["Snowflakes", "Belly slides"],
-            Self::Bear => ["Honey", "Beehives"],
-            Self::Otter => ["Juggling", "Soap bubbles"],
-        }
-    }
-
     /// The colour of its place in the settings.
     pub fn tint(self) -> (f32, f32, f32) {
         match self {

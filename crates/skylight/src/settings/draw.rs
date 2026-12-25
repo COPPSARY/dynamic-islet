@@ -198,6 +198,15 @@ impl Settings {
                 }
                 Ok(())
             }
+            Item::List { label, options, at, .. } => {
+                let button = list_areas(options, y).0;
+                self.label(c, label, "", y, h, button.0 - X - INSET * 2.0, white, 1.0)?;
+                let lit = self.spot().is_some_and(|p| inside(button, p)) || self.open_list().is_some();
+                c.card(button, 14.0, &c.white(if lit { 0.16 } else { 0.09 })?);
+                let text = (button.0 + 14.0, button.1, button.2 - 42.0, button.3);
+                c.text.draw(c.dc, at.map_or("", |n| options[n]), style(13.0, 560.0, Align::Left), text, &c.white(1.0)?)?;
+                icon(c, &icons::DOWN, (button.0 + button.2 - 17.0, middle), 13.0, 0.6)
+            }
             Item::Themes { active_preset, active_custom, custom } => {
                 self.draw_themes(ui, c, *active_preset, active_custom.as_deref(), custom, y)
             }

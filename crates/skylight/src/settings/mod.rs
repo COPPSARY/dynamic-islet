@@ -34,6 +34,7 @@ use windows::UI::Composition::{ContainerVisual, Visual};
 mod draw;
 mod find;
 mod glass;
+mod list;
 mod live;
 mod map;
 #[cfg(test)]
@@ -43,6 +44,7 @@ mod pets;
 mod studio;
 mod themes;
 use glass::Glass;
+use list::*;
 use live::*;
 use map::*;
 use pets::*;
@@ -127,6 +129,8 @@ pub enum Item {
     Row(Row),
     Slide { label: &'static str, unit: &'static str, range: (u32, u32), at: u32, what: Slide },
     Choice { label: &'static str, note: String, options: Vec<&'static str>, at: Option<usize>, what: Which },
+    /// One of several, from a list that opens on a click.
+    List { label: &'static str, options: Vec<&'static str>, at: Option<usize>, what: Which },
     /// Built-in themes, followed by user-created custom themes, followed by the
     /// special `Custom` tile (always last).
     Themes {
@@ -356,6 +360,8 @@ pub struct Settings {
     at: Option<(f32, f32)>,
     /// Slider being held, by item.
     held: Option<usize>,
+    /// The list that is open, by item.
+    unfolded: Option<usize>,
     /// Shortcut waiting for its keys.
     listening: Option<usize>,
     trouble: Option<&'static str>,
@@ -367,6 +373,9 @@ pub struct Settings {
     under: ContainerVisual,
     text: Layer,
     over: ContainerVisual,
+    /// The open list, above all that moves on the page. Empty and tiny until then.
+    fold: Layer,
+    folded: bool,
     live: Live,
     /// Glass on what is pressed, and a light on the row below the pointer.
     bead: Bead,
@@ -448,6 +457,7 @@ impl Settings {
         let text = drawn(&sheet, nothing)?;
         text.visual.SetOffset(ui.v3(PAGE))?;
         let over = plain(&sheet)?;
+        let fold = drawn(&sheet, nothing)?;
         let below = plain(&root)?;
         let thumbs = [Thumb::new(ui, &below, true)?, Thumb::new(ui, &below, false)?];
         let (side, head, ask) = (drawn(&root, (SIDE, SIZE.1))?, drawn(&root, (SIZE.0 - SIDE, PAGE.1))?, drawn(&root, nothing)?);
@@ -455,7 +465,7 @@ impl Settings {
         let frame = Frame::open(ui, proc, SIZE, glass::ROUND, &root)?;
         Ok(Self {
             frame, glass, seen: None, page: Page::Look, last: std::array::from_fn(|i| SECTIONS[i].tabs[0].0), title: "", items: vec![], theme: Theme::default(), scroll: 0.0,
-            at: None, held: None, listening: None, trouble: None, sheet, under, text, over, live: Live::default(), bead, wash, side, head, thumbs, ask, tall: 0.0, washed: None, asked: false, pet: None, art: None, turned: None,
+            at: None, held: None, unfolded: None, listening: None, trouble: None, sheet, under, text, over, fold, folded: true, live: Live::default(), bead, wash, side, head, thumbs, ask, tall: 0.0, washed: None, asked: false, pet: None, art: None, turned: None,
             pictured: 0,
             samples: Default::default(),
             sky: None,
@@ -565,6 +575,7 @@ impl Settings {
         if turned {
             self.scroll = 0.0;
             self.held = None;
+            self.unfolded = None;
             self.listening = None;
             self.rename_edit = None;
             self.rename_all_selected = false;
@@ -677,9 +688,10 @@ impl Settings {
         self.listens() || (self.typing || !self.query.is_empty()) && matches!(key, BACK | ENTER | ESCAPE)
     }
 
-    /// True while the next keys go to a shortcut, the delete modal, or rename input.
+    /// True while the next keys go to a shortcut, an open list, the delete modal,
+    /// or rename input.
     pub fn listens(&self) -> bool {
-        self.listening.is_some() || self.delete_modal.is_some() || self.rename_edit.is_some()
+        self.listening.is_some() || self.unfolded.is_some() || self.delete_modal.is_some() || self.rename_edit.is_some()
     }
 
     fn longest(&self) -> f32 {
@@ -764,6 +776,7 @@ impl Settings {
             }
             if now.2 != was.2 {
                 self.text.redraw_from(ui, PAGE, |c| self.draw_items(ui, c))?;
+                self.paint_list(ui)?;
             }
             Ok(())
         })
@@ -771,7 +784,7 @@ impl Settings {
 
     /// Puts the light on the row below the pointer.
     fn point(&mut self, ui: &Ui) -> Result<()> {
-        let row = self.spot().filter(|at| self.held.is_none() && self.delete_modal.is_none() && (X..X + W).contains(&at.0)).and_then(|at| {
+        let row = self.spot().filter(|at| self.held.is_none() && self.unfolded.is_none() && self.delete_modal.is_none() && (X..X + W).contains(&at.0)).and_then(|at| {
             self.placed().find(|(_, _, r)| r.contains(&at.1)).filter(|(_, i, _)| presses(i)).map(|(_, _, r)| r)
         });
         let area = row.map(|r| (X + 5.0, r.start + 3.0, W - 10.0, r.end - r.start - 6.0));
@@ -813,10 +826,15 @@ impl Settings {
                         areas.extend([delete_icon_area(tile), tile]);
                     }
                 }
+                if let Item::List { options, .. } = item {
+                    areas.push(list_areas(options, r.start).0);
+                }
                 let key = matches!(item, Item::Key { .. }).then_some((n, usize::MAX));
                 areas.iter().position(|a| inside(*a, at)).map(|i| (n, i)).or(key)
             })
         });
+        // An open list lies over the rest.
+        let on = if let Some(list) = self.open_list() { list.over.map(|n| (usize::MAX, n)) } else { on };
         let modal = self.delete_modal.is_some() && [modal_layout().1, modal_layout().2].iter().any(|a| inside(*a, (x, y)));
         (section, tab, on, inside(CLOSE, (x, y)) || modal)
     }
@@ -837,7 +855,7 @@ impl Settings {
     }
 
     pub fn down(&mut self, ui: &Ui, x: f32, y: f32) -> Result<Option<Pick>> {
-        let typing = self.typing;
+        let (typing, open) = (self.typing, self.unfolded.is_some());
         let mut pick = self.hit(x, y);
         if pick.is_none() && typing && !self.typing {
             // Only to take the cursor out of the field.
@@ -846,7 +864,7 @@ impl Settings {
         if let Some(i) = self.held {
             self.live.hold(ui, &self.items[i], true)?;
             self.point(ui)?;
-        } else if pick.is_some() {
+        } else if pick.is_some() && !open {
             self.press(ui)?;
         }
         Ok(pick)
@@ -857,7 +875,8 @@ impl Settings {
         let Some(at) = self.spot() else { return Ok(()) };
         let Some((_, item, r)) = self.placed().find(|(_, _, r)| r.contains(&at.1)) else { return Ok(()) };
         // A plugin is a button as a whole, below those on it.
-        let button = buttons(item, r.start).into_iter().map(|b| b.0).find(|a| inside(*a, at));
+        // The glass that slides to a chosen pet is enough.
+        let button = buttons(item, r.start).into_iter().filter(|b| !matches!(b.1, Pick::Pet(_))).map(|b| b.0).find(|a| inside(*a, at));
         let row = presses(item).then_some((X + 5.0, r.start + 3.0, W - 10.0, r.end - r.start - 6.0));
         match button.filter(|a| a.2 < W).or(row) {
             Some(area) => self.bead.press_on(ui, area),
@@ -887,6 +906,11 @@ impl Settings {
         }
         if self.listening.take().is_some() {
             return Some(Pick::Quiet);
+        }
+        if let Some(OpenList { what, over, .. }) = self.open_list() {
+            // A click beside it only closes it.
+            self.unfolded = None;
+            return Some(over.map_or(Pick::Quiet, |n| Pick::Choose(what, n)));
         }
         let page = y + self.scroll;
         if let Some((target, name)) = self.rename_edit.take() {
@@ -943,6 +967,13 @@ impl Settings {
                 let pick = Pick::Choose(*what, n);
                 self.held = Some(i);
                 Some(pick)
+            }
+            Item::List { options, .. } => {
+                if !inside(list_areas(options, from).0, (x, y)) {
+                    return None;
+                }
+                self.unfolded = Some(i);
+                Some(Pick::Quiet)
             }
             Item::Themes { custom, .. } => {
                 let total = PRESETS.len() + custom.len() + 1;
@@ -1075,6 +1106,12 @@ impl Settings {
             self.rename_edit = Some((target, name));
             return Some(Pick::Quiet);
         }
+        if self.unfolded.is_some() {
+            return (key == ESCAPE).then(|| {
+                self.unfolded = None;
+                Pick::Quiet
+            });
+        }
         if self.listening.is_none() {
             match key {
                 ESCAPE => {
@@ -1135,6 +1172,7 @@ impl Settings {
             self.tall = tall;
         }
         self.text.redraw_from(ui, PAGE, |c| self.draw_items(ui, c))?;
+        self.paint_list(ui)?;
         self.side.redraw(ui, |c| self.draw_side(c))?;
         self.paint_head(ui)?;
         self.paint_ask(ui)

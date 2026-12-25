@@ -10,7 +10,7 @@ pub(super) struct Section {
     pub tabs: &'static [(Page, &'static str)],
 }
 
-pub(super) const SECTIONS: [Section; 7] = [
+pub(super) const SECTIONS: [Section; 8] = [
     Section {
         name: "Look", icon: &icons::DROP, tint: (0.35, 0.34, 0.84),
         tabs: &[(Page::Look, "Themes"), (Page::Colours, "Colours"), (Page::Extras, "Extras")],
@@ -29,8 +29,9 @@ pub(super) const SECTIONS: [Section; 7] = [
     },
     Section {
         name: "Cards", icon: &icons::STAR, tint: (1.0, 0.58, 0.0),
-        tabs: &[(Page::Music, "Music"), (Page::Focus, "Focus"), (Page::Todo, "To-do"), (Page::Pet, "Pet")],
+        tabs: &[(Page::Music, "Music"), (Page::Focus, "Focus"), (Page::Todo, "To-do")],
     },
+    Section { name: "Pet", icon: &icons::PAW, tint: (0.93, 0.36, 0.6), tabs: &[(Page::Pet, "Pet")] },
     Section {
         name: "Plugins", icon: &icons::BOLT, tint: (0.55, 0.36, 0.9),
         tabs: &[(Page::Plugins, "Installed"), (Page::Store, "Browse")],
@@ -53,9 +54,10 @@ pub(super) fn section(page: Page) -> usize {
     SECTIONS.iter().position(|s| s.tabs.iter().any(|t| t.0 == page)).unwrap_or(0)
 }
 
-/// The tabs above a page, which the studio and the search have none of.
+/// The tabs above a page. The studio, the search and a page that is alone have none.
 pub(super) fn tabs(page: Page) -> &'static [(Page, &'static str)] {
-    if matches!(page, Page::Studio | Page::Editor | Page::Search) { &[] } else { SECTIONS[section(page)].tabs }
+    let all = SECTIONS[section(page)].tabs;
+    if all.len() < 2 || matches!(page, Page::Studio | Page::Editor | Page::Search) { &[] } else { all }
 }
 
 /// Where each tab is. They end beside the button to close.
@@ -85,7 +87,7 @@ mod tests {
     fn tabs_leave_room_for_the_title() {
         for s in &SECTIONS {
             let areas = tab_areas(s.tabs[0].0);
-            assert!(areas[0].0 >= X + units(s.name) * 13.0, "{}", s.name);
+            assert!(areas.first().is_none_or(|a| a.0 >= X + units(s.name) * 13.0), "{}", s.name);
             assert!(areas.windows(2).all(|a| (a[0].0 + a[0].2 - a[1].0).abs() < 0.01));
         }
     }
