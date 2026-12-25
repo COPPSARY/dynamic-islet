@@ -125,8 +125,27 @@ The island [asks before connecting to new AI tools](ai-tools.md#connecting). If 
 before you decide, open the island and swipe to it.
 
 A short alert shows when you plug in or unplug, when the battery is low, when energy saver
-or the power mode changes, and when a Bluetooth device connects or leaves, with its
-battery level if it tells one.
+or the power mode changes, and when a Bluetooth device connects or leaves.
+
+### Bluetooth devices
+
+The device itself comes in and moves: a case opens and both earbuds rise out of it, headphones turn
+around, a controller tilts. The rings below it show the battery.
+
+| Device | What its rings show |
+|---|---|
+| AirPods and Beats | Left, right and case. In steps of 10% on Windows, exact on Linux and a Mac |
+| Earbuds with Google Fast Pair | Left, right and case on Windows and Linux |
+| Others | One level, if the device tells it |
+
+A device that tells nothing just says "Connected". Skylight does not guess.
+
+On Windows, AirPods tell their levels to everyone nearby. Skylight listens for eight seconds after
+yours connect, and shows nothing if a second pair of the same model is just as close.
+
+To see all of them without connecting anything, open **System** in settings and click one. If the
+picture does not look like yours, choose their shape and colour there while they
+are connected.
 
 ## Notifications
 

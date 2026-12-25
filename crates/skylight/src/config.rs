@@ -2,6 +2,8 @@
 
 use crate::i18n::Lang;
 use crate::pets::Animal;
+use crate::sources::bluetooth::Device;
+use skylight_model::{Buds, Thing, Tone};
 use crate::theme::{hex, unhex, Back, Corner, Kit, Spot, Theme, LENT};
 use notify::{event::{ModifyKind, RenameMode}, EventKind, RecursiveMode, Watcher};
 use std::{
@@ -220,6 +222,8 @@ pub struct Config {
     pub favourite: Option<String>,
     /// Apps whose notifications may appear.
     pub notify: Vec<String>,
+    /// How the user wants devices to look, by their names.
+    pub looks: Vec<(String, (Thing, Tone))>,
     /// The ID of the user's own app at the voice chat service, or empty for
     /// the one built in.
     pub discord_app: String,
@@ -256,7 +260,7 @@ impl Default for Config {
             // app window is nearly always under it.
             hide: if cfg!(target_os = "macos") { Hide::Off } else { Hide::Apps }, edge: true, alerts: true, motion: Motion::Windows, stretchy: true, single: true, power: true, devices: true, low: 20, memory: Memory::Open, pet: None, visits: true, visit_minutes: 45, visit_done: false, visit_notice: false,
             hide_when_idle: false, wide: true, lyrics: true, lyrics_beside: false, replies: true, private: false, updates: true, calls: true, numbers: true, offered: false, hooked: true, logged: true, agent: true, commands: false, usage: true, startup: true, focus: 25, rest: 5, quiet_break: false, focus_card: true, todo_card: false, plugin_news: true, plugin_auto: false, bar_icon: String::new(), bar_ai: true, bar_date: false, bar_clock: false, bar_battery: false, bar_tasks: false, shortcuts: true,
-            keys: ["Ctrl+Alt+I", "Ctrl+Alt+M", "Ctrl+Alt+P"].map(Into::into), lang: Lang::System, font: None, favourite: None, notify: vec![], discord_app: String::new() }
+            keys: ["Ctrl+Alt+I", "Ctrl+Alt+M", "Ctrl+Alt+P"].map(Into::into), lang: Lang::System, font: None, favourite: None, notify: vec![], looks: vec![], discord_app: String::new() }
     }
 }
 
@@ -302,6 +306,11 @@ fn slot(key: &str) -> Option<(usize, &str)> {
 }
 
 impl Config {
+    /// How a device looks: as the user chose, or as its kind does.
+    pub fn look_of(&self, device: &Device) -> (Thing, Tone) {
+        self.looks.iter().find(|l| l.0 == device.name).map_or_else(|| device.look(), |l| l.1)
+    }
+
     pub fn path() -> PathBuf {
         #[cfg(windows)]
         let base = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default());
@@ -579,6 +588,7 @@ impl Config {
                 "language" => c.lang = Lang::from_code(value),
                 "font" => c.font = (!value.is_empty()).then(|| value.into()),
                 "favourite" => c.favourite = (!value.is_empty()).then(|| value.into()),
+                "device_looks" => c.looks = value.split('|').filter_map(look).collect(),
                 "notify" => {
                     c.notify = value.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
                 }
@@ -767,6 +777,7 @@ impl Config {
              favourite = {}\n\
              # App names whose notifications may appear, separated by commas.\n\
              notify = {}\n\
+             device_looks = {}\n\
              # ID of your own Discord app, or empty for the built-in one.\n\
              discord_app = {}\n\
              # Look for a newer version once a day. It is only installed after a click.\n\
@@ -791,6 +802,7 @@ impl Config {
             self.font.as_deref().unwrap_or(""),
             self.favourite.as_deref().unwrap_or(""),
             self.notify.join(", "),
+            self.looks.iter().map(look_text).collect::<Vec<_>>().join(" | "),
             self.discord_app,
             yes(self.updates),
             self.active_custom.as_deref().unwrap_or(""),
@@ -1186,6 +1198,26 @@ fn values(text: &str) -> std::collections::HashMap<&str, &str> {
     }).collect()
 }
 
+/// Shape, colour and name of a device, such as `stem white My earbuds`.
+fn look(text: &str) -> Option<(String, (Thing, Tone))> {
+    let mut words = text.trim().splitn(3, ' ');
+    let shape = words.next()?;
+    let thing = SHAPES.iter().find(|s| s.0 == shape)?.1;
+    let tone = words.next()?;
+    let tone = Tone::ALL.into_iter().find(|t| format!("{t:?}").eq_ignore_ascii_case(tone))?;
+    Some((words.next().filter(|n| !n.is_empty())?.into(), (thing, tone)))
+}
+
+const SHAPES: [(&str, Thing); 5] = [
+    ("stem", Thing::Buds(Buds::Stem)), ("round", Thing::Buds(Buds::Round)), ("sport", Thing::Buds(Buds::Hook)),
+    ("headphones", Thing::Headphones), ("headset", Thing::Headset),
+];
+
+fn look_text((name, (thing, tone)): &(String, (Thing, Tone))) -> String {
+    let shape = SHAPES.iter().find(|s| s.1 == *thing).map_or("round", |s| s.0);
+    format!("{shape} {} {}", format!("{tone:?}").to_lowercase(), name.replace(['|', '\n', '\r'], " ").trim())
+}
+
 fn valid_value(key: &str, value: &str) -> bool {
     const BOOLS: &[&str] = &[
         "theme_snow", "theme_tree", "notch", "notch_split", "split_long", "show_in_fullscreen", "stretchy", "swipe_moves_one",
@@ -1321,6 +1353,7 @@ mod tests {
             font: Some("Some Font".into()),
             favourite: Some("Player.exe".into()),
             notify: vec!["Mail".into(), "Team Chat".into()],
+            looks: vec![("My buds, left = right".into(), (Thing::Buds(Buds::Hook), Tone::Pink)), ("耳机 Q45".into(), (Thing::Headphones, Tone::Silver))],
             discord_app: "123456789012345678".into(),
         };
         assert_eq!(Config::parse(&c.text()), c);

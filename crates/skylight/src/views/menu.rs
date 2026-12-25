@@ -101,10 +101,15 @@ pub enum Which {
     Language,
     NotchLayout,
     SplitLength,
+    /// Shape and colour of what is worn, by its place in the list.
+    Shape(u8),
+    Tone(u8),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick {
+    /// Shows how a device of this kind comes in.
+    Example(skylight_model::Thing),
     Theme(usize),
     /// Applies a user-created custom theme by stable unique ID.
     CustomTheme(String),

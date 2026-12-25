@@ -8,6 +8,7 @@ use crate::pets::{Animal, COLUMNS, ROWS};
 use crate::render::icons::{self, Icon};
 use crate::render::text::{style, Align};
 use crate::sources::behind::Shot;
+use crate::sources::bluetooth::{self, called, Device};
 use crate::sources::picture;
 use crate::sources::plugins::{Act, Listed, Mark};
 use crate::theme::{from_hsv, rgb, to_hsv, Back, Corner, Kit, Theme, LIGHT, PRESETS};
@@ -25,6 +26,7 @@ use crate::views::touch::{run1, run3, Bead, Thumb};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::time::{Duration, Instant};
+use skylight_model::{Film, Thing};
 use windows::core::{Interface, Result};
 use windows::Foundation::Numerics::Vector3;
 use windows::UI::Composition::{ContainerVisual, Visual};
@@ -151,6 +153,8 @@ pub enum Item {
     },
     /// All pets, and the one on the bar.
     Pets(Option<Animal>),
+    /// All kinds of devices, to click on one and see how it comes in.
+    Things,
     /// A shortcut, by its place in the settings.
     Key { label: &'static str, value: String, which: usize },
     /// Something to connect: its name, how that is going, and the button.
@@ -187,6 +191,7 @@ impl Item {
             Self::Preview(_) => PREVIEW_H,
             Self::RenameField { .. } => 54.0,
             Self::Pets(_) => INSET * 2.0 + (PET.1 + 10.0) * (Animal::ALL.len() + 1).div_ceil(PETS) as f32 + 12.0,
+            Self::Things => INSET * 2.0 + (PET.1 + 10.0) * Thing::ALL.len().div_ceil(PETS) as f32 - 10.0,
             _ => 46.0,
         }
     }
@@ -195,6 +200,19 @@ impl Item {
 /// What is lit below the pointer: a section, a tab, something on the page, and
 /// whether a button lies over it all.
 type Lit = (Option<usize>, Option<usize>, Option<(usize, usize)>, bool);
+
+/// A device as it stands on its card, in the middle of a square.
+fn still(thing: Thing, side: u32) -> Vec<u8> {
+    let high = (side as f32 / 1.42) as u32;
+    let model = thing.model(Device::example(thing).look().1);
+    let mut film = Film::new((side, high));
+    model.draw(&mut film, model.long);
+    let mut pixels = vec![0; (side * side * 4) as usize];
+    let from = ((side - high) / 2 * side * 4) as usize;
+    let picture = film.picture().pixels;
+    pixels[from..from + picture.len()].copy_from_slice(&picture);
+    pixels
+}
 
 /// Whether all of a row does something, and lights up for it.
 fn presses(item: &Item) -> bool {
@@ -367,6 +385,8 @@ pub struct Settings {
     pictured: u32,
     /// What the other themes are shown on.
     sky: Option<(Vec<u8>, u32)>,
+    /// The devices, only while they are shown.
+    things: Vec<(Vec<u8>, u32)>,
     /// Cached square thumbnails for custom theme images, keyed by theme ID.
     custom_thumbs: HashMap<String, (Option<String>, crate::theme::Spot, (Vec<u8>, u32))>,
     /// Centered delete confirmation modal: (theme_id, theme_name).
@@ -429,6 +449,7 @@ impl Settings {
             pictured: 0,
             samples: Default::default(),
             sky: None,
+            things: vec![],
             custom_thumbs: HashMap::new(),
             delete_modal: None,
             rename_edit: None,
@@ -576,6 +597,12 @@ impl Settings {
     /// Reads the pictures of the themes for a page that shows them, and drops them
     /// on any other.
     fn pictures(&mut self, ui: &Ui) {
+        if !self.items.iter().any(|i| matches!(i, Item::Things)) {
+            self.things = vec![];
+        } else if self.things.is_empty() {
+            let wide = (PET.0 * ui.scale).ceil() as u32;
+            self.things = Thing::ALL.map(|thing| (still(thing, wide), wide)).into();
+        }
         // The preview is as wide as the page.
         let wide = self.items.iter().map(|i| match i {
             Item::Preview(_) => W,
@@ -926,6 +953,11 @@ impl Settings {
                     return Some(Pick::OpenStudio);
                 }
                 None
+            }
+            Item::Things => {
+                let (column, row) = (((x - X - INSET) / (PET.0 + 10.0)).floor(), ((y - from - INSET) / (PET.1 + 10.0)).floor());
+                let on = column >= 0.0 && column < PETS as f32 && row >= 0.0;
+                on.then(|| Thing::ALL.get(row as usize * PETS + column as usize)).flatten().map(|t| Pick::Example(*t))
             }
             Item::Pets(_) => {
                 let column = ((x - X - INSET) / (PET.0 + 10.0)).floor();

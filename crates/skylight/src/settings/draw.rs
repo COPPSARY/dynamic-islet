@@ -235,6 +235,19 @@ impl Settings {
             Item::Preview(theme) => self.draw_preview(ui, c, theme, y),
             Item::RenameField { target, name } => self.draw_rename_field(c, target.as_deref(), name, y),
             Item::Pets(now) => draw_pets(ui, c, *now, y),
+            Item::Things => {
+                for (n, (thing, (pixels, side))) in Thing::ALL.iter().zip(&self.things).enumerate() {
+                    let (x, top) = (X + INSET + (n % PETS) as f32 * (PET.0 + 10.0), y + INSET + (n / PETS) as f32 * (PET.1 + 10.0));
+                    let area = (x, top, PET.0, PET.1 - 24.0);
+                    let over = self.at.is_some_and(|at| inside((x, top - self.scroll, PET.0, PET.1), at));
+                    c.card(area, 10.0, &c.color((0.0, 0.0, 0.0), 0.55)?);
+                    ui.gpu.rounded(c.dc, pixels, *side, (x + PET.0 / 2.0, top + area.3 / 2.0), PET.0, 0.0)?;
+                    c.frame(area, 10.0, 1.0, &c.white(if over { 0.4 } else { 0.12 })?);
+                    let label = (x - 4.0, top + PET.1 - 21.0, PET.0 + 8.0, 18.0);
+                    c.text.draw(c.dc, bluetooth::called(*thing), style(12.5, 520.0, Align::Center), label, &c.white(if over { 1.0 } else { 0.7 })?)?;
+                }
+                Ok(())
+            }
             Item::Link { label, note, good, button } => {
                 let (area, _) = buttons(item, y).remove(0);
                 let mut x = X + INSET;

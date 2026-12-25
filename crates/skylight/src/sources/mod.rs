@@ -2,6 +2,8 @@
 
 pub mod ai;
 pub mod alert;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod apple;
 pub mod apps;
 #[cfg_attr(windows, path = "../windows/sources/behind.rs")]
 #[cfg_attr(target_os = "macos", path = "../mac/sources/behind.rs")]
@@ -9,6 +11,8 @@ pub mod apps;
 pub mod behind;
 pub mod bluetooth;
 pub mod calls;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub mod fastpair;
 pub mod levels;
 pub mod lyrics;
 pub mod media;
@@ -84,6 +88,8 @@ pub enum Event {
     Volume,
     /// A Bluetooth device came or went, or told its battery level.
     Device(bluetooth::Device),
+    /// The next picture of a device that moves on its card.
+    Frame(crate::views::device::Frame),
     /// The system's number for the power mode now in effect.
     PowerMode(i32),
     /// Apps that use most memory.

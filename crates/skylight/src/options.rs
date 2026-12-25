@@ -8,6 +8,7 @@ use crate::i18n::{Lang, fill, tr, tr_ctx};
 #[cfg(windows)]
 use crate::lens;
 use crate::settings::Item;
+use crate::sources::bluetooth;
 use crate::sources::voice::BACK;
 use crate::sources::picture::{self, Picture};
 use crate::custom::CustomTheme;
@@ -16,9 +17,12 @@ use crate::render::text::Text;
 use crate::shape::Under;
 use crate::views::menu::{CustomFlag, End, Pick, Row, Slide, Which};
 use crate::{autostart, keys};
+use skylight_model::{Buds, Thing, Tone};
 use crate::config::discord_id;
 
 use os::{FONTS, LIKE_SYSTEM, STARTUP, UNANIMATED};
+
+const BUDS: [Buds; 3] = [Buds::Stem, Buds::Round, Buds::Hook];
 
 /// What is said of a chat app, whether that is good, and the button beside it.
 type Doing = (&'static str, Option<bool>, guide::Button);
@@ -552,6 +556,24 @@ impl App {
                     items.push(slide(tr("Low battery at"), "%", (5, 50), c.low, Slide::Low));
                 }
                 items.push(on(tr("Bluetooth devices"), c.devices, Pick::Devices, tr("Headphones, earbuds, keyboards and more")));
+                if c.devices {
+                    for (i, d) in bluetooth::worn().into_iter().take(4).enumerate() {
+                        let (thing, tone) = c.look_of(&d);
+                        if d.kind == bluetooth::Kind::Earbuds {
+                            items.push(Item::Choice {
+                                label: tr("Shape"), note: d.name.clone(), options: vec![tr("Stem"), tr("Round"), tr("Sport")],
+                                at: BUDS.iter().position(|b| Thing::Buds(*b) == thing), what: Which::Shape(i as u8),
+                            });
+                        }
+                        items.push(Item::Choice {
+                            label: tr("Colour"), note: d.name.clone(),
+                            options: vec![tr("White"), tr("Black"), tr("Silver"), tr("Blue"), tr("Pink")],
+                            at: Tone::ALL.iter().position(|t| *t == tone), what: Which::Tone(i as u8),
+                        });
+                    }
+                    items.push(Item::Head(tr("See how they come in")));
+                    items.push(Item::Things);
+                }
                 items.push(Item::Head(tr("Memory")));
                 items.push(Item::Choice {
                     label: tr("Memory use"), note: tr("Shows by itself when memory runs low").into(),
@@ -1214,6 +1236,20 @@ impl App {
             Pick::Choose(Which::Animations, i) => c.motion = MOTIONS[i],
             Pick::Choose(Which::Swipe, i) => c.single = i == 0,
             Pick::Choose(Which::Hide, i) => c.hide = HIDING[i],
+            Pick::Choose(Which::Shape(n), i) => {
+                if let Some(d) = bluetooth::worn().get(n as usize) {
+                    let look = (Thing::Buds(BUDS[i]), c.look_of(d).1);
+                    c.looks.retain(|l| l.0 != d.name);
+                    c.looks.push((d.name.clone(), look));
+                }
+            }
+            Pick::Choose(Which::Tone(n), i) => {
+                if let Some(d) = bluetooth::worn().get(n as usize) {
+                    let look = (c.look_of(d).0, Tone::ALL[i]);
+                    c.looks.retain(|l| l.0 != d.name);
+                    c.looks.push((d.name.clone(), look));
+                }
+            }
             Pick::Choose(Which::Memory, i) => c.memory = MEMORY[i],
             Pick::Choose(Which::Font, i) => c.font = FONTS[i].1.map(Into::into),
             Pick::Choose(Which::Language, i) => c.lang = LANGS[i],
@@ -1415,6 +1451,7 @@ impl App {
                 autostart::set(c.startup);
             }
             Pick::Update => self.update_now()?,
+            Pick::Example(thing) => self.status(Status::Example(bluetooth::Device::example(thing)))?,
             Pick::Search => page = self.settings.as_ref().map_or(page, |s| s.sought().map_or_else(|before| before, |_| Page::Search)),
             Pick::Later => self.leave_update()?,
             Pick::Updates => c.updates ^= true,

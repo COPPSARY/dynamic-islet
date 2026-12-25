@@ -1305,9 +1305,15 @@ impl App {
                         self.alert(Kind::Ai)?;
                     }
                 }
-                Event::Device(device) => {
+                Event::Device(mut device) => {
                     if self.config.devices {
+                        device.chosen = self.config.looks.iter().find(|l| l.0 == device.name).map(|l| l.1);
                         self.status(Status::Device(device))?;
+                    }
+                }
+                Event::Frame(frame) => {
+                    if let Some(view) = &mut self.views.status {
+                        view.frame(&self.ui, frame)?;
                     }
                 }
                 Event::PowerMode(mode) => {
@@ -1920,6 +1926,9 @@ impl App {
 
     /// Shows an alert that had to wait, unless it is out of date.
     fn next_alert(&mut self) -> Result<()> {
+        if let Some(next) = self.views.status.as_mut().and_then(StatusView::next) {
+            return self.status(next);
+        }
         while let Some(kind) = self.later.pop() {
             let current = match kind {
                 // It comes another time.
@@ -2354,6 +2363,9 @@ impl App {
             if self.drawn.2 + SPARE <= CANVAS.1 && self.windows.room > CANVAS.1 {
                 self.make_room(CANVAS.1)?;
             }
+            if let Some(view) = &mut self.views.status {
+                view.rest()?;
+            }
             self.ui.gpu.trim();
             self.save_memory();
         } else if id == Timer::Tick as usize {
@@ -2491,7 +2503,7 @@ impl App {
         self.mind.stir(Instant::now());
         self.state.alert(kind);
         self.start(Timer::Alert, match kind {
-            Kind::Status => BRIEF,
+            Kind::Status => self.views.status.as_ref().and_then(StatusView::stays).unwrap_or(BRIEF),
             Kind::Update => {
                 self.mentioned();
                 OFFER

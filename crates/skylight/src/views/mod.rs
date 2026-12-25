@@ -8,6 +8,7 @@ pub mod call;
 #[cfg_attr(target_os = "linux", path = "../linux/views/clock.rs")]
 mod clock;
 pub mod connect;
+pub mod device;
 pub mod draft;
 pub mod extras;
 pub mod focus;

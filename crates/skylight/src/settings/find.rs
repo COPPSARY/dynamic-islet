@@ -17,6 +17,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Animations", "motion speed effects smooth"),
     ("Stretch when pulled", "rubber bounce elastic"),
     ("Memory use", "ram"),
+    ("Bluetooth devices", "airpods earphones headset mouse controller gamepad speaker connect"),
     ("Low battery at", "power charge percent"),
     ("Charging and power mode", "battery plug energy"),
     ("Show calls", "meeting microphone mute phone voice"),
@@ -141,6 +142,21 @@ fn found(typed: &str, tab: &str, items: Vec<Item>) -> (u32, Vec<Item>) {
                 }
                 continue;
             }
+            Item::Things => {
+                for thing in Thing::ALL {
+                    let also = match thing {
+                        Thing::Buds(_) => "airpods earphones earbuds bluetooth",
+                        Thing::Headphones | Thing::Headset => "airpods max headphones bluetooth",
+                        Thing::Gamepad => "gamepad joystick bluetooth",
+                        _ => "bluetooth",
+                    };
+                    if let Some(s) = score(typed, called(thing), also, "") {
+                        best = best.min(s);
+                        all.push(Item::Row(Row::new(called(thing), End::Word(tr("See it")), Pick::Example(thing))));
+                    }
+                }
+                continue;
+            }
             Item::Pets(_) => {
                 for pet in Animal::ALL {
                     if let Some(s) = score(typed, tr(pet.name()), "", "") {
@@ -192,6 +208,17 @@ pub fn results(typed: &str, items: impl Fn(Page) -> Vec<Item>) -> Vec<Item> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn devices_are_found_by_what_people_call_them() {
+        let names = |typed: &str| {
+            let (_, all) = found(typed, "System", vec![Item::Things]);
+            all.iter().map(|i| if let Item::Row(r) = i { r.label.clone() } else { panic!() }).collect::<Vec<_>>()
+        };
+        assert_eq!(names("airpods").len(), 5);
+        assert_eq!(names("gamepad"), ["Controller"]);
+        assert_eq!(names("bluetooth").len(), Thing::ALL.len());
+    }
 
     fn row(name: &str) -> Item {
         Item::Row(Row::new(name, End::More, Pick::Usage))

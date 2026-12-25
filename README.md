@@ -27,7 +27,7 @@ when you point at it, and gets out of the way of your windows.
 - **AI tools:** usage limits, sessions and replies. Answer questions and permission requests from the island.
 - **Builds and tests:** put `sky` in front of a command to see when it passes or fails.
 - **Calls:** time, volume and mute while your microphone is in use, and who is talking.
-- **Alerts:** battery, Bluetooth devices, low memory, and notifications from the apps you pick.
+- **Alerts:** battery, low memory, Bluetooth devices that move as they connect, with the battery of each earbud and the case, and notifications from the apps you pick.
 - **Focus timer:** work and break rounds, which can pause your music.
 - **To-do:** a short list for today, with tasks that come back every day.
 - **Plugins:** browse cards that others made, or [make your own](docs/plugins.md) in any language.
