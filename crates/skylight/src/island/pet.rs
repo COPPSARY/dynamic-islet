@@ -67,6 +67,63 @@ impl Act {
     }
 }
 
+/// Why the pet comes by in a card of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// It has just moved in.
+    New,
+    /// Only to say hi.
+    Passing,
+    /// An AI tool is done.
+    Done,
+    /// A notification came.
+    Notice,
+}
+
+/// How long it waits for the card about that to close.
+const PATIENT: Duration = Duration::from_secs(30);
+/// Notifications may come one after another, and the pet not each time.
+const APART: Duration = Duration::from_secs(60);
+
+/// What the pet wants to come by for, once the card about it has closed.
+#[derive(Default)]
+pub struct Errand {
+    next: Option<(Why, Instant)>,
+    /// When it last came for a notification.
+    noticed: Option<Instant>,
+}
+
+impl Errand {
+    pub fn hear(&mut self, why: Why, now: Instant) {
+        if why == Why::Notice {
+            let soon = self.noticed.is_some_and(|t| now.duration_since(t) < APART);
+            // An AI tool that is done matters more.
+            let better = self.next.is_some_and(|n| n.0 == Why::Done && now.duration_since(n.1) < PATIENT);
+            if soon || better {
+                return;
+            }
+        }
+        self.next = Some((why, now));
+    }
+
+    /// The user has read the card, so there is nothing left to tell.
+    pub fn forget(&mut self) {
+        self.next = None;
+    }
+
+    /// The card has closed. What it comes for, unless that is old by now.
+    pub fn go(&mut self, now: Instant) -> Option<Why> {
+        let (why, heard) = self.next.take()?;
+        if now.duration_since(heard) >= PATIENT {
+            return None;
+        }
+        if why == Why::Notice {
+            self.noticed = Some(now);
+        }
+        Some(why)
+    }
+}
+
 /// How a build ended.
 struct News {
     good: bool,
@@ -280,6 +337,38 @@ mod tests {
         m.built(false, now);
         m.look(now, false, &[]);
         assert_eq!(m.look(late, true, &[]), Asleep);
+    }
+
+    #[test]
+    fn it_comes_once_for_what_happened_and_not_for_old_news() {
+        let (mut e, now) = (Errand::default(), Instant::now());
+        assert_eq!(e.go(now), None);
+        e.hear(Why::Done, now);
+        assert_eq!((e.go(now + S * 5), e.go(now + S * 5)), (Some(Why::Done), None));
+        e.hear(Why::Done, now);
+        assert_eq!(e.go(now + PATIENT), None);
+        e.hear(Why::Done, now);
+        e.forget();
+        assert_eq!(e.go(now), None);
+        // The tool matters more than a notification, whichever was first.
+        for two in [[Why::Done, Why::Notice], [Why::Notice, Why::Done]] {
+            two.into_iter().for_each(|why| e.hear(why, now));
+            assert_eq!(e.go(now), Some(Why::Done));
+        }
+    }
+
+    #[test]
+    fn many_notifications_bring_it_once_a_minute() {
+        let (mut e, now) = (Errand::default(), Instant::now());
+        e.hear(Why::Notice, now);
+        assert_eq!(e.go(now), Some(Why::Notice));
+        e.hear(Why::Notice, now + APART - MS);
+        assert_eq!(e.go(now + APART - MS), None);
+        // That does not hold back an AI tool.
+        e.hear(Why::Done, now + S);
+        assert_eq!(e.go(now + S), Some(Why::Done));
+        e.hear(Why::Notice, now + APART);
+        assert_eq!(e.go(now + APART), Some(Why::Notice));
     }
 
     #[test]

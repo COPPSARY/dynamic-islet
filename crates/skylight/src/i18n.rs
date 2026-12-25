@@ -190,7 +190,7 @@ const ZH: &[(&str, &str)] = &[
     ("5 h used", "5小时用量"),
     ("AI tools", "AI 工具"),
     ("APPLICATION ID", "应用 ID"),
-    ("About every 45 minutes, to say hi. Not in calls or focus rounds", "大约每 45 分钟来打个招呼，通话和专注时不打扰"),
+    ("About every", "大约每隔"),
     ("Add Redirect", "添加重定向"),
     ("Add a task", "添加待办事项"),
     ("Add to island", "添加到灵动岛"),
@@ -198,6 +198,7 @@ const ZH: &[(&str, &str)] = &[
     ("Alerts", "通知"),
     ("Alerts while hidden", "隐藏时显示提醒"),
     ("All done", "全部完成"),
+    ("All finished!", "全部搞定！"),
     ("All settings", "全部设置"),
     ("Allow", "允许"),
     ("Also low battery and energy saver", "也包括低电量和节能模式提醒"),
@@ -214,6 +215,7 @@ const ZH: &[(&str, &str)] = &[
     ("Apps appear here after they notify you", "应用发送通知后会显示在这里"),
     ("Apps that may show notifications", "可显示通知的应用"),
     ("Asks before every one, even those it runs by itself", "每次执行命令前都会询问，包括它自动运行的命令"),
+    ("At most once a minute", "每分钟最多一次"),
     ("Authorize", "授权"),
     ("Auto hide", "自动隐藏"),
     ("Back", "返回"),
@@ -256,6 +258,9 @@ const ZH: &[(&str, &str)] = &[
     ("Click {app} there, then turn off notification banners", "点击 {app}，然后关闭“显示通知横幅”"),
     ("Colour", "颜色"),
     ("Colour strength", "色彩强度"),
+    ("Come and have a look!", "快来看看吧！"),
+    ("Comes after notifications", "收到通知后出现"),
+    ("Comes when an AI tool is done", "AI 工具完成时出现"),
     ("Connect {chat}", "连接 {chat}"),
     ("Connected", "已连接"),
     ("Connected. Shows who wrote, never what they wrote", "已连接。只显示谁发来消息，不显示具体内容"),
@@ -279,6 +284,7 @@ const ZH: &[(&str, &str)] = &[
     ("Deafen", "拒听"),
     ("Deny", "拒绝"),
     ("Desktop notifications", "桌面通知"),
+    ("Did you see that?", "你看到了吗？"),
     ("Disconnect", "断开连接"),
     ("Disconnected", "已断开"),
     ("Dog", "狗"),
@@ -329,6 +335,7 @@ const ZH: &[(&str, &str)] = &[
     ("Its plugin.json has a mistake in it", "其 plugin.json 有错误"),
     ("Its plugin.json names no command", "其 plugin.json 未指定命令"),
     ("Just saying hi", "来打个招呼"),
+    ("Just to say hi. Not in calls or focus rounds", "只是来打个招呼，通话和专注时不打扰"),
     ("Keep planning", "继续规划"),
     ("Keep the pop-up", "保留弹窗"),
     ("Keyboard shortcuts", "键盘快捷键"),
@@ -457,6 +464,7 @@ const ZH: &[(&str, &str)] = &[
     ("Rest on the top edge to call it", "悬停顶边唤出灵动岛"),
     ("Ribbon", "丝带"),
     ("Richness", "饱和度"),
+    ("Right after the card about it", "在相应卡片关闭后出现"),
     ("Round", "圆角"),
     ("Round, cut straight across, or cut on two sides", "可选圆角、四角平直切边或对角两侧斜切"),
     ("Running", "运行中"),
@@ -497,6 +505,7 @@ const ZH: &[(&str, &str)] = &[
     ("Some screen recorders show it anyway", "部分录屏软件仍会将其录入"),
     ("Someone", "某位用户"),
     ("Something else", "其他（自行输入）"),
+    ("Something new for you!", "有新消息哦！"),
     ("Spider-Man", "蜘蛛侠"),
     ("Split", "两侧"),
     ("Split bar", "分栏长度"),
@@ -579,7 +588,9 @@ const ZH: &[(&str, &str)] = &[
     ("You", "你"),
     ("You are doing great", "你做得很棒"),
     ("You cancelled it", "你取消了操作"),
+    ("You got a notification!", "你收到一条通知！"),
     ("You have unsaved changes", "你有未保存的更改"),
+    ("Your AI is done!", "你的 AI 完成了！"),
     ("Your icon", "你的图标"),
     ("Your own {chat} app", "你自己的 {chat} 应用"),
     ("Your plugins", "你的插件"),
@@ -681,7 +692,8 @@ mod tests {
         for pet in crate::pets::Animal::ALL {
             assert!(lookup_zh(pet.name()).is_some(), "missing pet: {}", pet.name());
         }
-        for says in crate::views::visit::SAYS {
+        use crate::views::visit::{DONE, NOTICED, SAYS};
+        for says in SAYS.into_iter().chain(DONE).chain(NOTICED) {
             assert!(lookup_zh(says).is_some(), "missing greeting: {says}");
         }
         assert!(lookup_zh("Language").is_some() && lookup_zh("System").is_some());

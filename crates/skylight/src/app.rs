@@ -2,7 +2,7 @@
 
 use crate::config::{Config, Hide, Memory as Shown, Motion};
 use crate::guide::{self, Stage};
-use crate::island::pet::Mind;
+use crate::island::pet::{Errand, Mind, Why};
 use crate::island::pull::{self, Bend, Pull, Step};
 use crate::island::state::{Edge, Kind, State, View};
 use crate::settings::Settings;
@@ -63,9 +63,10 @@ const KEYED: Duration = Duration::from_secs(6);
 const ALERT: Duration = Duration::from_secs(5);
 /// Chargers and headsets say less.
 const BRIEF: Duration = Duration::from_millis(3600);
-/// Minutes until the pet comes by again, in turn, so that it stays a surprise.
-/// When it would be in the way it tries again a little later.
-const VISITS: [u64; 4] = [40, 55, 45, 35];
+/// Seconds until the pet comes by again, for each minute the user chose. They
+/// take turns, so that it stays a surprise. When it would be in the way it tries
+/// again a little later.
+const VISITS: [u64; 4] = [54, 72, 60, 48];
 const LATER: Duration = Duration::from_secs(5 * 60);
 /// How long a crossed out task stays to be seen.
 const CROSSED: Duration = Duration::from_millis(700);
@@ -218,6 +219,7 @@ pub struct App {
     petted: bool,
     /// How often it came by in a card of its own.
     visits: usize,
+    errand: Errand,
     settings: Option<Settings>,
     /// Colours of the theme as the sliders have them. Black alone would forget
     /// its hue.
@@ -525,6 +527,7 @@ impl App {
             perch: None,
             petted: false,
             visits: 0,
+            errand: Errand::default(),
             settings: None,
             seen: None,
             behind: None,
@@ -1055,9 +1058,9 @@ impl App {
         Ok(())
     }
 
-    fn plan_visit(&mut self) {
+    pub(super) fn plan_visit(&mut self) {
         if self.config.pet.is_some() && self.config.visits {
-            self.start(Timer::Visit, Duration::from_secs(60 * VISITS[self.visits % VISITS.len()]));
+            self.start(Timer::Visit, Duration::from_secs(u64::from(self.config.visit_minutes) * VISITS[self.visits % VISITS.len()]));
         } else {
             self.stop(Timer::Visit);
         }
@@ -1073,16 +1076,29 @@ impl App {
     }
 
     /// The pet comes by in a card of its own. New here, it says hello.
-    pub(super) fn visit(&mut self, new: bool) -> Result<()> {
+    pub(super) fn visit(&mut self, why: Why) -> Result<()> {
         let Some(animal) = self.config.pet else { return Ok(()) };
         if let Some(old) = self.views.visit.take() {
             old.remove(&self.main)?;
         }
-        let times = if new { 0 } else { self.visits + 1 };
+        let times = if why == Why::New { 0 } else { self.visits + 1 };
         self.visits = times;
-        self.views.visit = Some(Visit::new(&self.ui, &self.main, animal, times)?);
+        self.views.visit = Some(Visit::new(&self.ui, &self.main, animal, why, times)?);
         self.plan_visit();
         self.alert(Kind::Pet)
+    }
+
+    /// The time of a card is over. The pet comes after it, if it is about
+    /// something the pet should come for.
+    fn follow_up(&mut self) -> Result<()> {
+        // Another card had to wait and comes first.
+        if matches!(self.state.view(), View::Expanded(_)) {
+            return Ok(());
+        }
+        match self.errand.go(Instant::now()) {
+            Some(why) if self.welcome() => self.visit(why),
+            _ => Ok(()),
+        }
     }
 
     /// Shows the pet's mood, and looks again when that will change.
@@ -1299,6 +1315,9 @@ impl App {
         let seen = self.state.view() == View::Expanded(Kind::Ai) || self.opened.is_some_and(|o| o.pair);
         let reading = (self.hover || self.typing()) && seen;
         if let Some(news) = news.filter(|n| !launch::in_front(&n.pids) && (n.waiting || !reading)) {
+            if self.config.visit_done && !news.waiting {
+                self.errand.hear(Why::Done, Instant::now());
+            }
             if let Some(view) = &mut self.views.ai {
                 view.announce(&self.ui, Some(news))?;
             }
@@ -1746,6 +1765,9 @@ impl App {
         }
         // It may be the first of the chat app, which then is connected.
         self.fill_settings(Some(Page::Talk), None)?;
+        if self.config.visit_notice {
+            self.errand.hear(Why::Notice, Instant::now());
+        }
         self.alert(Kind::Notice)
     }
 
@@ -2235,7 +2257,7 @@ impl App {
         } else if id == Timer::Pet as usize {
             self.follow_pet()?;
         } else if id == Timer::Visit as usize {
-            if self.welcome() { self.visit(false)? } else { self.start(Timer::Visit, LATER) }
+            if self.welcome() { self.visit(Why::Passing)? } else { self.start(Timer::Visit, LATER) }
         } else if id == Timer::Second as usize {
             self.second()?;
         } else if id == Timer::Talk as usize {
@@ -2253,9 +2275,13 @@ impl App {
         } else if id == Timer::Alert as usize {
             // While being read or waiting for an answer, look again shortly.
             if self.hover || self.typing() || self.views.ai.as_ref().is_some_and(Ai::has_asks) {
+                if self.hover {
+                    self.errand.forget();
+                }
                 self.start(Timer::Alert, Duration::from_secs(1));
             } else {
                 self.end_alert()?;
+                self.follow_up()?;
             }
         } else if id == Timer::Tidy as usize || id == Timer::Minute as usize {
             if let Some(view) = &mut self.views.ai {

@@ -60,6 +60,7 @@ pub enum Slide {
     LineHue,
     LineRich,
     Low,
+    Visits,
     Work,
     Rest,
 }
@@ -104,6 +105,8 @@ pub enum Pick {
     /// Another pet, or none.
     Pet(Option<Animal>),
     Visits,
+    VisitDone,
+    VisitNotice,
     Power,
     Devices,
     Page(Page),

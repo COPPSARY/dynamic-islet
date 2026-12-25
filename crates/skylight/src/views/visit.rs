@@ -4,6 +4,7 @@
 use super::pet::{dot, happy, Film, Play, Reel, Step};
 use super::{left, Activity, Form, Pointer, PILL};
 use crate::i18n::tr;
+use crate::island::pet::Why;
 use crate::pets::{Air, Animal, Eye, Mouth, Paw, Pose, COLUMNS, ROWS};
 use crate::render::text::{style, Align};
 use crate::shape::Shape;
@@ -26,6 +27,9 @@ pub const SAYS: [&str; 8] = [
     "Hello!", "Just saying hi", "Had some water yet?", "Look what I can do", "Time to stretch?", "You are doing great",
     "Take a little break?", "I was thinking of you",
 ];
+/// When an AI tool is done, and when a notification came.
+pub const DONE: [&str; 3] = ["Your AI is done!", "All finished!", "Come and have a look!"];
+pub const NOTICED: [&str; 3] = ["Something new for you!", "Did you see that?", "You got a notification!"];
 
 pub struct Visit {
     card: Layer,
@@ -33,24 +37,38 @@ pub struct Visit {
     root: ContainerVisual,
     reel: Reel,
     animal: Animal,
-    /// How often it came before.
-    times: usize,
+    /// Which of its three ways to come.
+    way: usize,
     open: bool,
 }
 
 /// What it says the next time. The greeting is only for the first.
-fn says(times: usize) -> &'static str {
-    if times == 0 { SAYS[0] } else { SAYS[1 + (times - 1) % (SAYS.len() - 1)] }
+fn says(why: Why, times: usize) -> &'static str {
+    match why {
+        Why::Done => DONE[times % DONE.len()],
+        Why::Notice => NOTICED[times % NOTICED.len()],
+        _ if times == 0 => SAYS[0],
+        _ => SAYS[1 + (times - 1) % (SAYS.len() - 1)],
+    }
+}
+
+/// It dances when something is done, and has a look first after a notification.
+fn way(why: Why, times: usize) -> usize {
+    match why {
+        Why::Notice => 1,
+        Why::Done => 2,
+        _ => times % 3,
+    }
 }
 
 /// What it does, and how many dots below its place it is meanwhile.
-fn comes(times: usize) -> Vec<(Step, i32)> {
+fn comes(way: usize) -> Vec<(Step, i32)> {
     let calm = Pose::default();
     let mut all: Vec<(Step, i32)> = vec![];
     // The card opens first.
     all.push(((30, calm, vec![]), ROWS as i32));
     let mut from = ROWS as i32;
-    if times % 3 == 1 {
+    if way == 1 {
         // It has a look first who is there.
         for (time, y, look) in [(6, 13, 0), (6, 10, 0), (34, 9, -1), (34, 9, 1), (16, 9, 0)] {
             all.push(((time, Pose { eye: Eye::Shiny, mouth: Mouth::Small, look, ..calm }, vec![]), y));
@@ -63,7 +81,7 @@ fn comes(times: usize) -> Vec<(Step, i32)> {
     }
     let mut p = Play::new();
     p.add(9, Pose { tall: -1, ..happy() }, vec![]);
-    match times % 3 {
+    match way {
         0 => {
             p.wave(8);
             p.hop(0, None);
@@ -100,7 +118,7 @@ fn film(animal: Animal, steps: &[(Step, i32)]) -> Film {
 }
 
 impl Visit {
-    pub fn new(ui: &Ui, main: &Shape, animal: Animal, times: usize) -> Result<Self> {
+    pub fn new(ui: &Ui, main: &Shape, animal: Animal, why: Why, times: usize) -> Result<Self> {
         let root = ui.c.CreateContainerVisual()?;
         root.SetOpacity(0.0)?;
         let reel = Reel::new(ui, (COLUMNS, ROWS), dot(ui.scale) * LARGE, &root)?;
@@ -108,14 +126,14 @@ impl Visit {
         let x = PAD + dot(ui.scale) * LARGE * COLUMNS as f32 / ui.scale + 16.0;
         let card = ui.layer(SIZE, |c| {
             let (says, name) = (style(16.0, 640.0, Align::Left), style(13.5, 520.0, Align::Left));
-            c.text.draw(c.dc, tr(self::says(times)), says, (x, h / 2.0 - 21.0, w - x - 12.0, 23.0), &c.white(1.0)?)?;
+            c.text.draw(c.dc, tr(self::says(why, times)), says, (x, h / 2.0 - 21.0, w - x - 12.0, 23.0), &c.white(1.0)?)?;
             c.text.draw(c.dc, tr(animal.name()), name, (x, h / 2.0 + 1.0, w - x - 12.0, 20.0), &c.white(0.55)?)
         })?;
         let put = main.content.Children()?;
         put.InsertAtTop(&card.visual)?;
         put.InsertAtTop(&root)?;
         let bubble = ui.layer((PILL, PILL), |_| Ok(()))?;
-        Ok(Self { card, bubble, root, reel, animal, times, open: false })
+        Ok(Self { card, bubble, root, reel, animal, way: way(why, times), open: false })
     }
 
     pub fn remove(&self, main: &Shape) -> Result<()> {
@@ -138,7 +156,7 @@ impl Activity for Visit {
             self.card.visual.SetOffset(ui.v3((x, 0.0)))?;
             let y = ((SIZE.1 - BELOW) * ui.scale - high).round();
             self.root.SetOffset(Vector3 { x: ((x + PAD) * ui.scale).round(), y, z: 0.0 })?;
-            let mut steps = comes(self.times);
+            let mut steps = comes(self.way);
             if !ui.motion {
                 // It is just there, and waves.
                 steps = vec![((1, Pose { right: Paw::Up, mouth: Mouth::Open, ..happy() }, vec![]), 0)];
@@ -169,7 +187,7 @@ mod tests {
 
     #[test]
     fn it_comes_up_and_is_done_before_the_card_closes() {
-        for times in 0..9 {
+        for times in 0..3 {
             let steps = comes(times);
             let long: u32 = steps.iter().map(|s| s.0 .0).sum();
             assert!(u128::from(long) * 10 <= STAYS.as_millis() && long > 350, "{times}: {long}");
@@ -184,10 +202,11 @@ mod tests {
 
     #[test]
     fn it_says_something_else_each_time() {
-        assert_eq!(says(0), "Hello!");
-        let round: Vec<_> = (1..SAYS.len()).map(says).collect();
+        assert_eq!(says(Why::New, 0), "Hello!");
+        let round: Vec<_> = (1..SAYS.len()).map(|n| says(Why::Passing, n)).collect();
         assert!(!round.contains(&"Hello!") && (1..round.len()).all(|i| !round[..i].contains(&round[i])));
-        assert_eq!(says(SAYS.len()), round[0]);
+        assert_eq!(says(Why::Passing, SAYS.len()), round[0]);
+        assert!((0..9).all(|n| DONE.contains(&says(Why::Done, n)) && NOTICED.contains(&says(Why::Notice, n))));
     }
 
     #[test]
