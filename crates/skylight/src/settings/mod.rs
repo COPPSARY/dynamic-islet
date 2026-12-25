@@ -239,9 +239,21 @@ fn wide(text: &str) -> f32 {
     units(text) * 7.6 + 36.0
 }
 
-/// Character count where CJK and full-width glyphs count for almost two Latin ones.
+/// Character count where CJK and full-width glyphs count for almost two Latin ones,
+/// and Khmer signs above or below a letter for none.
 pub fn units(text: &str) -> f32 {
-    text.chars().map(|c| if fullwidth(c) { 1.85 } else { 1.0 }).sum()
+    let mut before = ' ';
+    text.chars().map(|c| {
+        // The letter after a coeng goes below the one before it.
+        let below = std::mem::replace(&mut before, c) == '\u{17d2}';
+        match c {
+            '\u{200b}' | '\u{17b7}'..='\u{17bd}' | '\u{17c6}' | '\u{17c9}'..='\u{17d3}' => 0.0,
+            '\u{1780}'..='\u{17b3}' if below => 0.3,
+            '\u{1780}'..='\u{17ff}' => 1.3,
+            _ if fullwidth(c) => 1.85,
+            _ => 1.0,
+        }
+    }).sum()
 }
 
 fn fullwidth(c: char) -> bool {

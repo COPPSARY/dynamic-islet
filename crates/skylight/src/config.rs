@@ -216,7 +216,7 @@ pub struct Config {
     /// play or pause.
     pub shortcuts: bool,
     pub keys: [String; 3],
-    /// Interface language: follows the system unless set to English or Chinese.
+    /// Interface language: English until another is picked.
     pub lang: Lang,
     /// Installed font family to use instead of the bundled one.
     pub font: Option<String>,
@@ -262,7 +262,7 @@ impl Default for Config {
             // app window is nearly always under it.
             hide: if cfg!(target_os = "macos") { Hide::Off } else { Hide::Apps }, edge: true, alerts: true, motion: Motion::Windows, stretchy: true, single: true, power: true, devices: true, low: 20, memory: Memory::Open, pet: None, pet_names: vec![], visits: true, visit_minutes: 45, visit_done: false, visit_notice: false,
             hide_when_idle: false, wide: true, lyrics: true, lyrics_beside: false, replies: true, private: false, updates: true, calls: true, numbers: true, offered: false, hooked: true, logged: true, agent: true, commands: false, usage: true, startup: true, focus: 25, rest: 5, quiet_break: false, focus_card: true, todo_card: false, plugin_news: true, plugin_auto: false, bar_icon: String::new(), bar_ai: true, bar_date: false, bar_clock: false, bar_battery: false, bar_tasks: false, shortcuts: true,
-            keys: ["Ctrl+Alt+I", "Ctrl+Alt+M", "Ctrl+Alt+P"].map(Into::into), lang: Lang::System, font: None, favourite: None, notify: vec![], looks: vec![], discord_app: String::new() }
+            keys: ["Ctrl+Alt+I", "Ctrl+Alt+M", "Ctrl+Alt+P"].map(Into::into), lang: Lang::default(), font: None, favourite: None, notify: vec![], looks: vec![], discord_app: String::new() }
     }
 }
 
@@ -800,7 +800,7 @@ impl Config {
              key_open = {}\n\
              key_next_player = {}\n\
              key_play = {}\n\
-             # Interface language: system, english or chinese. System uses Chinese on a Simplified Chinese desktop.\n\
+             # Interface language: khmer, english, chinese or turkish. With system it follows the desktop, and is English if that is in none of them.\n\
              language = {}\n\
              # Name of an installed font, or empty for the built-in one.\n\
              font = {}\n\
@@ -1270,7 +1270,7 @@ fn valid_value(key: &str, value: &str) -> bool {
         "low_battery" | "settings_black" | "pet_minutes" | "focus_minutes" | "break_minutes" => value.parse::<u32>().is_ok(),
         "memory" => matches!(value, "off" | "open" | "bar"),
         "pet" => matches!(value, "no" | "off") || Animal::named(value).is_some(),
-        "language" => matches!(value, "system" | "english" | "chinese"),
+        "language" => matches!(value, "system" | "khmer" | "english" | "chinese" | "turkish"),
         "discord_app" => value.is_empty() || discord_id(value).is_some(),
         _ => match slot(key) {
             Some((_, "_place")) => value.split_whitespace().count() == 3 && value.split_whitespace().all(|v| v.parse::<u32>().is_ok()),
@@ -1502,9 +1502,14 @@ mod tests {
 
     #[test]
     fn a_half_written_language_keeps_the_current_one() {
+        // English until another is picked, but a file that follows the desktop still does.
+        assert_eq!(Config::default().lang, Lang::English);
+        assert_eq!(Config::update("language = system\n", &Config::default()).unwrap().lang, Lang::System);
         let current = Config { lang: Lang::Chinese, ..Config::default() };
         assert!(Config::update("language = chi\n", &current).is_none());
         assert_eq!(Config::update("language = english\n", &current).unwrap().lang, Lang::English);
+        assert_eq!(Config::update("language = turkish\n", &current).unwrap().lang, Lang::Turkish);
+        assert_eq!(Config::update("language = khmer\n", &current).unwrap().lang, Lang::Khmer);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use super::*;
 const WORDS: &[(&str, &str)] = &[
     ("Glass to black", "dark light transparent transparency opacity see-through window background"),
     ("Hide from screenshots and sharing", "privacy private record recording stream obs zoom teams"),
-    ("Language", "chinese english translate translation"),
+    ("Language", "khmer cambodian chinese turkish english translate translation"),
     ("Font", "text letters typeface"),
     ("Check for updates", "upgrade version new"),
     ("Look for new versions", "update upgrade"),

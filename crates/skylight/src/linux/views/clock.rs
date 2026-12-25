@@ -44,6 +44,16 @@ fn weekday_zh(at: i64) -> &'static str {
         .get(local_parts(at).2 as usize).copied().unwrap_or("")
 }
 
+fn weekday_tr(at: i64) -> &'static str {
+    ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"]
+        .get(local_parts(at).2 as usize).copied().unwrap_or("")
+}
+
+fn weekday_km(at: i64) -> &'static str {
+    ["អាទិត្យ", "ច័ន្ទ", "អង្គារ", "ពុធ", "ព្រហស្បតិ៍", "សុក្រ", "សៅរ៍"]
+        .get(local_parts(at).2 as usize).copied().unwrap_or("")
+}
+
 /// The local date, to tell one day from the next.
 pub(super) fn day(at: i64) -> String {
     format(at, "%Y-%m-%d")
@@ -53,6 +63,12 @@ pub(super) fn day(at: i64) -> String {
 pub(super) fn date(at: i64) -> String {
     if crate::i18n::chinese() {
         return format!("{} {}日", weekday_zh(at), local_parts(at).1);
+    }
+    if crate::i18n::turkish() {
+        return format!("{} {}", local_parts(at).1, weekday_tr(at));
+    }
+    if crate::i18n::khmer() {
+        return format!("{} {}", weekday_km(at), local_parts(at).1);
     }
     format(at, "%a %-d")
 }
@@ -69,5 +85,17 @@ pub(super) fn moment(at: i64, now: i64) -> String {
         }
         return if at - now < 20 * 3600 { time } else { format!("{} {time}", weekday_zh(at)) };
     }
-    if at - now < 20 * 3600 { time } else { format!("{} {time}", format(at, "%a")) }
+    if crate::i18n::turkish() {
+        if let Some(rest) = time.strip_suffix(" AM") {
+            time = format!("ÖÖ {rest}");
+        } else if let Some(rest) = time.strip_suffix(" PM") {
+            time = format!("ÖS {rest}");
+        }
+        return if at - now < 20 * 3600 { time } else { format!("{} {time}", weekday_tr(at)) };
+    }
+    if at - now < 20 * 3600 {
+        return time;
+    }
+    // Khmer writes AM and PM as they are.
+    if crate::i18n::khmer() { format!("{} {time}", weekday_km(at)) } else { format!("{} {time}", format(at, "%a")) }
 }

@@ -5,6 +5,16 @@ fn weekday_zh(day_of_week: u16) -> &'static str {
         .get(day_of_week as usize).copied().unwrap_or("")
 }
 
+fn weekday_tr(day_of_week: u16) -> &'static str {
+    ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"]
+        .get(day_of_week as usize).copied().unwrap_or("")
+}
+
+fn weekday_km(day_of_week: u16) -> &'static str {
+    ["អាទិត្យ", "ច័ន្ទ", "អង្គារ", "ពុធ", "ព្រហស្បតិ៍", "សុក្រ", "សៅរ៍"]
+        .get(day_of_week as usize).copied().unwrap_or("")
+}
+
 /// Whether the user counts the hours to 12.
 fn twelve_hours() -> bool {
     use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_ITIME};
@@ -38,6 +48,12 @@ pub(super) fn date(at: i64) -> String {
     if crate::i18n::chinese() {
         return format!("{} {}日", weekday_zh(local.wDayOfWeek), local.wDay);
     }
+    if crate::i18n::turkish() {
+        return format!("{} {}", local.wDay, weekday_tr(local.wDayOfWeek));
+    }
+    if crate::i18n::khmer() {
+        return format!("{} {}", weekday_km(local.wDayOfWeek), local.wDay);
+    }
     let mut text = [0u16; 40];
     let len = unsafe {
         GetDateFormatEx(None, ENUM_DATE_FORMATS_FLAGS(0), Some(&local), windows::core::w!("ddd d"), Some(&mut text), None)
@@ -50,13 +66,24 @@ pub(super) fn moment(at: i64, now: i64) -> String {
     use windows::Win32::Globalization::*;
     let Some(local) = local(at) else { return String::new() };
     let mut text = [0u16; 40];
-    let zh = crate::i18n::chinese();
-    let locale = if zh { windows::core::w!("zh-CN") } else { windows::core::PCWSTR::null() };
-    // Chinese words would bring their own hour style, so the user's is spelled out.
-    let shape = match zh {
+    let (zh, tr, km) = (crate::i18n::chinese(), crate::i18n::turkish(), crate::i18n::khmer());
+    let locale = if zh {
+        windows::core::w!("zh-CN")
+    } else if tr {
+        windows::core::w!("tr-TR")
+    } else if km {
+        // Khmer writes AM and PM as they are.
+        windows::core::w!("en-US")
+    } else {
+        windows::core::PCWSTR::null()
+    };
+    // The words would bring their own hour style, so the user's is spelled out.
+    let shape = match zh || tr || km {
         false => windows::core::PCWSTR::null(),
-        true if twelve_hours() => windows::core::w!("tth:mm"),
-        true => windows::core::w!("HH:mm"),
+        true if !twelve_hours() => windows::core::w!("HH:mm"),
+        true if zh => windows::core::w!("tth:mm"),
+        true if km => windows::core::w!("h:mm tt"),
+        true => windows::core::w!("tt h:mm"),
     };
     unsafe {
         let len = GetTimeFormatEx(locale, TIME_NOSECONDS, Some(&local), shape, Some(&mut text));
@@ -66,6 +93,12 @@ pub(super) fn moment(at: i64, now: i64) -> String {
         }
         if zh {
             return format!("{} {time}", weekday_zh(local.wDayOfWeek));
+        }
+        if tr {
+            return format!("{} {time}", weekday_tr(local.wDayOfWeek));
+        }
+        if km {
+            return format!("{} {time}", weekday_km(local.wDayOfWeek));
         }
         let len = GetDateFormatEx(
             locale, ENUM_DATE_FORMATS_FLAGS(0), Some(&local), windows::core::w!("ddd"), Some(&mut text), None,

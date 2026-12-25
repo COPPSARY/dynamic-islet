@@ -280,4 +280,4 @@ Click the gear beside the open island, or open Skylight again from your apps.
 | **Shortcuts** | On or off, and which keys |
 | **General** | Opening at sign-in, screenshots (not on Linux), language, font, version, updates, support, quit |
 
-The interface follows a Simplified Chinese desktop, and is in English otherwise. In **General**, open the list beside **Language** and pick **System**, **English** or **Chinese (简体中文)** to switch right away. In `settings.txt` this is `language = system`, `english` or `chinese`.
+The interface is in English until you pick another language. In **General**, open the list beside **Language** and pick **Khmer (ខ្មែរ)**, **English**, **Chinese (简体中文)** or **Turkish (Türkçe)** to switch right away. In `settings.txt` this is `language = khmer`, `english`, `chinese` or `turkish`, or `system` to follow the desktop where it is in one of these.
