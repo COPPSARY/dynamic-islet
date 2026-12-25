@@ -15,7 +15,8 @@ const HEAD: f32 = 50.0;
 const ROW: f32 = 42.0;
 const FOOT: f32 = 14.0;
 /// More rows than this scroll.
-const SHOWN: usize = 9;
+/// Room for the first page with an update on top of it.
+const SHOWN: usize = 10;
 const GREEN: (f32, f32, f32) = (0.19, 0.82, 0.35);
 const RED: (f32, f32, f32) = (1.0, 0.27, 0.23);
 
@@ -25,6 +26,9 @@ pub enum Page {
     Main,
     /// Themes. In the window also colours, glass and the picture.
     Look,
+    /// Custom theme library and editor in the settings window.
+    Studio,
+    Editor,
     /// Only in the window, like the ones below it.
     Island,
     Focus,
@@ -38,6 +42,14 @@ pub enum Page {
     Notices,
     Talk,
     General,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CustomFlag {
+    Snow,
+    Tree,
+    Ribbon,
+    Angel,
 }
 
 /// Settings that are a number.
@@ -84,6 +96,32 @@ pub enum Which {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick {
     Theme(usize),
+    /// Applies a user-created custom theme by stable unique ID.
+    CustomTheme(String),
+    /// Opens the Custom Theme Studio library.
+    OpenStudio,
+    NewCustom,
+    EditCustom(String),
+    RenameCustom(String),
+    RenameDraft,
+    /// Puts the clipboard into the name being typed.
+    PasteName,
+    SetCustomName(Option<String>, String),
+    DuplicateCustom(String),
+    AskDeleteCustom(String, String),
+    CancelDeleteCustom,
+    ConfirmDeleteCustom(String),
+    SaveCustom,
+    /// Back to what the editor was opened with.
+    ResetCustom,
+    ExportCustom,
+    ImportCustom,
+    ChooseCustomImage,
+    RemoveCustomImage,
+    CustomBack(crate::theme::Back),
+    CustomCorner(crate::theme::Corner),
+    CustomToggle(CustomFlag),
+    CustomSlide(Slide, u32),
     /// New value, and whether it was let go.
     Slide(Slide, u32, bool),
     Choose(Which, usize),
@@ -165,6 +203,12 @@ pub enum Pick {
     Site,
     AppPage,
     Start,
+    /// Get the newer version, or look for one.
+    Update,
+    /// Not now.
+    Later,
+    /// Look for newer versions at all.
+    Updates,
     /// Opens the page where people can sponsor the project.
     Sponsor,
     Quit,
@@ -317,6 +361,10 @@ impl Menu {
 }
 
 impl Activity for Menu {
+    fn repaint(&mut self, ui: &Ui) -> Result<()> {
+        self.draw(ui)
+    }
+
     fn size(&self, _: Form) -> (f32, f32) {
         (self.wide_card, HEAD + ROW * self.rows.len().clamp(1, SHOWN) as f32 + FOOT)
     }

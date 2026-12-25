@@ -1,8 +1,8 @@
 #!/bin/sh
 # Installs for the current user on Linux. No root needed.
 # Uses the programs beside this script, or else the ones just built.
-# When it opens, the island connects to your AI tools by adding entries to
-# their settings files. Its settings can undo that.
+# The island asks before connecting to a new AI tool. If you agree, it saves
+# a copy of the tool's settings file before adding entries to it.
 # Opens at sign-in, unless that was turned off in the island or with --no-startup.
 # On GNOME it also adds a small extension, which tells the island where windows
 # are and what is behind it. --no-extension leaves that out.
@@ -35,14 +35,28 @@ config=${XDG_CONFIG_HOME:-$HOME/.config}
 to=$data/Skylight
 autostart=$config/autostart/skylight.desktop
 mkdir -p "$to" "$data/applications" "$HOME/.local/bin"
+# What went wrong before the end leaves an island that was open closed.
+quit=no
+ended() {
+    for f in skylight skylight-hook sky; do rm -f "$to/$f.new"; done
+    if [ $quit = yes ] && [ $launch = yes ] && [ -x "$to/skylight" ]; then
+        open
+    fi
+}
+open() {
+    # On its own, so closing this terminal does not close the island.
+    systemd-run --user --quiet --collect --slice=app.slice -p KillMode=process "$to/skylight" 2>/dev/null ||
+        nohup "$to/skylight" >/dev/null 2>&1 &
+}
+trap ended EXIT
+# All of it is there before anything is replaced.
+for f in skylight skylight-hook sky; do cp "$from/$f" "$to/$f.new"; done
 # Ask a running island to leave, so it starts again as the new one.
 "$from/skylight" --quit || true
+quit=yes
 sleep 1
-for f in skylight skylight-hook sky; do
-    # Replaced, not written over: an old copy may still be running.
-    rm -f "$to/$f"
-    cp "$from/$f" "$to/$f"
-done
+# Replaced, not written over: an old copy may still be running.
+for f in skylight skylight-hook sky; do mv -f "$to/$f.new" "$to/$f"; done
 # The drawing, as many desktops cannot read the Windows icon.
 icon=$here/logo.svg
 [ -f "$icon" ] || icon=$here/../../crates/skylight/assets/logo.svg
@@ -80,12 +94,9 @@ if [ $extension = yes ] && [ "${release:-0}" -ge 45 ] && [ -d "$source" ] && com
         *) gsettings set org.gnome.shell enabled-extensions "['$id']"; again=yes ;;
     esac
 fi
-if [ $launch = yes ]; then
-    # On its own, so closing this terminal does not close the island.
-    systemd-run --user --quiet --collect --slice=app.slice -p KillMode=process "$to/skylight" 2>/dev/null ||
-        nohup "$to/skylight" >/dev/null 2>&1 &
-fi
-echo "It connects to your AI tools through their settings files. Turn that off under AI tools."
+quit=no
+[ $launch = no ] || open
+echo "Skylight asks before connecting to new AI tools. You can change your choice under AI tools."
 echo "Installed to $to. The sky command is in ~/.local/bin."
 [ $startup = no ] || echo "It opens when you sign in. Turn that off in its settings, under General."
 [ $again = no ] || echo "Sign out and in once. Until then it cannot see all windows, and glass is not blurred."

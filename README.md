@@ -90,8 +90,9 @@ over any window, blur what is behind its glass, and bring your player to the fro
 [Full Linux guide](docs/linux.md): what it needs, what is different, updating, removing, problems
 
 > [!NOTE]
-> When it first opens, Skylight connects to the AI tools it finds by adding a few entries to their settings,
-> after saving a copy. [What it adds, and how to turn it off](docs/ai-tools.md#connecting).
+> Skylight asks before connecting to an AI tool for the first time. If you choose **Connect**,
+> it saves a copy of the tool's settings, then adds a few entries.
+> [What it adds, and how to turn it off](docs/ai-tools.md#connecting).
 
 ## First steps
 
@@ -163,6 +164,10 @@ until you turn it on. [What to know before you do](docs/plugins.md#is-it-safe)
 **Lyrics.** Synced lyrics send the song title, artist and length to an online lyrics
 service. Turn them off in settings. Titles from a web
 browser are not sent unless you made the browser your favourite player.
+
+**Updates.** The island asks GitHub after it opens, and then once a day, which release is the newest. The request
+says nothing about you or your version. A new version is only downloaded and installed when you click
+**Update**. Turn the question off with **Check for updates**, under **General** in the settings.
 
 ## Build
 

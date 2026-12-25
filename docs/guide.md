@@ -120,6 +120,9 @@ returns to the song by itself. Click a line to jump there.
 
 ## Alerts
 
+The island [asks before connecting to new AI tools](ai-tools.md#connecting). If the card closes
+before you decide, open the island and swipe to it.
+
 A short alert shows when you plug in or unplug, when the battery is low, when energy saver
 or the power mode changes, and when a Bluetooth device connects or leaves, with its
 battery level if it tells one.
@@ -221,6 +224,6 @@ Click the gear beside the open island, or open Skylight again from your apps.
 | **Bar** | Time, date, battery, tasks left and your own icon |
 | **Pet** | Which [pet](#pet) lives on the bar, if any |
 | **Shortcuts** | On or off, and which keys |
-| **General** | Opening at sign-in, screenshots (not on Linux), language, font, version, support, quit |
+| **General** | Opening at sign-in, screenshots (not on Linux), language, font, version, updates, support, quit |
 
 The interface follows a Simplified Chinese desktop, and is in English otherwise. In **General** under **Language**, pick **System**, **English** or **简体中文** to switch right away. In `settings.txt` this is `language = system`, `english` or `chinese`.

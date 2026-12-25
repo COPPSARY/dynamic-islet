@@ -15,6 +15,7 @@ use crate::ui::{Layer, Ui};
 use crate::views::parts::icon;
 use crate::views::ai::Ai;
 use crate::views::call::{self, Call};
+use crate::views::connect::Connect;
 use crate::views::focus::{Change, Focus};
 use crate::views::memory::{Memory, CALM, HIGH};
 use crate::views::menu::{Menu, Page};
@@ -39,6 +40,8 @@ use windows::UI::Composition::{CompositionStretch, CompositionSurfaceBrush};
 
 #[path = "options.rs"]
 mod options;
+#[path = "updates.rs"]
+mod updates;
 // A Mac offers the calls of Windows, so it runs the same file.
 #[cfg_attr(any(windows, target_os = "macos"), path = "windows/app.rs")]
 #[cfg_attr(target_os = "linux", path = "linux/app.rs")]
@@ -61,6 +64,9 @@ const REST: Duration = Duration::from_secs(90);
 /// How long a shortcut keeps the island open.
 const KEYED: Duration = Duration::from_secs(6);
 const ALERT: Duration = Duration::from_secs(5);
+/// A new version is worth a longer look, as it has a question.
+const OFFER: Duration = Duration::from_secs(10);
+const CONNECT: Duration = Duration::from_secs(30);
 /// Chargers and headsets say less.
 const BRIEF: Duration = Duration::from_millis(3600);
 /// Seconds until the pet comes by again, for each minute the user chose. They
@@ -161,6 +167,7 @@ pub struct App {
     #[cfg(target_os = "macos")]
     looking: Duration,
     config: Config,
+    pending: Vec<connect::Pending>,
     events: Receiver<Event>,
     player: Sender<media::Command>,
     levels: Levels,
@@ -221,6 +228,7 @@ pub struct App {
     visits: usize,
     errand: Errand,
     settings: Option<Settings>,
+    updates: updates::Updates,
     /// Colours of the theme as the sliders have them. Black alone would forget
     /// its hue.
     shades: [(f32, f32, f32); 2],
@@ -251,6 +259,12 @@ pub struct App {
     save_trouble: Option<String>,
     watch_trouble: Option<String>,
     disconnect_trouble: [Option<String>; 3],
+    custom_store: crate::custom::CustomStore,
+    studio_draft: Option<crate::custom::CustomTheme>,
+    /// The draft as the editor was opened.
+    studio_base: Option<crate::custom::CustomTheme>,
+    studio_shades: [(f32, f32, f32); 2],
+    custom_trouble: Option<String>,
     #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
     host: os::Host,
 }
@@ -266,6 +280,7 @@ struct Views {
     /// A call the chat app tells more about. Shown instead of `call`.
     voice: Option<Voice>,
     runs: Option<Runs>,
+    connect: Option<Connect>,
     focus: Option<Focus>,
     todo: Option<Todo>,
     status: Option<StatusView>,
@@ -273,9 +288,32 @@ struct Views {
     plugins: Option<Plugins>,
     visit: Option<Visit>,
     menu: Option<Menu>,
+    update: Option<crate::views::update::UpdateView>,
 }
 
 impl Views {
+    /// Every view there is.
+    fn all(&mut self) -> impl Iterator<Item = &mut dyn Activity> {
+        let all: [Option<&mut dyn Activity>; 15] = [
+            self.connect.as_mut().map(|v| v as _),
+            self.music.as_mut().map(|v| v as _),
+            self.ai.as_mut().map(|v| v as _),
+            self.notice.as_mut().map(|v| v as _),
+            self.call.as_mut().map(|v| v as _),
+            self.voice.as_mut().map(|v| v as _),
+            self.runs.as_mut().map(|v| v as _),
+            self.focus.as_mut().map(|v| v as _),
+            self.todo.as_mut().map(|v| v as _),
+            self.status.as_mut().map(|v| v as _),
+            self.memory.as_mut().map(|v| v as _),
+            self.plugins.as_mut().map(|v| v as _),
+            self.visit.as_mut().map(|v| v as _),
+            self.menu.as_mut().map(|v| v as _),
+            self.update.as_mut().map(|v| v as _),
+        ];
+        all.into_iter().flatten()
+    }
+
     fn get(&mut self, kind: Kind) -> Option<&mut dyn Activity> {
         match kind {
             Kind::Music => self.music.as_mut().map(|v| v as _),
@@ -286,6 +324,7 @@ impl Views {
                 None => self.call.as_mut().map(|v| v as _),
             },
             Kind::Run => self.runs.as_mut().map(|v| v as _),
+            Kind::Connect => self.connect.as_mut().map(|v| v as _),
             Kind::Focus => self.focus.as_mut().map(|v| v as _),
             Kind::Todo => self.todo.as_mut().map(|v| v as _),
             Kind::Status => self.status.as_mut().map(|v| v as _),
@@ -293,6 +332,7 @@ impl Views {
             Kind::Plugin => self.plugins.as_mut().map(|v| v as _),
             Kind::Pet => self.visit.as_mut().map(|v| v as _),
             Kind::Menu => self.menu.as_mut().map(|v| v as _),
+            Kind::Update => self.update.as_mut().map(|v| v as _),
         }
     }
 }
@@ -305,8 +345,6 @@ fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 }
 
 pub fn run() -> Result<()> {
-    // Nobody has chosen anything yet, so the tools that are found get connected.
-    let first = !Config::path().exists();
     APP.set(Some(App::new()?));
     with(|a| {
         match Config::watch() {
@@ -361,14 +399,14 @@ pub fn run() -> Result<()> {
     });
     // After the island is up, so the first readings have somewhere to go.
     with(|a| {
-        let mut connected = true;
         for (tool, on) in [a.config.hooked, a.config.logged, a.config.agent].into_iter().enumerate() {
             // Switched off in the file while the island was closed.
             if !on && connect::present(tool) {
                 a.let_go(tool);
                 continue;
             }
-            if should_renew_tool(on, connect::available(tool), first || connect::present(tool)) {
+            let found = connect::available(tool);
+            if should_renew_tool(on, found, connect::present(tool)) {
                 if tool == 2 {
                     let installed = connect::installed_commands(tool).unwrap_or(false);
                     a.config.commands = installed;
@@ -376,17 +414,23 @@ pub fn run() -> Result<()> {
                 }
                 // If this fails, the switch in settings stays off and says why
                 // when clicked.
-                connected &= connect::renew(tool, a.config.commands).is_ok();
+                let _ = connect::renew(tool, a.config.commands);
+            } else if on && found {
+                a.pending.push(connect::Pending { tool, trouble: None });
             }
-        }
-        // From here on only the switches connect a tool. One that could not be
-        // connected gets another try at the next start.
-        if first && connected {
-            a.save_config();
         }
         ai::follow(a.config.logged);
         // Starting up leaves a lot behind.
         a.start(Timer::Trim, Duration::from_secs(8));
+        if !a.pending.is_empty() {
+            a.views.connect = Some(Connect::new(&a.ui, &a.main)?);
+            a.state.set_ready(Kind::Connect, true);
+            a.sync_connect()?;
+            if !std::env::args().any(|arg| arg == AGAIN) {
+                return a.alert(Kind::Connect);
+            }
+        }
+        Ok(())
     });
     ai::start();
     plugins::sync();
@@ -449,10 +493,24 @@ fn cover(old: Area, new: Area) -> Area {
     (old.0.min(new.0), old.1.max(new.1), old.2.max(new.2))
 }
 
+/// The theme's rounded font where the system has it, or else the chosen one.
+fn font(config: &Config) -> Option<&str> {
+    let rounded = (cfg!(target_os = "linux") && config.theme.ribbon).then_some("Quicksand");
+    rounded.or(config.font.as_deref())
+}
+
 impl App {
     fn new() -> Result<Self> {
-        let config = Config::load();
+        let mut config = Config::load();
         crate::i18n::set(config.lang);
+        let mut custom_store = crate::custom::CustomStore::load();
+        let custom_trouble = custom_store.trouble.clone();
+        // The look itself is in the settings, with any change made since.
+        if config.active_custom.as_deref().is_some_and(|id| custom_store.get(id).is_none()) {
+            config.active_custom = None;
+        }
+        custom_store.live = crate::custom::lent_image(&config.theme);
+        custom_store.sweep();
         let mut state = State::new(config.wide, config.hide_when_idle);
         state.no_ai = !config.usage;
         state.ai_off_bar = !config.bar_ai;
@@ -462,9 +520,7 @@ impl App {
         crate::theme::set_cute(config.theme.ribbon);
         crate::theme::set_angel(config.theme.angel);
         crate::theme::set_accent(config.theme.line);
-        // The theme's rounded font, where the system has it.
-        let rounded = (cfg!(target_os = "linux") && config.theme.ribbon).then_some("Quicksand");
-        let ui = Ui::new(compositor, windows.scale, moves(&config), rounded.or(config.font.as_deref()))?;
+        let ui = Ui::new(compositor, windows.scale, moves(&config), font(&config))?;
         let (screen, picture) = (ui.c.CreateSurfaceBrush()?, ui.c.CreateSurfaceBrush()?);
         screen.SetStretch(CompositionStretch::Fill)?;
         picture.SetStretch(CompositionStretch::UniformToFill)?;
@@ -477,7 +533,7 @@ impl App {
         root.Children()?.InsertAtTop(&bubble.root)?;
         root.Children()?.InsertAtTop(&main.root)?;
         host.show(&root)?;
-        let gear = ui.layer((PILL, PILL), |c| icon(c, &icons::GEAR, (PILL / 2.0, PILL / 2.0), 22.0, 0.85))?;
+        let gear = ui.still((PILL, PILL), |c| icon(c, &icons::GEAR, (PILL / 2.0, PILL / 2.0), 22.0, 0.85))?;
         bubble.pinned.Children()?.InsertAtTop(&gear.visual)?;
         let seam = ui.layer((1.0, 1.0), |_| Ok(()))?;
         main.content.Children()?.InsertAtTop(&seam.visual)?;
@@ -503,6 +559,7 @@ impl App {
             state,
             saved_config: config.clone(),
             config,
+            pending: vec![],
             shown: None,
             opened: None,
             camera: None,
@@ -529,6 +586,7 @@ impl App {
             visits: 0,
             errand: Errand::default(),
             settings: None,
+            updates: Default::default(),
             seen: None,
             behind: None,
             loaded: None,
@@ -550,6 +608,11 @@ impl App {
             save_trouble: None,
             watch_trouble: None,
             disconnect_trouble: [None, None, None],
+            custom_store,
+            studio_draft: None,
+            studio_base: None,
+            studio_shades: [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0)],
+            custom_trouble,
             host,
         })
     }
@@ -893,7 +956,7 @@ impl App {
                 }
                 _ => (Form::Bar(first), Form::Bar(second)),
             };
-            for kind in [Kind::Music, Kind::Ai, Kind::Notice, Kind::Call, Kind::Run, Kind::Focus, Kind::Todo, Kind::Status, Kind::Memory, Kind::Plugin, Kind::Pet, Kind::Menu] {
+            for kind in [Kind::Music, Kind::Ai, Kind::Notice, Kind::Call, Kind::Run, Kind::Connect, Kind::Focus, Kind::Todo, Kind::Status, Kind::Memory, Kind::Plugin, Kind::Pet, Kind::Update, Kind::Menu] {
                 if let Some(a) = self.views.get(kind) {
                     let form = match (view, kind) {
                         (View::Bar { music: true, .. }, Kind::Music) => music_part,
@@ -1001,7 +1064,7 @@ impl App {
         };
         let width = if open { wide } else { size.0 };
         // The Angel theme's wings stick out, and what is beside stays clear.
-        let ears = if self.config.theme.angel { crate::angel::reach(open) } else { 0.0 };
+        let ears = if self.shown_theme().angel { crate::angel::reach(open) } else { 0.0 };
         let reach = if out { width / 2.0 + ears + GAP + long / 2.0 } else { 0.0 };
         self.bubble.slide(&self.ui, middle + shift + reach)?;
         // Smaller while hidden, so its outline never peeks out.
@@ -1265,6 +1328,8 @@ impl App {
                     self.refresh()?;
                 }
                 Event::IconChosen(chosen) => self.icon_chosen(chosen)?,
+                Event::CustomImage(chosen) => self.custom_image_chosen(chosen)?,
+                Event::CustomImported(got) => self.custom_imported(got)?,
                 #[cfg(target_os = "linux")]
                 Event::Desktop(news) => self.desktop(news)?,
                 Event::Picture(got) => self.pictured(got.map(|p| *p))?,
@@ -1275,6 +1340,7 @@ impl App {
                         self.bubble.seen(shot.real)?;
                     }
                 }
+                Event::Update(news) => self.update_news(news)?,
                 Event::Volume => {
                     if let Some(m) = &self.views.music {
                         m.volume_changed(&self.ui)?;
@@ -1779,6 +1845,39 @@ impl App {
         if live { self.start(Timer::Tidy, Duration::from_secs(5)) } else { self.stop(Timer::Tidy) }
     }
 
+    /// Keep the card within reach until every tool has an answer.
+    fn sync_connect(&mut self) -> Result<()> {
+        if !self.pending.is_empty() {
+            if let Some(card) = &mut self.views.connect {
+                card.fill(&self.ui, &self.pending)?;
+            }
+        } else if let Some(card) = self.views.connect.take() {
+            let alert = self.state.view() == View::Expanded(Kind::Connect) && !self.state.wanted();
+            self.state.set_ready(Kind::Connect, false);
+            self.state.set_live(Kind::Connect, false);
+            card.remove(&self.main)?;
+            if alert {
+                self.stop(Timer::Alert);
+                self.next_alert()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn answer_connect(&mut self, on: bool) -> Result<()> {
+        for i in 0..ai::TOOLS.len() {
+            if self.pending.iter().any(|p| p.tool == i) {
+                self.set_tool(i, on)?;
+            }
+        }
+        if !on {
+            self.save_config();
+        }
+        self.sync_connect()?;
+        self.fill_settings(Some(Page::Ai), None)?;
+        self.refresh()
+    }
+
     /// Ends an alert and whatever it was showing.
     fn end_alert(&mut self) -> Result<()> {
         self.stop(Timer::Alert);
@@ -1798,7 +1897,9 @@ impl App {
                 // It comes another time.
                 Kind::Pet => false,
                 Kind::Run => self.views.runs.as_ref().is_some_and(Runs::live),
+                Kind::Connect => !self.pending.is_empty(),
                 Kind::Ai => self.views.ai.as_ref().is_some_and(Ai::has_news),
+                Kind::Update => self.updates.state.offers().is_some(),
                 _ => true,
             };
             if current {
@@ -1953,6 +2054,7 @@ impl App {
         self.press = os::pointer().filter(|_| !self.spent);
         self.focus_changed();
         let link = self.views.call.as_mut().and_then(Call::take);
+        let link = link.or_else(|| self.views.update.as_mut().and_then(|v| v.take()));
         if let Some(pick) = link.or_else(|| self.views.menu.as_mut().and_then(Menu::take)) {
             return self.picked(pick, false);
         }
@@ -2126,6 +2228,9 @@ impl App {
         self.offer(Pointer::Up, x, y)?;
         let tapped = self.pressed && !self.spent;
         self.pressed = false;
+        if let Some(on) = self.views.connect.as_mut().and_then(Connect::take) {
+            return self.answer_connect(on);
+        }
         if self.press.take().is_some() && self.pull.busy() {
             let (speed, free) = (self.pull.speed(), self.state.can_swipe());
             return match self.pull.drop(Instant::now()) {
@@ -2138,6 +2243,7 @@ impl App {
         }
         if tapped {
             let kind = match self.state.view() {
+                View::Expanded(Kind::Connect) => return Ok(()),
                 View::Expanded(kind) => Some(kind),
                 _ => self.under(x),
             };
@@ -2294,6 +2400,7 @@ impl App {
             self.battery = power::read().map(power::Reading::level);
             self.refresh()?;
             if id == Timer::Minute as usize {
+                self.look_for_updates()?;
                 self.save_memory();
             }
         }
@@ -2320,10 +2427,19 @@ impl App {
         if self.gone() && !self.config.alerts && !asks {
             return self.end_alert();
         }
+        // The question about AI tools comes back after what takes its place.
+        if kind != Kind::Connect && self.state.view() == View::Expanded(Kind::Connect) && !self.state.wanted() {
+            self.later.push(Kind::Connect);
+        }
         self.mind.stir(Instant::now());
         self.state.alert(kind);
         self.start(Timer::Alert, match kind {
             Kind::Status => BRIEF,
+            Kind::Update => {
+                self.mentioned();
+                OFFER
+            }
+            Kind::Connect => CONNECT,
             Kind::Pet => visit::STAYS,
             _ => ALERT,
         });
@@ -2451,9 +2567,9 @@ fn tool_wanted(config: &Config, tool: usize) -> bool {
 }
 
 /// Only renew AI-tool hooks on startup when the user previously authorized the
-/// integration (its hook entry is already present in the tool's settings file),
-/// or at the very first start, before there is a `settings.txt`. Externally
-/// flipping a flag in there must never grant consent across restarts.
+/// integration (its hook entry is already present in the tool's settings file).
+/// Any other tool is asked about first. Externally flipping a flag in
+/// `settings.txt` must never grant consent across restarts.
 fn should_renew_tool(configured: bool, available: bool, already_authorized: bool) -> bool {
     configured && available && already_authorized
 }
