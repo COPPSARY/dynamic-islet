@@ -26,6 +26,7 @@ pub mod status;
 pub mod tick;
 pub mod todo;
 pub mod touch;
+pub mod update;
 pub mod visit;
 pub mod voice;
 

@@ -22,6 +22,7 @@ pub mod picture;
 pub mod plugins;
 pub mod power;
 pub mod run;
+pub mod update;
 pub mod voice;
 #[cfg_attr(windows, path = "../windows/sources/volume.rs")]
 #[cfg_attr(target_os = "macos", path = "../mac/sources/volume.rs")]
@@ -69,6 +70,8 @@ pub enum Event {
     /// Connecting to the voice chat app ended, with what went wrong.
     Linked(Option<voice::Trouble>),
     Notice(Box<notices::Notice>),
+    /// About a newer version of this app.
+    Update(update::News),
     /// Master volume or output device changed.
     Volume,
     /// A Bluetooth device came or went, or told its battery level.

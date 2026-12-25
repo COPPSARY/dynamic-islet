@@ -255,9 +255,26 @@ impl App {
         switch(tr("Show to-do list"), self.config.todo_card, Pick::Todo)
     }
 
+    /// The first page of the quick menu.
+    fn first_rows(&self) -> Vec<Row> {
+        let more = |label, page| Row::new(label, End::More, Pick::Page(page));
+        let mut rows = vec![
+            self.timing(),
+            self.listing(),
+            more(tr("Themes"), Page::Look),
+            more(tr("Music"), Page::Music),
+            more(tr("AI tools"), Page::Ai),
+            more(tr("Notifications"), Page::Notices),
+            more(tr("Calls"), Page::Talk),
+            Row::new(tr("All settings"), End::More, Pick::Window),
+            Row::new(tr("Quit"), End::Nothing, Pick::Quit),
+        ];
+        rows.splice(0..0, self.update_row());
+        rows
+    }
+
     /// The quick menu on the island. Everything else is in the window.
     pub(super) fn fill_menu(&mut self, page: Page, trouble: Option<String>) -> Result<()> {
-        let more = |label, page| Row::new(label, End::More, Pick::Page(page));
         let (title, mut rows) = match page {
             Page::Look => {
                 let active_custom = self.config.active_custom.as_deref();
@@ -278,17 +295,7 @@ impl App {
             Page::Ai => (tr("AI tools"), self.rows(page, trouble)),
             Page::Notices => (tr("Notifications"), self.rows(page, trouble)),
             Page::Talk => (tr("Calls"), self.rows(page, trouble)),
-            _ => (tr("Quick settings"), vec![
-                self.timing(),
-                self.listing(),
-                more(tr("Themes"), Page::Look),
-                more(tr("Music"), Page::Music),
-                more(tr("AI tools"), Page::Ai),
-                more(tr("Notifications"), Page::Notices),
-                more(tr("Calls"), Page::Talk),
-                Row::new(tr("All settings"), End::More, Pick::Window),
-                Row::new(tr("Quit"), End::Nothing, Pick::Quit),
-            ]),
+            _ => (tr("Quick settings"), self.first_rows()),
         };
         if let Some(note) = &self.save_trouble {
             rows.insert(0, Row { label: tr("Changes were not saved").into(), note: note.clone(), end: End::Nothing, pick: None });
@@ -637,8 +644,8 @@ impl App {
                     at: FONTS.iter().position(|f| f.1 == c.font.as_deref()), what: Which::Font,
                 });
                 items.push(Item::Head(""));
-                let version = End::Word(env!("CARGO_PKG_VERSION"));
-                items.push(Item::Row(Row { label: tr("Version").into(), note: String::new(), end: version, pick: None }));
+                items.push(Item::Row(self.version_row()));
+                items.push(on(tr("Check for updates"), c.updates, Pick::Updates, tr("Asks GitHub once a day. Installs nothing without your click")));
                 items.push(Item::Row(Row::new(tr("Support Skylight"), End::More, Pick::Sponsor)));
                 items.push(Item::Row(Row::new(tr("Quit Skylight"), End::Nothing, Pick::Quit)));
             }
@@ -1314,6 +1321,9 @@ impl App {
                 c.startup = !autostart::enabled();
                 autostart::set(c.startup);
             }
+            Pick::Update => self.update_now()?,
+            Pick::Later => self.leave_update()?,
+            Pick::Updates => c.updates ^= true,
             Pick::Sponsor => launch::web(SPONSOR),
             Pick::Quit => os::quit(),
         }

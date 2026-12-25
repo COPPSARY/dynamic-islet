@@ -40,6 +40,8 @@ use windows::UI::Composition::{CompositionStretch, CompositionSurfaceBrush};
 
 #[path = "options.rs"]
 mod options;
+#[path = "updates.rs"]
+mod updates;
 // A Mac offers the calls of Windows, so it runs the same file.
 #[cfg_attr(any(windows, target_os = "macos"), path = "windows/app.rs")]
 #[cfg_attr(target_os = "linux", path = "linux/app.rs")]
@@ -62,6 +64,8 @@ const REST: Duration = Duration::from_secs(90);
 /// How long a shortcut keeps the island open.
 const KEYED: Duration = Duration::from_secs(6);
 const ALERT: Duration = Duration::from_secs(5);
+/// A new version is worth a longer look, as it has a question.
+const OFFER: Duration = Duration::from_secs(10);
 const CONNECT: Duration = Duration::from_secs(30);
 /// Chargers and headsets say less.
 const BRIEF: Duration = Duration::from_millis(3600);
@@ -224,6 +228,7 @@ pub struct App {
     visits: usize,
     errand: Errand,
     settings: Option<Settings>,
+    updates: updates::Updates,
     /// Colours of the theme as the sliders have them. Black alone would forget
     /// its hue.
     shades: [(f32, f32, f32); 2],
@@ -283,12 +288,13 @@ struct Views {
     plugins: Option<Plugins>,
     visit: Option<Visit>,
     menu: Option<Menu>,
+    update: Option<crate::views::update::UpdateView>,
 }
 
 impl Views {
     /// Every view there is.
     fn all(&mut self) -> impl Iterator<Item = &mut dyn Activity> {
-        let all: [Option<&mut dyn Activity>; 14] = [
+        let all: [Option<&mut dyn Activity>; 15] = [
             self.connect.as_mut().map(|v| v as _),
             self.music.as_mut().map(|v| v as _),
             self.ai.as_mut().map(|v| v as _),
@@ -303,6 +309,7 @@ impl Views {
             self.plugins.as_mut().map(|v| v as _),
             self.visit.as_mut().map(|v| v as _),
             self.menu.as_mut().map(|v| v as _),
+            self.update.as_mut().map(|v| v as _),
         ];
         all.into_iter().flatten()
     }
@@ -325,6 +332,7 @@ impl Views {
             Kind::Plugin => self.plugins.as_mut().map(|v| v as _),
             Kind::Pet => self.visit.as_mut().map(|v| v as _),
             Kind::Menu => self.menu.as_mut().map(|v| v as _),
+            Kind::Update => self.update.as_mut().map(|v| v as _),
         }
     }
 }
@@ -578,6 +586,7 @@ impl App {
             visits: 0,
             errand: Errand::default(),
             settings: None,
+            updates: Default::default(),
             seen: None,
             behind: None,
             loaded: None,
@@ -947,7 +956,7 @@ impl App {
                 }
                 _ => (Form::Bar(first), Form::Bar(second)),
             };
-            for kind in [Kind::Music, Kind::Ai, Kind::Notice, Kind::Call, Kind::Run, Kind::Connect, Kind::Focus, Kind::Todo, Kind::Status, Kind::Memory, Kind::Plugin, Kind::Pet, Kind::Menu] {
+            for kind in [Kind::Music, Kind::Ai, Kind::Notice, Kind::Call, Kind::Run, Kind::Connect, Kind::Focus, Kind::Todo, Kind::Status, Kind::Memory, Kind::Plugin, Kind::Pet, Kind::Update, Kind::Menu] {
                 if let Some(a) = self.views.get(kind) {
                     let form = match (view, kind) {
                         (View::Bar { music: true, .. }, Kind::Music) => music_part,
@@ -1331,6 +1340,7 @@ impl App {
                         self.bubble.seen(shot.real)?;
                     }
                 }
+                Event::Update(news) => self.update_news(news)?,
                 Event::Volume => {
                     if let Some(m) = &self.views.music {
                         m.volume_changed(&self.ui)?;
@@ -1889,6 +1899,7 @@ impl App {
                 Kind::Run => self.views.runs.as_ref().is_some_and(Runs::live),
                 Kind::Connect => !self.pending.is_empty(),
                 Kind::Ai => self.views.ai.as_ref().is_some_and(Ai::has_news),
+                Kind::Update => self.updates.state.offers().is_some(),
                 _ => true,
             };
             if current {
@@ -2043,6 +2054,7 @@ impl App {
         self.press = os::pointer().filter(|_| !self.spent);
         self.focus_changed();
         let link = self.views.call.as_mut().and_then(Call::take);
+        let link = link.or_else(|| self.views.update.as_mut().and_then(|v| v.take()));
         if let Some(pick) = link.or_else(|| self.views.menu.as_mut().and_then(Menu::take)) {
             return self.picked(pick, false);
         }
@@ -2388,6 +2400,7 @@ impl App {
             self.battery = power::read().map(power::Reading::level);
             self.refresh()?;
             if id == Timer::Minute as usize {
+                self.look_for_updates()?;
                 self.save_memory();
             }
         }
@@ -2422,6 +2435,10 @@ impl App {
         self.state.alert(kind);
         self.start(Timer::Alert, match kind {
             Kind::Status => BRIEF,
+            Kind::Update => {
+                self.mentioned();
+                OFFER
+            }
             Kind::Connect => CONNECT,
             Kind::Pet => visit::STAYS,
             _ => ALERT,
