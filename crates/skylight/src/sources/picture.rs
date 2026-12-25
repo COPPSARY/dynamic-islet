@@ -276,16 +276,16 @@ pub fn forget(path: &str, slot: usize) {
 }
 
 /// A square piece of the picture of a theme, to show the theme with: its pixels
-/// and how many are on each side.
-pub fn sample(kit: Kit) -> Option<(Vec<u8>, u32)> {
-    const SIDE: u32 = 420;
+/// and how many are on each side. `side` is how many it needs at least, if the
+/// picture has them.
+pub fn sample(kit: Kit, side: u32) -> Option<(Vec<u8>, u32)> {
     // From the left and from the top, in percent of what is left over.
     let at = match kit {
         Kit::Edgerunners => (30, 40),
         Kit::Spider => (52, 0),
         Kit::Hunter => (55, 0),
     };
-    let (pixels, size) = decode(packed(kit), SIDE).ok()?;
+    let (pixels, size) = decode(packed(kit), side * 2).ok()?;
     Some(square(&pixels, size, at))
 }
 
@@ -297,8 +297,8 @@ fn square(pixels: &[u8], (w, h): (u32, u32), at: (u32, u32)) -> (Vec<u8>, u32) {
 }
 
 /// A piece of sky to show the other themes on, so glass can be told from colour.
-pub fn sky() -> Option<(Vec<u8>, u32)> {
-    let (pixels, size) = decode(include_bytes!("../../assets/sky.jpg"), SIDE).ok()?;
+pub fn sky(side: u32) -> Option<(Vec<u8>, u32)> {
+    let (pixels, size) = decode(include_bytes!("../../assets/sky.jpg"), side * 2).ok()?;
     Some(square(&pixels, size, (50, 50)))
 }
 
@@ -323,7 +323,7 @@ mod tests {
     #[test]
     fn the_sky_is_cut_to_a_box_with_round_corners() {
         os::ready(false);
-        let (pixels, side) = cut(sky().unwrap(), 0.7, 0.1);
+        let (pixels, side) = cut(sky(300).unwrap(), 0.7, 0.1);
         assert_eq!(pixels.len(), (side * side * 4) as usize);
         let at = |v: f32| (v * side as f32) as usize;
         let seen = |x: f32, y: f32| pixels[(at(y) * side as usize + at(x)) * 4 + 3];
@@ -361,7 +361,7 @@ mod tests {
             let (pixels, (w, h)) = load(&Art::Own(kit)).unwrap();
             assert!(w.max(h) <= SIDE && w.min(h) > 300 && pixels.len() == (w * h * 4) as usize);
             assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
-            let (pixels, side) = sample(kit).unwrap();
+            let (pixels, side) = sample(kit, 210).unwrap();
             assert!(side > 200 && pixels.len() == (side * side * 4) as usize);
         }
     }

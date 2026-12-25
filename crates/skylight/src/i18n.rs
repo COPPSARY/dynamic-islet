@@ -179,6 +179,11 @@ fn system_locale() -> Option<String> {
     None
 }
 
+#[cfg(test)]
+pub fn known(s: &str) -> bool {
+    lookup_zh(s).is_some()
+}
+
 fn lookup_zh(s: &str) -> Option<&'static str> {
     ZH.binary_search_by(|&(k, _)| k.cmp(s)).ok().map(|i| ZH[i].1)
 }
@@ -473,6 +478,7 @@ const ZH: &[(&str, &str)] = &[
     ("Notch", "刘海"),
     ("Notch layout", "刘海布局"),
     ("Nothing for today", "今天暂无待办事项"),
+    ("Nothing found for \u{201c}{}\u{201d}", "没有找到“{}”"),
     ("Notifications", "通知"),
     ("Notifications from apps", "来自应用的通知"),
     ("Off", "关闭"),
@@ -568,6 +574,7 @@ const ZH: &[(&str, &str)] = &[
     ("Saved to {path}", "已保存到 {path}"),
     ("Scroll to allow", "滚动后允许"),
     ("Scroll to start", "滚动后开始"),
+    ("Search", "搜索"),
     ("See who is talking", "查看谁正在发言"),
     ("Sees all apps once its GNOME extension runs. Sign out and in", "运行其 GNOME 扩展后才能感知所有应用，请注销后重新登录"),
     ("Sends title and artist to a lyrics service", "会将歌名和歌手发送给歌词服务"),
@@ -666,6 +673,7 @@ const ZH: &[(&str, &str)] = &[
     ("Top to bottom", "上下位置"),
     ("Tree and lights", "圣诞树与彩灯"),
     ("Try again", "重试"),
+    ("Try one word, such as battery, glass or lyrics", "试试一个词，例如电池、玻璃或歌词"),
     ("Turn off", "关闭"),
     ("Turn off the banner only", "仅关闭通知横幅"),
     ("Turn on", "开启"),
@@ -683,6 +691,7 @@ const ZH: &[(&str, &str)] = &[
     ("Updated {} h ago", "{} 小时前更新"),
     ("Updates", "更新"),
     ("Usage and work in progress. Requests still pop up", "显示用量和进行中的工作，请求仍会弹出"),
+    ("Use", "使用"),
     ("Use Windows notifications", "使用 Windows 通知"),
     ("Use the original picture", "使用主题原图"),
     ("Using your picture", "正在使用你的自定义图片"),

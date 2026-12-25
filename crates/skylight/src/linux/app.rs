@@ -598,7 +598,7 @@ impl Loop {
                 if let Some(number) = self.board.number(e.detail) {
                     let done = with(|a| a.adjust(|s, _| {
                         s.frame.mods.set(held(e.state.into()));
-                        Ok(if s.listens() { s.key(number) } else { None })
+                        Ok(if s.hears(number) { s.key(number) } else { None })
                     }));
                     if matches!(done, Some(Err(_))) {
                         return done;

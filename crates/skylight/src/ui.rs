@@ -194,7 +194,12 @@ impl Layer {
     }
 
     pub fn redraw(&self, ui: &Ui, draw: impl FnOnce(&Canvas) -> Result<()>) -> Result<()> {
-        let surface = ui.gpu.surface(self.size, ui.scale, |dc| {
+        self.redraw_from(ui, (0.0, 0.0), draw)
+    }
+
+    /// Shows the part of a larger drawing that starts at `from`.
+    pub fn redraw_from(&self, ui: &Ui, from: (f32, f32), draw: impl FnOnce(&Canvas) -> Result<()>) -> Result<()> {
+        let surface = ui.gpu.part(from, self.size, ui.scale, |dc| {
             draw(&Canvas { dc, text: &ui.text })
         })?;
         self.brush.SetSurface(&surface)

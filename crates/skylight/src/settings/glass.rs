@@ -137,10 +137,7 @@ impl Glass {
         #[cfg(windows)]
         self.rim.0.SetOpacity(if on { 1.0 - self.black } else { 0.0 })?;
         let cover = if on { cover(self.black, self.light) } else { 1.0 };
-        // Lighter than black, so that the window stands out from a black one.
-        let (r, g, b) = TINT;
-        let more = 0.035;
-        self.tint.SetColor(color(if on { TINT } else { (r + more, g + more, b + more) }, cover))
+        self.tint.SetColor(color(TINT, cover))
     }
 
     pub fn set_black(&mut self, ui: &Ui, black: f32, shot: Option<&Shot>) -> Result<()> {

@@ -251,7 +251,7 @@ fn take_over(old: &Path, new: &Path) -> std::io::Result<()> {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { theme: Theme::default(), active_custom: None, notch: false, notch_split: false, split_long: false, settings_black: 50, fullscreen: false,
+        Self { theme: Theme::default(), active_custom: None, notch: false, notch_split: false, split_long: false, settings_black: 100, fullscreen: false,
             // A Mac keeps the island below the camera or the menu bar, where an
             // app window is nearly always under it.
             hide: if cfg!(target_os = "macos") { Hide::Off } else { Hide::Apps }, edge: true, alerts: true, motion: Motion::Windows, stretchy: true, single: true, power: true, devices: true, low: 20, memory: Memory::Open, pet: None, visits: true, visit_minutes: 45, visit_done: false, visit_notice: false,
@@ -508,7 +508,7 @@ impl Config {
                 "notch" => c.notch = on,
                 "notch_split" => c.notch_split = on,
                 "split_long" => c.split_long = on,
-                "settings_black" => c.settings_black = number(50).min(100),
+                "settings_black" => c.settings_black = number(100).min(100),
                 "show_in_fullscreen" => c.fullscreen = on,
                 "stretchy" => c.stretchy = on,
                 "swipe_moves_one" => c.single = on,

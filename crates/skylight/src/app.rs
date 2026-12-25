@@ -238,6 +238,9 @@ pub struct App {
     behind: Option<behind::Behind>,
     /// The same for the settings window.
     behind_settings: Option<behind::Behind>,
+    /// Memory is about to be handed back, and when that was done last.
+    trimming: bool,
+    trimmed: Instant,
     /// The background picture, what it is, and its height for a width of 1.
     picture: CompositionSurfaceBrush,
     loaded: Option<(crate::theme::Art, f32)>,
@@ -594,6 +597,8 @@ impl App {
             seen: None,
             behind: None,
             behind_settings: None,
+            trimming: false,
+            trimmed: Instant::now(),
             loaded: None,
             rested: 0.0,
             drawn: (0.0, 0.0, 0.0),
@@ -2329,6 +2334,9 @@ impl App {
     fn timer(&mut self, id: usize) -> Result<()> {
         if id == Timer::Trim as usize {
             self.stop(Timer::Trim);
+            (self.trimming, self.trimmed) = (false, Instant::now());
+            // All of it is dealt with now.
+            self.ui.gpu.drew();
             // Settings are rarely open, so they keep nothing in memory.
             if self.state.view() != View::Expanded(Kind::Menu) {
                 if let Some(menu) = self.views.menu.take() {
@@ -2396,8 +2404,12 @@ impl App {
             }
         } else if id == Timer::Look as usize {
             // Drawing takes about 4 MB that stay until they are handed back.
-            if !matches!(self.state.view(), View::Expanded(_)) && self.ui.gpu.drew() {
-                self.start(Timer::Trim, Duration::from_secs(3));
+            // Something that changes every second must not put it off forever, nor
+            // have it done all the time.
+            if !matches!(self.state.view(), View::Expanded(_)) && !self.trimming && self.ui.gpu.drew() {
+                let often = self.trimmed.elapsed() < Duration::from_secs(12);
+                self.start(Timer::Trim, Duration::from_secs(if often { 10 } else { 3 }));
+                self.trimming = true;
             }
             self.look()?;
         } else if id == Timer::Clock as usize {
@@ -2454,7 +2466,7 @@ impl App {
 
     /// Not while something is open, which is about to be used.
     fn save_memory(&self) {
-        if self.settings.is_none() && !matches!(self.state.view(), View::Expanded(_)) {
+        if !matches!(self.state.view(), View::Expanded(_)) {
             crate::thrift::rest();
         }
     }

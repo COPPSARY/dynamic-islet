@@ -15,6 +15,9 @@ const LIVELY: Duration = Duration::from_millis(70);
 const CALM: Duration = Duration::from_millis(350);
 /// Without a change for this long it looks less often.
 const STILL: Duration = Duration::from_secs(2);
+/// The settings are large, so they are looked behind only for so long after they
+/// opened, moved or came to the front. Nothing of it stays in memory after that.
+const GLANCE: Duration = Duration::from_millis(1200);
 
 /// Small opaque BGRA image.
 #[derive(Clone, PartialEq)]
@@ -34,11 +37,18 @@ pub fn hides() -> bool {
 }
 
 #[derive(Clone)]
-pub struct Behind(Arc<(Mutex<Option<RECT>>, Condvar)>);
+pub struct Behind(Arc<(Mutex<Want>, Condvar)>);
+
+#[derive(Default)]
+struct Want {
+    area: Option<RECT>,
+    /// The picture may be an old one.
+    again: bool,
+}
 
 impl Behind {
     pub fn start(pane: Pane) -> Self {
-        let me = Self(Arc::new((Mutex::new(None), Condvar::new())));
+        let me = Self(Arc::default());
         let mine = me.clone();
         std::thread::spawn(move || mine.run(pane));
         me
@@ -47,25 +57,41 @@ impl Behind {
     /// Area to look at in screen pixels, or None to stop.
     pub fn watch(&self, area: Option<RECT>) {
         let mut now = self.0 .0.lock().unwrap();
-        if *now != area {
-            *now = area;
+        if now.area != area {
+            now.area = area;
             self.0 .1.notify_one();
         }
+    }
+
+    /// Looks once more at the same area.
+    pub fn again(&self) {
+        self.0 .0.lock().unwrap().again = true;
+        self.0 .1.notify_one();
     }
 
     fn run(&self, pane: Pane) {
         let (lock, wake) = &*self.0;
         let (mut last, mut changed) = (None, Instant::now());
         let (mut area, mut below) = (None, None);
-        let mut card = false;
+        let (mut card, mut asked) = (false, Instant::now());
         loop {
             let mut want = lock.lock().unwrap();
-            if *want == area {
+            if want.area == area && !want.again {
                 let pause = if changed.elapsed() < STILL { LIVELY } else { CALM };
-                want = if want.is_none() { wake.wait(want).unwrap() } else { wake.wait_timeout(want, pause).unwrap().0 };
+                let done = pane == Pane::Settings && asked.elapsed() > GLANCE;
+                if done && below.take().is_some() {
+                    crate::thrift::rest();
+                }
+                want = if done || want.area.is_none() { wake.wait(want).unwrap() } else { wake.wait_timeout(want, pause).unwrap().0 };
             }
-            area = *want;
+            let new = std::mem::take(&mut want.again) | (want.area != area);
+            area = want.area;
             drop(want);
+            if new {
+                asked = Instant::now();
+            } else if pane == Pane::Settings && asked.elapsed() > GLANCE {
+                continue;
+            }
             let shot = match area {
                 Some(area) if hides() => grab(area),
                 Some(area) => match look(&mut below, &mut card, area, pane) {

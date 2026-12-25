@@ -31,6 +31,18 @@ impl Gpu {
         scale: f32,
         draw: impl FnOnce(&ID2D1DeviceContext) -> Result<()>,
     ) -> Result<CompositionDrawingSurface> {
+        self.part((0.0, 0.0), size, scale, draw)
+    }
+
+    /// Only the part of a drawing that starts at `from`, so that it takes no more
+    /// memory than what is in it.
+    pub fn part(
+        &self,
+        from: (f32, f32),
+        size: (f32, f32),
+        scale: f32,
+        draw: impl FnOnce(&ID2D1DeviceContext) -> Result<()>,
+    ) -> Result<CompositionDrawingSurface> {
         self.drew.set(true);
         let zoom = (scale * self.backing) as f64;
         let width = ((size.0 as f64 * zoom).ceil() as usize).max(1);
@@ -45,6 +57,7 @@ impl Gpu {
             // From points, with the origin at the top left.
             cf::CGContextTranslateCTM(context, 0.0, height as f64);
             cf::CGContextScaleCTM(context, zoom, -zoom);
+            cf::CGContextTranslateCTM(context, -from.0 as f64, -from.1 as f64);
             // Surfaces are transparent, where subpixel text would fringe.
             cf::CGContextSetShouldSmoothFonts(context, false);
             cf::CGContextSetInterpolationQuality(context, 3);

@@ -234,6 +234,10 @@ pub const WATCH: Icon = Icon {
     fill: "", line: "M9 6.6 L15 6.6 C16.6 6.6 17.4 7.4 17.4 9 L17.4 15 C17.4 16.6 16.6 17.4 15 17.4 L9 17.4 C7.4 17.4 6.6 16.6 6.6 15 L6.6 9 C6.6 7.4 7.4 6.6 9 6.6 Z M9 3.4 L15 3.4 M9 20.6 L15 20.6 M12 9.6 L12 12.2 L13.8 13.4",
     pen: (0.0, 1.8),
 };
+pub const SEARCH: Icon = Icon {
+    fill: "", pen: (0.0, 2.1),
+    line: "M10.6 4.8 C13.8 4.8 16.4 7.4 16.4 10.6 C16.4 13.8 13.8 16.4 10.6 16.4 C7.4 16.4 4.8 13.8 4.8 10.6 C4.8 7.4 7.4 4.8 10.6 4.8 Z M15 15 L19.4 19.4",
+};
 pub const DROP: Icon = Icon { fill: "M12 3.8 C15.4 8 17.8 11 17.8 14.4 C17.8 17.8 15.2 20.2 12 20.2 C8.8 20.2 6.2 17.8 6.2 14.4 C6.2 11 8.6 8 12 3.8 Z", line: "", pen: (1.0, 0.0) };
 /// The island with cut corners, filled and as an outline, for a size of 72.
 pub const CUT: Icon = Icon {

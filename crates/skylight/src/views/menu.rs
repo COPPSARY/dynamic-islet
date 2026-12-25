@@ -30,6 +30,7 @@ pub enum Page {
     Studio,
     Editor,
     /// Only in the window, like the ones below it.
+    Search,
     Colours,
     Extras,
     Island,
@@ -215,6 +216,8 @@ pub enum Pick {
     Start,
     /// Get the newer version, or look for one.
     Update,
+    /// Show what fits to what was typed in the window.
+    Search,
     /// Not now.
     Later,
     /// Look for newer versions at all.

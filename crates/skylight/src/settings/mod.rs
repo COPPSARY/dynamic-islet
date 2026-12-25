@@ -30,11 +30,13 @@ use windows::Foundation::Numerics::Vector3;
 use windows::UI::Composition::{ContainerVisual, Visual};
 
 mod draw;
+mod find;
 mod glass;
 mod live;
 mod map;
 #[cfg(test)]
 pub use map::names;
+pub use find::results;
 mod studio;
 mod themes;
 use glass::Glass;
@@ -60,7 +62,9 @@ const DELETE: u32 = 0x2e;
 const SIZE: (f32, f32) = (820.0, 600.0);
 const SIDE: f32 = 196.0;
 const TAB: f32 = 44.0;
-const SIDE_Y: f32 = 66.0;
+const SIDE_Y: f32 = 108.0;
+/// The field to search in, above the sections.
+const FIND: Area = (10.0, 60.0, SIDE - 20.0, 34.0);
 /// The tabs of a section, beside its title.
 const TABS_AT: f32 = 17.0;
 const TABS_H: f32 = 32.0;
@@ -70,6 +74,8 @@ const PAD: f32 = 26.0;
 const X: f32 = SIDE + PAD;
 const W: f32 = SIZE.0 - SIDE - PAD * 2.0;
 const HEAD_Y: f32 = 66.0;
+/// What scrolls lies right of the side and below the title.
+const PAGE: (f32, f32) = (SIDE, HEAD_Y - 14.0);
 const INSET: f32 = 16.0;
 const SLIDER: f32 = 200.0;
 const TILES: usize = 5;
@@ -153,6 +159,8 @@ pub enum Item {
     Plugin(Box<Listed>),
     /// A line of plain text that explains something.
     Hint(String),
+    /// Says which page the results below it are on, and leads there.
+    Path(Page),
     /// One step of the guide. It has the page to itself.
     Guide(Box<Shown>),
 }
@@ -167,6 +175,7 @@ impl Item {
             Self::Link { .. } => LINK,
             Self::Plugin(p) => if p.about.text.is_empty() { 66.0 } else { 85.0 },
             Self::Hint(_) => 34.0,
+            Self::Path(_) => 44.0,
             Self::Guide(_) => GUIDE,
             Self::Themes { custom, .. } => {
                 let total = PRESETS.len() + custom.len() + 1;
@@ -182,6 +191,10 @@ impl Item {
         }
     }
 }
+
+/// What is lit below the pointer: a section, a tab, something on the page, and
+/// whether a button lies over it all.
+type Lit = (Option<usize>, Option<usize>, Option<(usize, usize)>, bool);
 
 /// Whether all of a row does something, and lights up for it.
 fn presses(item: &Item) -> bool {
@@ -231,6 +244,7 @@ fn drawing(s: &Shown) -> f32 {
 /// The buttons of an item that starts at `y`, and what each one does.
 fn buttons(item: &Item, y: f32) -> Vec<(Area, Pick)> {
     match item {
+        Item::Path(page) => vec![((X, y + 12.0, W, 28.0), Pick::Page(*page))],
         Item::Link { button, .. } => {
             let w = wide(&button.text);
             vec![((X + W - INSET - w, y + LINK / 2.0 - 17.0, w, 34.0), button.pick.clone())]
@@ -332,9 +346,10 @@ pub struct Settings {
     bead: Bead,
     wash: Layer,
     /// The side and the title, with the thumbs below them.
+    side: Layer,
     head: Layer,
     thumbs: [Thumb; 2],
-    /// Asks before a theme is deleted, over all else.
+    /// Asks before a theme is deleted, over all else. Empty and tiny until then.
     ask: Layer,
     /// Height of the page as it was drawn last.
     tall: f32,
@@ -345,8 +360,11 @@ pub struct Settings {
     art: Option<Guide>,
     /// The page turned without a click.
     turned: Option<Instant>,
-    /// Pieces of the pictures that come with themes, and their size.
+    /// Pieces of the pictures that come with themes, and their size. Only there
+    /// while a page shows them.
     samples: [Option<(Vec<u8>, u32)>; Kit::ALL.len()],
+    /// How large they were read. 0 while there are none.
+    pictured: u32,
     /// What the other themes are shown on.
     sky: Option<(Vec<u8>, u32)>,
     /// Cached square thumbnails for custom theme images, keyed by theme ID.
@@ -357,6 +375,13 @@ pub struct Settings {
     pub rename_edit: Option<(Option<String>, String)>,
     /// Whether the entire inline rename text is selected (auto Ctrl+A on focus).
     pub rename_all_selected: bool,
+    /// What was typed to search for, whether more goes there, and the page to go
+    /// back to.
+    query: String,
+    typing: bool,
+    before: Page,
+    /// When a key last did something else than writing.
+    used: Option<Instant>,
     /// The first half of a character that comes in two.
     half: Option<u16>,
     /// The draft's image, read once while its sliders move.
@@ -381,30 +406,37 @@ impl Settings {
             put.Children()?.InsertAtTop(&layer.visual)?;
             Ok(layer)
         };
+        let nothing = (1.0, 1.0);
         let window = plain(&root)?;
         // What scrolled under the title is cut off.
         let edge = |v: f32| v * ui.scale;
-        window.SetClip(&ui.c.CreateInsetClipWithInsets(edge(SIDE), edge(HEAD_Y - 14.0), 0.0, edge(1.0))?)?;
+        window.SetClip(&ui.c.CreateInsetClipWithInsets(edge(SIDE), edge(PAGE.1), 0.0, edge(1.0))?)?;
         let sheet = plain(&window)?;
-        let (under, wash) = (plain(&sheet)?, drawn(&sheet, (W - 10.0, 10.0))?);
+        let (under, wash) = (plain(&sheet)?, drawn(&sheet, nothing)?);
         wash.look(ui, 0.0, 0.0, 1.0, 1)?;
         let bead = Bead::new(ui, &plain(&sheet)?)?;
-        let text = drawn(&sheet, SIZE)?;
+        let text = drawn(&sheet, nothing)?;
+        text.visual.SetOffset(ui.v3(PAGE))?;
         let over = plain(&sheet)?;
         let below = plain(&root)?;
         let thumbs = [Thumb::new(ui, &below, true)?, Thumb::new(ui, &below, false)?];
-        let (head, ask) = (drawn(&root, SIZE)?, drawn(&root, SIZE)?);
+        let (side, head, ask) = (drawn(&root, (SIDE, SIZE.1))?, drawn(&root, (SIZE.0 - SIDE, PAGE.1))?, drawn(&root, nothing)?);
+        head.visual.SetOffset(ui.v3((SIDE, 0.0)))?;
         let frame = Frame::open(ui, proc, SIZE, glass::ROUND, &root)?;
-        let tile = |piece| picture::cut(piece, (TILE.1 - 24.0) / TILE.0, 10.0 / TILE.0);
         Ok(Self {
             frame, glass, seen: None, page: Page::Look, last: std::array::from_fn(|i| SECTIONS[i].tabs[0].0), title: "", items: vec![], theme: Theme::default(), scroll: 0.0,
-            at: None, held: None, listening: None, trouble: None, sheet, under, text, over, live: Live::default(), bead, wash, head, thumbs, ask, tall: SIZE.1, washed: None, asked: false, art: None, turned: None,
-            samples: Kit::ALL.map(|kit| picture::sample(kit).map(tile)),
-            sky: picture::sky().map(tile),
+            at: None, held: None, listening: None, trouble: None, sheet, under, text, over, live: Live::default(), bead, wash, side, head, thumbs, ask, tall: 0.0, washed: None, asked: false, art: None, turned: None,
+            pictured: 0,
+            samples: Default::default(),
+            sky: None,
             custom_thumbs: HashMap::new(),
             delete_modal: None,
             rename_edit: None,
             rename_all_selected: false,
+            query: String::new(),
+            typing: false,
+            before: Page::Look,
+            used: None,
             half: None,
             draft_source: None,
         })
@@ -425,7 +457,7 @@ impl Settings {
     /// Whether the window can be moved by this place, which does nothing else.
     pub fn grips(&self, x: f32, y: f32) -> bool {
         let taken = inside(CLOSE, (x, y)) || tab_areas(self.page).into_iter().any(|a| inside(a, (x, y)));
-        y < HEAD_Y - 14.0 && !taken && self.delete_modal.is_none()
+        y < PAGE.1 && !taken && self.delete_modal.is_none()
     }
 
     pub fn front(&self) {
@@ -506,6 +538,14 @@ impl Settings {
             self.rename_edit = None;
             self.rename_all_selected = false;
         }
+        if page == Page::Search {
+            if turned {
+                self.before = self.page;
+            }
+        } else if !self.query.is_empty() {
+            self.query.clear();
+            self.typing = false;
+        }
         self.page = page;
         if !tabs(page).is_empty() {
             self.last[section(page)] = page;
@@ -513,10 +553,12 @@ impl Settings {
         self.title = match page {
             Page::Studio => tr("Custom Theme Studio"),
             Page::Editor => tr("Edit Custom Theme"),
+            Page::Search => tr("Search"),
             _ => tr(SECTIONS[section(page)].name),
         };
         self.items = items;
         self.theme = theme.clone();
+        self.pictures(ui);
         self.scroll = self.scroll.min(self.longest());
         self.illustrate(ui)?;
         self.go(ui, 0)?;
@@ -529,6 +571,26 @@ impl Settings {
             run1(ui, &sheet, "Opacity", &[(0.0, 0.0), (1.0, 1.0)], 200)?;
         }
         self.draw(ui)
+    }
+
+    /// Reads the pictures of the themes for a page that shows them, and drops them
+    /// on any other.
+    fn pictures(&mut self, ui: &Ui) {
+        // The preview is as wide as the page.
+        let wide = self.items.iter().map(|i| match i {
+            Item::Preview(_) => W,
+            Item::Themes { .. } | Item::CustomRow { .. } => TILE.0,
+            _ => 0.0,
+        });
+        let side = (wide.fold(0.0, f32::max) * ui.scale).ceil() as u32;
+        if side == self.pictured {
+            return;
+        }
+        self.pictured = side;
+        let tile = |piece| picture::cut(piece, (TILE.1 - 24.0) / TILE.0, 10.0 / TILE.0);
+        let small = self.items.iter().any(|i| matches!(i, Item::Themes { .. }));
+        self.sky = if side > 0 { picture::sky(side).map(tile) } else { None };
+        self.samples = Kit::ALL.map(|kit| if small { picture::sample(kit, side).map(tile) } else { None });
     }
 
     /// Puts the drawing that belongs to the page into it, or takes it away.
@@ -564,6 +626,20 @@ impl Settings {
         self.art.as_ref().map(|a| a.step)
     }
 
+    /// What the user searches for. With nothing typed, the page to go back to.
+    pub fn sought(&self) -> std::result::Result<&str, Page> {
+        match self.query.trim() {
+            "" if self.page == Page::Search => Err(self.before),
+            "" => Err(self.page),
+            typed => Ok(typed),
+        }
+    }
+
+    /// Whether a key does something here, so that the window need not have it.
+    pub fn hears(&self, key: u32) -> bool {
+        self.listens() || (self.typing || !self.query.is_empty()) && matches!(key, BACK | ENTER | ESCAPE)
+    }
+
     /// True while the next keys go to a shortcut, the delete modal, or rename input.
     pub fn listens(&self) -> bool {
         self.listening.is_some() || self.delete_modal.is_some() || self.rename_edit.is_some()
@@ -586,7 +662,7 @@ impl Settings {
 
     /// Where the pointer is on the page, which may be scrolled.
     fn spot(&self) -> Option<(f32, f32)> {
-        self.at.filter(|at| at.0 >= SIDE && at.1 >= HEAD_Y - 14.0).map(|at| (at.0, at.1 + self.scroll))
+        self.at.filter(|at| at.0 >= SIDE && at.1 >= PAGE.1).map(|at| (at.0, at.1 + self.scroll))
     }
 
     /// Items with the space each takes from top to bottom, before any scrolling.
@@ -614,7 +690,7 @@ impl Settings {
         let was = self.lit();
         self.at = None;
         self.point(ui)?;
-        if self.lit() != was { self.draw(ui) } else { Ok(()) }
+        self.relight(ui, was)
     }
 
     pub fn moved(&mut self, ui: &Ui, x: f32, y: f32) -> Result<Option<Pick>> {
@@ -629,11 +705,29 @@ impl Settings {
         }
         self.bead.follow(ui, (x, y + self.scroll))?;
         self.point(ui)?;
-        // Only what changed its look has to be drawn again.
-        if self.lit() != was {
-            self.draw(ui)?;
-        }
+        self.relight(ui, was)?;
         Ok(None)
+    }
+
+    /// Draws only what looks different with the pointer elsewhere.
+    fn relight(&mut self, ui: &Ui, was: Lit) -> Result<()> {
+        let now = self.lit();
+        if now == was {
+            return Ok(());
+        }
+        theme::in_the_dark(|| {
+            if now.0 != was.0 {
+                self.side.redraw(ui, |c| self.draw_side(c))?;
+            }
+            if (now.1, now.3) != (was.1, was.3) {
+                self.paint_head(ui)?;
+                self.paint_ask(ui)?;
+            }
+            if now.2 != was.2 {
+                self.text.redraw_from(ui, PAGE, |c| self.draw_items(ui, c))?;
+            }
+            Ok(())
+        })
     }
 
     /// Puts the light on the row below the pointer.
@@ -666,9 +760,10 @@ impl Settings {
 
     /// What looks different below the pointer: a section, a tab, a button or a
     /// tile on the page, or anything over it.
-    fn lit(&self) -> (Option<usize>, Option<usize>, Option<(usize, usize)>, bool) {
+    fn lit(&self) -> Lit {
         let Some((x, y)) = self.at else { return (None, None, None, false) };
-        let section = beside(x, y);
+        // The field to search in counts as one more.
+        let section = beside(x, y).or(inside(FIND, (x, y)).then_some(SECTIONS.len()));
         let tab = tab_areas(self.page).into_iter().position(|a| inside(a, (x, y)));
         let on = self.spot().and_then(|at| {
             self.placed().find(|(_, _, r)| r.contains(&at.1)).and_then(|(n, item, r)| {
@@ -703,7 +798,12 @@ impl Settings {
     }
 
     pub fn down(&mut self, ui: &Ui, x: f32, y: f32) -> Result<Option<Pick>> {
-        let pick = self.hit(x, y);
+        let typing = self.typing;
+        let mut pick = self.hit(x, y);
+        if pick.is_none() && typing && !self.typing {
+            // Only to take the cursor out of the field.
+            pick = Some(Pick::Search);
+        }
         if let Some(i) = self.held {
             self.live.hold(ui, &self.items[i], true)?;
             self.point(ui)?;
@@ -729,6 +829,7 @@ impl Settings {
     fn hit(&mut self, x: f32, y: f32) -> Option<Pick> {
         self.at = Some((x, y));
         self.trouble = None;
+        self.typing = false;
         if let Some((id, _)) = self.delete_modal.clone() {
             let (card, cancel, delete) = modal_layout();
             if inside(cancel, (x, y)) || !inside(card, (x, y)) {
@@ -768,6 +869,13 @@ impl Settings {
             }
             return Some(Pick::SetCustomName(target, name));
         }
+        if inside(FIND, (x, y)) {
+            if x > FIND.0 + FIND.2 - 30.0 {
+                self.query.clear();
+            }
+            self.typing = true;
+            return Some(Pick::Search);
+        }
         if x < SIDE {
             return beside(x, y).map(|i| Pick::Page(self.last[i]));
         }
@@ -784,7 +892,7 @@ impl Settings {
         let (i, from) = self.placed().find(|(_, _, r)| r.contains(&y)).map(|(i, _, r)| (i, r.start))?;
         match &self.items[i] {
             Item::Row(row) => row.pick.clone(),
-            item @ (Item::Link { .. } | Item::Plugin(_) | Item::Guide(_) | Item::StudioBar { .. } | Item::CustomRow { .. } | Item::RenameField { .. } | Item::Shapes { .. }) => {
+            item @ (Item::Path(_) | Item::Link { .. } | Item::Plugin(_) | Item::Guide(_) | Item::StudioBar { .. } | Item::CustomRow { .. } | Item::RenameField { .. } | Item::Shapes { .. }) => {
                 buttons(item, from).into_iter().find(|b| inside(b.0, (x, y))).map(|b| b.1)
             }
             Item::Slide { .. } if x >= X + W - INSET - SLIDER - 12.0 => {
@@ -835,10 +943,19 @@ impl Settings {
 
     /// A character was typed, as the keyboard layout or input method has it.
     pub fn typed(&mut self, unit: u16) -> Option<Pick> {
-        self.rename_edit.as_ref()?;
+        let name = self.rename_edit.is_some();
+        // The letter of a new shortcut is no writing.
+        if !name && (self.listens() || self.used.is_some_and(|t| t.elapsed() < Duration::from_millis(250))) {
+            return None;
+        }
         // Ctrl+V.
         if unit == 22 {
-            return Some(Pick::PasteName);
+            return (name || self.typing).then_some(Pick::PasteName);
+        }
+        // Ctrl+F.
+        if unit == 6 && !name {
+            self.typing = true;
+            return Some(Pick::Search);
         }
         if (0xd800..0xdc00).contains(&unit) {
             self.half = Some(unit);
@@ -846,14 +963,32 @@ impl Settings {
         }
         let units = self.half.take().into_iter().chain([unit]);
         let text: String = char::decode_utf16(units).filter_map(|c| c.ok()).collect();
-        self.insert(&text);
-        Some(Pick::Quiet)
+        if name {
+            self.insert(&text);
+            return Some(Pick::Quiet);
+        }
+        let new = text.chars().any(|c| !c.is_control() && (!self.query.is_empty() || !c.is_whitespace()));
+        new.then(|| {
+            // Anywhere in the window, writing starts a search.
+            if !std::mem::replace(&mut self.typing, true) {
+                self.query.clear();
+            }
+            self.insert(&text);
+            Pick::Search
+        })
     }
 
     /// Adds to the name being typed, in the place of all that is selected.
     pub fn insert(&mut self, text: &str) {
-        let Some((_, name)) = &mut self.rename_edit else { return };
         let mut new = text.chars().filter(|c| !c.is_control()).peekable();
+        let Some((_, name)) = &mut self.rename_edit else {
+            if self.typing {
+                let room = 48usize.saturating_sub(self.query.chars().count());
+                self.query.extend(new.take(room));
+                self.scroll = 0.0;
+            }
+            return;
+        };
         if new.peek().is_none() {
             return;
         }
@@ -901,6 +1036,22 @@ impl Settings {
             self.rename_edit = Some((target, name));
             return Some(Pick::Quiet);
         }
+        if self.listening.is_none() {
+            match key {
+                ESCAPE => {
+                    self.query.clear();
+                    self.typing = false;
+                }
+                BACK if self.frame.held()[0] => self.query.clear(),
+                BACK => { self.query.pop(); }
+                // On to the page of the best result.
+                ENTER => return self.items.iter().find_map(|i| if let Item::Path(page) = i { Some(Pick::Page(*page)) } else { None }),
+                _ => return None,
+            }
+            self.scroll = 0.0;
+            return Some(Pick::Search);
+        }
+        self.used = Some(Instant::now());
         let which = self.listening?;
         if key == ESCAPE {
             self.listening = None;
@@ -941,18 +1092,27 @@ impl Settings {
         // No picture can be larger than this.
         let tall = (HEAD_Y + self.items.iter().map(Item::height).sum::<f32>() + PAD).clamp(SIZE.1, 16000.0 / ui.scale);
         if tall != self.tall {
-            self.text.resize(ui, (SIZE.0, tall))?;
+            self.text.resize(ui, (SIZE.0 - PAGE.0, tall - PAGE.1))?;
             self.tall = tall;
         }
-        self.text.redraw(ui, |c| self.draw_items(ui, c))?;
-        self.head.redraw(ui, |c| {
+        self.text.redraw_from(ui, PAGE, |c| self.draw_items(ui, c))?;
+        self.side.redraw(ui, |c| self.draw_side(c))?;
+        self.paint_head(ui)?;
+        self.paint_ask(ui)
+    }
+
+    fn paint_head(&self, ui: &Ui) -> Result<()> {
+        self.head.redraw_from(ui, (SIDE, 0.0), |c| {
             c.text.draw(c.dc, self.title, style(22.0, 700.0, Align::Left), (X, 18.0, W, 30.0), &c.white(1.0)?)?;
             self.draw_tabs(c)?;
-            self.draw_side(c)?;
             self.draw_close(c)
-        })?;
+        })
+    }
+
+    fn paint_ask(&mut self, ui: &Ui) -> Result<()> {
         if self.delete_modal.is_some() || self.asked {
             self.asked = self.delete_modal.is_some();
+            self.ask.resize(ui, if self.asked { SIZE } else { (1.0, 1.0) })?;
             self.ask.redraw(ui, |c| if self.delete_modal.is_some() { self.draw_delete_modal(c) } else { Ok(()) })?;
         }
         Ok(())
@@ -967,7 +1127,7 @@ impl Settings {
         self.live = live;
         done?;
         let at = SIDE_Y + section(self.page) as f32 * TAB;
-        self.thumbs[0].go(ui, Some((10.0, at + 3.0, SIDE - 20.0, TAB - 6.0)))?;
+        self.thumbs[0].go(ui, (self.page != Page::Search).then_some((10.0, at + 3.0, SIDE - 20.0, TAB - 6.0)))?;
         let tab = tabs(self.page).iter().position(|t| t.0 == self.page).map(|i| within(tab_areas(self.page)[i], 2.0));
         self.thumbs[1].go(ui, tab)
     }

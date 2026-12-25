@@ -28,10 +28,11 @@ impl Settings {
         c.card((18.0, 20.0, 25.0, 25.0), 6.5, &c.color(SKY, 1.0)?);
         icon(c, &icons::LOGO, (30.5, 32.5), 18.0, 1.0)?;
         c.text.draw(c.dc, "Skylight", style(16.0, 680.0, Align::Left), (52.0, 19.0, SIDE - 62.0, 27.0), &c.white(0.95)?)?;
+        self.draw_find(c)?;
         for (i, s) in SECTIONS.iter().enumerate() {
             let y = SIDE_Y + i as f32 * TAB;
             let over = self.at.is_some_and(|(x, at)| x < SIDE && (y..y + TAB).contains(&at));
-            let here = i == section(self.page);
+            let here = i == section(self.page) && self.page != Page::Search;
             if over && !here {
                 c.card((10.0, y + 3.0, SIDE - 20.0, TAB - 6.0), 13.0, &c.white(0.06)?);
             }
@@ -42,13 +43,46 @@ impl Settings {
         Ok(())
     }
 
+    fn draw_find(&self, c: &Canvas) -> Result<()> {
+        let (x, y, w, h) = FIND;
+        let over = self.at.is_some_and(|at| inside(FIND, at));
+        c.card(FIND, 11.0, &c.white(if self.typing || over { 0.12 } else { 0.08 })?);
+        if self.typing {
+            c.frame(FIND, 11.0, 1.5, &c.color(BLUE, 1.0)?);
+        }
+        icon(c, &icons::SEARCH, (x + 18.0, y + h / 2.0), 17.0, if self.typing { 0.95 } else { QUIET })?;
+        let how = style(13.5, 520.0, Align::Left);
+        let (left, room) = (x + 33.0, w - 33.0 - 30.0);
+        if self.query.is_empty() {
+            c.text.draw(c.dc, tr("Search"), how, (left, y, room, h), &c.white(QUIET)?)?;
+            let keys = if cfg!(target_os = "macos") { "\u{2318}F" } else { "Ctrl F" };
+            if !self.typing {
+                return c.text.draw(c.dc, keys, style(11.5, 520.0, Align::Right), (x + w - 60.0, y, 50.0, h), &c.white(QUIET)?);
+            }
+        }
+        // The end of a long one is what is being typed.
+        let mut shown = self.query.as_str();
+        while c.text.width(shown, how)? > room {
+            let mut rest = shown.chars();
+            rest.next();
+            shown = rest.as_str();
+        }
+        c.text.draw(c.dc, shown, how, (left, y, room + 6.0, h), &c.white(1.0)?)?;
+        if self.typing {
+            // A space at the end has no width of its own.
+            let end = c.text.width(shown.trim_end(), how)? + if shown.ends_with(' ') { 4.0 } else { 0.0 };
+            c.card((left + end + 1.0, y + 8.5, 1.6, h - 17.0), 0.8, &c.white(0.95)?);
+        }
+        if self.query.is_empty() { Ok(()) } else { icon(c, &icons::CROSS, (x + w - 16.0, y + h / 2.0), 14.0, 0.7) }
+    }
+
     pub(super) fn draw_items(&self, ui: &Ui, c: &Canvas) -> Result<()> {
         // A card behind each group first.
         let mut group: Option<Range<f32>> = None;
         let mut groups = vec![];
         for (_, item, r) in self.placed() {
             match item {
-                Item::Head(_) | Item::Hint(_) | Item::Guide(_) => groups.extend(group.take()),
+                Item::Head(_) | Item::Hint(_) | Item::Path(_) | Item::Guide(_) => groups.extend(group.take()),
                 _ => group = Some(group.map_or(r.start, |g| g.start)..r.end),
             }
         }
@@ -59,7 +93,7 @@ impl Settings {
         let mut first = true;
         for (_, item, r) in self.placed() {
             let (y, h) = (r.start, r.end - r.start);
-            if matches!(item, Item::Head(_) | Item::Hint(_)) {
+            if matches!(item, Item::Head(_) | Item::Hint(_) | Item::Path(_)) {
                 first = true;
             } else {
                 if !first {
@@ -96,6 +130,18 @@ impl Settings {
             Item::Hint(text) => {
                 let how = c.text.fit(text, style(12.5, 480.0, Align::Left), W - INSET * 2.0)?;
                 c.text.draw(c.dc, text, how, (X + INSET, y + 9.0, W - INSET * 2.0, 18.0), &c.white(QUIET)?)
+            }
+            Item::Path(page) => {
+                let s = &SECTIONS[section(*page)];
+                let line = y + 26.0;
+                c.card((X + 2.0, line - 9.0, 18.0, 18.0), 5.0, &c.color(s.tint, 1.0)?);
+                icon(c, s.icon, (X + 11.0, line), 11.0, 1.0)?;
+                let tab = s.tabs.iter().find(|t| t.0 == *page).map_or("", |t| tr(t.1));
+                let ink = if over { 1.0 } else { 0.75 };
+                let how = style(13.0, 620.0, Align::Left);
+                let text = if tab == tr(s.name) { tab.into() } else { format!("{} \u{203a} {tab}", tr(s.name)) };
+                c.text.draw(c.dc, &text, how, (X + 27.0, line - 11.0, W - 60.0, 22.0), &c.white(ink)?)?;
+                icon(c, &icons::MORE, (X + 27.0 + c.text.width(&text, how)? + 10.0, line + 0.5), 13.0, if over { 0.9 } else { 0.4 })
             }
             Item::Row(row) => {
                 let ink = if row.pick == Some(Pick::Quit) { RED } else { white };

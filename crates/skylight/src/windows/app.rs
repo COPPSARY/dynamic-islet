@@ -290,7 +290,7 @@ unsafe extern "system" fn adjust_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
         }
         WM_MOUSELEAVE => with(|a| a.adjust(|s, ui| s.left(ui).map(|_| None))),
         WM_MOUSEWHEEL => with(|a| a.adjust(|s, ui| s.wheel(ui, (w.0 >> 16) as i16 as f32).map(|_| None))),
-        WM_KEYDOWN | WM_SYSKEYDOWN if with(|a| a.settings.as_ref().is_some_and(Settings::listens)) == Some(true) => {
+        WM_KEYDOWN | WM_SYSKEYDOWN if with(|a| a.settings.as_ref().is_some_and(|s| s.hears(w.0 as u32))) == Some(true) => {
             with(|a| a.adjust(|s, _| Ok(s.key(w.0 as u32))))
         }
         WM_CHAR => with(|a| a.adjust(|s, _| Ok(s.typed(w.0 as u16)))),
@@ -312,12 +312,12 @@ unsafe extern "system" fn adjust_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
             with(|a| { a.watch_settings(); Ok(()) })
         }
         WM_ACTIVATE if w.0 & 0xffff != 0 => {
-            let _ = with(App::returned);
+            let _ = with(|a| { a.glance(); a.returned() });
             return unsafe { DefWindowProcW(h, m, w, l) };
         }
         WM_ACTIVATE => {
             // Another window takes the keys now, so stop waiting for them.
-            with(|a| a.adjust(|s, _| Ok(if s.listens() { s.key(VK_ESCAPE.0 as u32) } else { None })));
+            with(|a| { a.glance(); a.adjust(|s, _| Ok(if s.listens() { s.key(VK_ESCAPE.0 as u32) } else { None })) });
             return unsafe { DefWindowProcW(h, m, w, l) };
         }
         _ => return unsafe { DefWindowProcW(h, m, w, l) },

@@ -716,7 +716,8 @@ impl App {
     /// shows that page.
     pub(super) fn fill_settings(&mut self, only: Option<Page>, trouble: Option<String>) -> Result<()> {
         let Some(page) = self.settings.as_ref().map(|s| s.page) else { return Ok(()) };
-        if only.is_some_and(|p| p != page) { Ok(()) } else { self.turn(page, trouble) }
+        // Results can be from any page.
+        if only.is_some_and(|p| p != page && page != Page::Search) { Ok(()) } else { self.turn(page, trouble) }
     }
 
     fn turn(&mut self, page: Page, trouble: Option<String>) -> Result<()> {
@@ -729,12 +730,20 @@ impl App {
         } else if page != Page::Store && was == Some(Page::Store) {
             store::close();
         }
-        let items = self.items(page, trouble);
+        let items = match self.settings.as_ref().map(|s| s.sought()) {
+            Some(Ok(typed)) if page == Page::Search => crate::settings::results(typed, |page| self.items(page, None)),
+            _ => self.items(page, trouble),
+        };
         let theme = self.shown_theme();
         match &mut self.settings {
             Some(s) => {
                 s.sync_custom_thumbs(&self.custom_store, self.studio_draft.as_ref());
-                s.fill(&self.ui, page, items, &theme)
+                s.fill(&self.ui, page, items, &theme)?;
+                // What the last page was drawn with is of no use any more.
+                if was != Some(page) {
+                    self.ui.gpu.trim();
+                }
+                Ok(())
             }
             None => Ok(()),
         }
@@ -843,6 +852,8 @@ impl App {
         self.look()?;
         self.turn(page, None)?;
         self.watch_settings();
+        self.trimming = true;
+        self.start(Timer::Trim, Duration::from_secs(3));
         Ok(())
     }
 
@@ -851,6 +862,15 @@ impl App {
         let area = self.settings.as_ref().filter(|_| self.config.settings_black < 100 && !behind::hides()).and_then(|s| s.frame.area());
         if area.is_some() || self.behind_settings.is_some() {
             self.behind_settings.get_or_insert_with(|| behind::Behind::start(Pane::Settings)).watch(area);
+        }
+    }
+
+    /// Other windows may have come or gone behind the settings.
+    #[cfg(not(target_os = "linux"))]
+    pub(super) fn glance(&self) {
+        #[cfg(windows)]
+        if let Some(behind) = &self.behind_settings {
+            behind.again();
         }
     }
 
@@ -877,7 +897,7 @@ impl App {
         let mut page = page.unwrap_or_default();
         let mut trouble = None;
         let before = self.config.clone();
-        let was = page;
+        let (was, step) = (page, self.step);
         self.custom_store.live = crate::custom::lent_image(&before.theme);
         // Saving or choosing a custom theme is not a change on top of it.
         let restores = matches!(pick, Pick::CustomTheme(_) | Pick::SaveCustom);
@@ -1005,6 +1025,7 @@ impl App {
                 if let Some(text) = window::clipboard(self.windows.input) {
                     if let Some(s) = &mut self.settings {
                         s.insert(&text);
+                        page = s.sought().map_or_else(|before| before, |_| Page::Search);
                     }
                 }
             }
@@ -1394,6 +1415,7 @@ impl App {
                 autostart::set(c.startup);
             }
             Pick::Update => self.update_now()?,
+            Pick::Search => page = self.settings.as_ref().map_or(page, |s| s.sought().map_or_else(|before| before, |_| Page::Search)),
             Pick::Later => self.leave_update()?,
             Pick::Updates => c.updates ^= true,
             Pick::Sponsor => launch::web(SPONSOR),
@@ -1420,6 +1442,8 @@ impl App {
         }
         self.follow_link()?;
         if window {
+            // The steps have a page of their own.
+            let page = if page == Page::Search && self.step.is_some() && self.step != step { Page::Talk } else { page };
             self.turn(page, trouble)?;
         } else {
             self.fill_menu(page, trouble)?;

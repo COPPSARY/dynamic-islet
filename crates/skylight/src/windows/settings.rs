@@ -1,7 +1,7 @@
 //! The settings window on Windows: glass without a title bar, and its shadow.
 
 use crate::i18n::tr;
-use crate::ui::{Layer, Ui};
+use crate::ui::Ui;
 use windows::core::{w, HSTRING, Interface, Result};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
@@ -10,7 +10,7 @@ use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
-use windows::UI::Composition::ContainerVisual;
+use windows::UI::Composition::{CompositionStretch, ContainerVisual};
 
 /// What Windows calls with messages for the window.
 pub type Proc = WNDPROC;
@@ -19,22 +19,39 @@ pub type Proc = WNDPROC;
 /// the settings reach what is there.
 const SHADOW: f32 = 36.0;
 const DOWN: f32 = 8.0;
+const SOFT: f32 = 11.0;
 
 pub struct Frame {
     window: HWND,
     _targets: [DesktopWindowTarget; 2],
-    /// What draws the shadow.
-    _shadow: Layer,
+}
+
+/// The shadow of a window, premultiplied BGRA. It is so soft that a pixel for
+/// every four DIPs is enough, which takes a hundredth of the memory.
+fn shade((w, h): (f32, f32), round: f32) -> (Vec<u8>, (u32, u32)) {
+    const STEP: f32 = 4.0;
+    let size = [(w + SHADOW * 2.0) / STEP, (h + SHADOW * 2.0) / STEP].map(|v| v.ceil() as u32);
+    let dark = |x: u32, y: u32| {
+        // How far this is outside of the window that casts it.
+        let from = |at: u32, side: f32, down: f32| ((at as f32 + 0.5) * STEP - SHADOW - down - side / 2.0).abs() - side / 2.0 + round;
+        let (x, y) = (from(x, w, 0.0), from(y, h, DOWN));
+        let out = x.max(0.0).hypot(y.max(0.0)) + x.max(y).min(0.0) - round;
+        (0.42 * 255.0 / (1.0 + (out * 1.7 / SOFT).exp())) as u8
+    };
+    let pixels = (0..size[1]).flat_map(|y| (0..size[0]).map(move |x| [0, 0, 0, dark(x, y)])).flatten().collect();
+    (pixels, (size[0], size[1]))
 }
 
 impl Frame {
     pub fn open(ui: &Ui, proc: Proc, size: (f32, f32), round: f32, root: &ContainerVisual) -> Result<Self> {
         let large = (size.0 + SHADOW * 2.0, size.1 + SHADOW * 2.0);
-        let dark = ui.layer(large, |c| {
-            c.card((SHADOW, SHADOW + DOWN, size.0, size.1), round, &c.color((0.0, 0.0, 0.0), 1.0)?);
-            Ok(())
-        })?;
-        dark.look(ui, 0.42, 11.0, 1.0, 1)?;
+        let dark = ui.c.CreateSpriteVisual()?;
+        dark.SetSize(ui.v2(large))?;
+        let brush = ui.c.CreateSurfaceBrush()?;
+        brush.SetStretch(CompositionStretch::Fill)?;
+        let (pixels, small) = shade(size, round);
+        brush.SetSurface(&ui.gpu.picture(&pixels, small)?)?;
+        dark.SetBrush(&brush)?;
         unsafe {
             let instance: HINSTANCE = GetModuleHandleW(None)?.into();
             let class = |name, proc| {
@@ -76,12 +93,12 @@ impl Frame {
             };
             let below = ui.c.CreateContainerVisual()?;
             below.SetSize(ui.v2(large))?;
-            below.Children()?.InsertAtTop(&dark.visual)?;
+            below.Children()?.InsertAtTop(&dark)?;
             let targets = [on(window, root)?, on(shadow, &below)?];
             let _ = ShowWindow(shadow, SW_SHOWNOACTIVATE);
             let _ = ShowWindow(window, SW_SHOW);
             let _ = SetForegroundWindow(window);
-            Ok(Self { window, _targets: targets, _shadow: dark })
+            Ok(Self { window, _targets: targets })
         }
     }
 

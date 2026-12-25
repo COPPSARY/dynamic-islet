@@ -53,9 +53,9 @@ pub(super) fn section(page: Page) -> usize {
     SECTIONS.iter().position(|s| s.tabs.iter().any(|t| t.0 == page)).unwrap_or(0)
 }
 
-/// The tabs above a page, which the studio has none of.
+/// The tabs above a page, which the studio and the search have none of.
 pub(super) fn tabs(page: Page) -> &'static [(Page, &'static str)] {
-    if matches!(page, Page::Studio | Page::Editor) { &[] } else { SECTIONS[section(page)].tabs }
+    if matches!(page, Page::Studio | Page::Editor | Page::Search) { &[] } else { SECTIONS[section(page)].tabs }
 }
 
 /// Where each tab is. They end beside the button to close.
@@ -76,7 +76,7 @@ mod tests {
             assert!(!all[i + 1..].contains(page), "{page:?}");
             assert!(SECTIONS[section(*page)].tabs.iter().any(|t| t.0 == *page));
         }
-        // All but the quick menu, and the studio with its editor.
+        // All but the quick menu, the search, and the studio with its editor.
         assert_eq!(all.len(), 19);
         assert!(SIDE_Y + SECTIONS.len() as f32 * TAB < SIZE.1);
     }

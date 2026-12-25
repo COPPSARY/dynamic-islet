@@ -282,7 +282,11 @@ fn units(code: u16, typed: &str, flags: usize) -> Vec<u16> {
         // With Option or Command, a word goes.
         51 => vec![if option || command || control { 127 } else { 8 }],
         _ if command || control => {
-            if latin(code) == Some('V') { vec![22] } else { vec![] }
+            match latin(code) {
+                Some('V') => vec![22],
+                Some('F') => vec![6],
+                _ => vec![],
+            }
         }
         // Arrows and function keys are in a range for private use.
         _ => typed.chars().filter(|c| !('\u{f700}'..='\u{f8ff}').contains(c) && !c.is_control())
