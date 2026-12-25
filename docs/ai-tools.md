@@ -40,8 +40,14 @@ The third tool counts as busy while the island waits for your reply, which is wh
 
 ## Connecting
 
-The island connects to every tool it finds when it opens. It adds a few entries to that tool's own
-settings, after saving a copy of the file beside it, with `.before-skylight` at the end of its name. "AI tools" in the settings shows each tool by name.
+When the island opens, it asks before connecting to any new tools it finds. **Connect** adds a few
+entries to the settings of each tool on the card. First it saves a copy of each existing file beside
+it, with `.before-skylight` at the end of its name. It keeps existing connections up to date.
+
+Choose **Not now** to leave those tools off. You can turn them on one at a time under **AI tools**
+in settings. If you leave the card unanswered, swipe to it on the open island or wait for the
+island to ask again the next time it starts. While it waits, it can still read local logs for usage
+and replies without changing the tool's settings.
 
 The tool that keeps logs runs nothing of others until you agree: type `/hooks` in it once and trust
 Skylight. Its usage and replies work without that. The hooked tool's usage appears after your next

@@ -72,11 +72,11 @@ pub struct Config {
     pub replies: bool,
     /// Keep the island out of screenshots and screen sharing.
     pub private: bool,
-    /// Connect to the AI tool that needs it when the island opens.
+    /// Keep the first AI tool connected, or ask before connecting it.
     pub hooked: bool,
-    /// Follow the AI tool that keeps logs.
+    /// Follow local logs even while waiting to connect the second tool.
     pub logged: bool,
-    /// Connect to the third AI tool.
+    /// Keep the third AI tool connected, or ask before connecting it.
     pub agent: bool,
     /// Ask on the island before each command of that tool.
     pub commands: bool,
@@ -432,11 +432,11 @@ impl Config {
              private = {}\n\
              # Open the island when you sign in to Windows.\n\
              start_with_windows = {}\n\
-             # Connect the other AI tool when the island opens, through its settings file.\n\
+             # Keep the first AI tool connected, or ask before connecting it.\n\
              connect_ai_tool = {}\n\
-             # Follow the AI tool that needs no connection.\n\
+             # Follow the second tool's logs and ask before connecting it.\n\
              logged_ai_tool = {}\n\
-             # Show the third AI tool, and connect to it.\n\
+             # Keep the third AI tool connected, or ask before connecting it.\n\
              third_ai_tool = {}\n\
              # Ask on the island before each of its commands, even ones it runs by itself.\n\
              third_ai_tool_commands = {}\n\

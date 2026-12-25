@@ -1,6 +1,6 @@
 //! Adds this app's hooks to the AI tools' settings, and removes them.
 
-use crate::sources::ai::{home, AGENT, HOOKED, LOGGED, TOOLS};
+use crate::sources::ai::{home, name, AGENT, HOOKED, LOGGED, TOOLS};
 use serde_json::{json, Map, Value};
 use std::{fs, io, path::{Path, PathBuf}};
 
@@ -18,6 +18,46 @@ const OURS: &str = "skylight";
 /// reply, in seconds. The island gives up a little earlier.
 const ASKS: u32 = 300;
 const REPLIES: u32 = 3600;
+
+#[derive(Debug, PartialEq)]
+pub enum Startup {
+    Skip,
+    Renew,
+    Ask,
+}
+
+pub fn startup(on: bool, available: bool, present: bool) -> Startup {
+    match (on, available, present) {
+        (true, true, true) => Startup::Renew,
+        (true, true, false) => Startup::Ask,
+        _ => Startup::Skip,
+    }
+}
+
+/// A tool still waiting for a choice, or for another try.
+pub struct Pending {
+    pub tool: usize,
+    pub trouble: Option<String>,
+}
+
+/// Leave a failed tool on the card for another try. "Not now" never writes
+/// to the tool, even if it already has a settings file.
+pub fn change(
+    pending: &mut Vec<Pending>, tool: usize, on: bool, write: impl FnOnce() -> io::Result<()>,
+) -> Option<String> {
+    let entry = pending.iter_mut().find(|p| p.tool == tool);
+    if on || entry.is_none() {
+        if let Err(e) = write() {
+            let why = format!("{} was not changed: {e}", name(TOOLS[tool]));
+            if let Some(p) = entry {
+                p.trouble = Some(why.clone());
+            }
+            return Some(why);
+        }
+    }
+    pending.retain(|p| p.tool != tool);
+    None
+}
 
 fn settings(tool: usize) -> PathBuf {
     home().join(match tool {
@@ -213,6 +253,35 @@ fn remove(all: &mut Map<String, Value>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_renew_tools_that_are_already_connected() {
+        for present in [false, true] {
+            assert_eq!(startup(false, false, present), Startup::Skip);
+            assert_eq!(startup(false, true, present), Startup::Skip);
+            assert_eq!(startup(true, false, present), Startup::Skip);
+        }
+        assert_eq!(startup(true, true, false), Startup::Ask);
+        assert_eq!(startup(true, true, true), Startup::Renew);
+    }
+
+    #[test]
+    fn only_failed_tools_still_need_an_answer() {
+        let mut pending: Vec<_> = (0..3).map(|tool| Pending { tool, trouble: None }).collect();
+        let mut tried = vec![];
+        for i in 0..3 {
+            change(&mut pending, i, true, || {
+                tried.push(i);
+                if i == 1 { Err(io::Error::other("read only")) } else { Ok(()) }
+            });
+        }
+        assert_eq!(tried, [0, 1, 2]);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].tool, 1);
+        assert_eq!(pending[0].trouble.as_deref(), Some("Codex was not changed: read only"));
+        change(&mut pending, 1, false, || panic!("Not now must leave settings alone"));
+        assert!(pending.is_empty());
+    }
 
     fn object(v: Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()

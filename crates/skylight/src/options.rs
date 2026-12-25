@@ -93,6 +93,35 @@ fn talk_items(
 }
 
 impl App {
+    fn tool_on(&self, i: usize) -> bool {
+        if self.pending.iter().any(|p| p.tool == i) {
+            return false;
+        }
+        if i == 1 { self.config.logged } else { connect::connected(i) }
+    }
+
+    /// A choice on the card or in either settings page.
+    pub(super) fn set_tool(&mut self, i: usize, on: bool) -> Result<Option<String>> {
+        let write = || connect::set(i, on, self.config.commands);
+        if let Some(why) = connect::change(&mut self.pending, i, on, write) {
+            return Ok(Some(why));
+        }
+        match i {
+            0 => self.config.hooked = on,
+            1 => self.config.logged = on,
+            _ => self.config.agent = on,
+        }
+        if i == 0 {
+            ai::recall();
+        }
+        ai::follow(self.config.logged);
+        if let Some(view) = self.views.ai.as_mut().filter(|_| !on) {
+            view.disconnect(&self.ui, i)?;
+            self.sync_ai();
+        }
+        Ok(None)
+    }
+
     /// Rows that are the same in the menu and in the window.
     fn rows(&self, page: Page, trouble: Option<String>) -> Vec<Row> {
         let c = &self.config;
@@ -110,13 +139,9 @@ impl App {
                 rows
             }
             Page::Ai => {
-                let tools = [
-                    (ai::HOOKED, connect::available(0), connect::connected(0)),
-                    (ai::LOGGED, ai::logged(), c.logged),
-                    (ai::AGENT, connect::available(2), connect::connected(2)),
-                ];
                 let mut rows = vec![];
-                for (i, (tool, found, on)) in tools.into_iter().enumerate() {
+                for (i, tool) in ai::TOOLS.into_iter().enumerate() {
+                    let (found, on) = (connect::available(i), self.tool_on(i));
                     let heard = self.views.ai.as_ref().is_some_and(|v| v.heard(i));
                     let note = match (found, on, heard) {
                         (false, ..) => if cfg!(target_os = "macos") { "Not found on this Mac" } else { "Not found on this PC" },
@@ -740,23 +765,10 @@ impl App {
                 }
             }
             Pick::Tool(i) => {
-                let on = if i == 1 { !c.logged } else { !connect::connected(i) };
-                let failed = connect::set(i, on, c.commands).err();
-                trouble = failed.map(|e| format!("{} was not changed: {e}", ai::name(ai::TOOLS[i])));
-                if trouble.is_none() {
-                    match i {
-                        0 => c.hooked = on,
-                        1 => c.logged = on,
-                        _ => c.agent = on,
-                    }
-                    if i == 0 {
-                        ai::recall();
-                    }
-                    ai::follow(c.logged);
-                }
-                if let Some(view) = self.views.ai.as_mut().filter(|_| !on && trouble.is_none()) {
-                    view.disconnect(&self.ui, i)?;
-                    self.sync_ai();
+                trouble = self.set_tool(i, !self.tool_on(i))?;
+                self.sync_connect()?;
+                if window && self.views.menu.as_ref().is_some_and(|m| m.page == Page::Ai) {
+                    self.fill_menu(Page::Ai, None)?;
                 }
             }
             Pick::Calls => {
@@ -870,6 +882,7 @@ impl App {
         }
         if now.font != before.font {
             self.ui.text = Text::new(now.font.as_deref())?;
+            self.sync_connect()?;
             self.shown = None;
         }
         if now.split_long != before.split_long {
