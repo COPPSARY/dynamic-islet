@@ -8,6 +8,7 @@ pub mod call;
 #[cfg_attr(target_os = "linux", path = "../linux/views/clock.rs")]
 mod clock;
 pub mod connect;
+pub mod device;
 pub mod draft;
 pub mod extras;
 pub mod focus;
@@ -17,9 +18,11 @@ pub mod mascot;
 pub mod memory;
 pub mod menu;
 pub mod music;
+mod nature;
 pub mod notice;
 pub mod parts;
 pub mod pet;
+pub mod play;
 pub mod plugin;
 pub mod run;
 pub mod status;
@@ -106,6 +109,10 @@ pub trait Activity {
     /// Width of the detached circle, for one that stretches.
     fn ball(&self) -> f32 {
         PILL
+    }
+    /// What answers a press on its buttons.
+    fn bead(&self) -> Option<&touch::Bead> {
+        None
     }
     /// Expanded view only, relative to its top-left. True if used.
     fn pointer(&mut self, ui: &Ui, what: Pointer, x: f32, y: f32) -> Result<bool>;

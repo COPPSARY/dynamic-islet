@@ -78,6 +78,15 @@ impl Ui {
         start(on, what, &s)
     }
 
+    /// For things that answer a finger, which swing a little more.
+    pub fn lively<T: Param<CompositionObject>>(&self, on: T, what: &str, to: Vector3) -> Result<()> {
+        let s = self.c.CreateSpringVector3Animation()?;
+        s.SetPeriod(ms(if self.motion { PERIOD } else { 10 }))?;
+        s.SetDampingRatio(if self.motion { 0.58 } else { 1.0 })?;
+        s.SetFinalValue(&IReference::from(to))?;
+        start(on, what, &s)
+    }
+
     /// Like `spring`, but starting with a speed, in pixels a second.
     pub fn spring_on<T: Param<CompositionObject>>(&self, on: T, what: &str, to: f32, speed: f32) -> Result<()> {
         let s = self.c.CreateSpringScalarAnimation()?;
@@ -88,11 +97,6 @@ impl Ui {
         start(on, what, &s)
     }
 
-    /// Blur for a whole layer of visuals.
-    pub fn haze(&self) -> Result<CompositionEffectBrush> {
-        blur::whole(&self.blur)
-    }
-
     /// Eases a scalar to `to` over `time` milliseconds.
     pub fn ease<T: Param<CompositionObject>>(&self, on: T, what: &str, to: f32, time: u64) -> Result<()> {
         let a = self.c.CreateScalarKeyFrameAnimation()?;
@@ -101,7 +105,8 @@ impl Ui {
         start(on, what, &a)
     }
 
-    fn keep(&self, paint: impl Fn(&Ui) -> Result<()> + 'static) -> Kept {
+    /// Paints it again whenever the ink changes, for as long as the result lives.
+    pub fn keep(&self, paint: impl Fn(&Ui) -> Result<()> + 'static) -> Kept {
         let held = Rc::new(());
         let mut kept = self.kept.borrow_mut();
         kept.retain(|k| k.0.strong_count() > 0);
@@ -189,7 +194,12 @@ impl Layer {
     }
 
     pub fn redraw(&self, ui: &Ui, draw: impl FnOnce(&Canvas) -> Result<()>) -> Result<()> {
-        let surface = ui.gpu.surface(self.size, ui.scale, |dc| {
+        self.redraw_from(ui, (0.0, 0.0), draw)
+    }
+
+    /// Shows the part of a larger drawing that starts at `from`.
+    pub fn redraw_from(&self, ui: &Ui, from: (f32, f32), draw: impl FnOnce(&Canvas) -> Result<()>) -> Result<()> {
+        let surface = ui.gpu.part(from, self.size, ui.scale, |dc| {
             draw(&Canvas { dc, text: &ui.text })
         })?;
         self.brush.SetSurface(&surface)

@@ -32,6 +32,8 @@ mod keys;
 #[cfg_attr(target_os = "macos", path = "mac/launch.rs")]
 #[cfg_attr(target_os = "linux", path = "linux/launch.rs")]
 mod launch;
+#[cfg(windows)]
+mod lens;
 mod render;
 mod settings;
 mod shape;

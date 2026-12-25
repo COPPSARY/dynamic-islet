@@ -1382,6 +1382,7 @@ dependencies = [
  "skylight-compose",
  "skylight-hook",
  "skylight-mac",
+ "skylight-model",
  "tiny-skia",
  "ttf-parser",
  "unicode-bidi",
@@ -1417,6 +1418,10 @@ dependencies = [
  "objc2",
  "objc2-foundation",
 ]
+
+[[package]]
+name = "skylight-model"
+version = "0.8.8"
 
 [[package]]
 name = "slab"

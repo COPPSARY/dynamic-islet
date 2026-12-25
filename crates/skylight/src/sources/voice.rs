@@ -17,7 +17,8 @@ use windows::core::Result;
 #[cfg_attr(target_os = "macos", path = "../mac/sources/voice.rs")]
 #[cfg_attr(target_os = "linux", path = "../linux/sources/voice.rs")]
 mod sys;
-use sys::{keep, kept, picture, random, sha256, thread_setup, Pipe, Wake};
+use sys::{keep, kept, picture, random, thread_setup, Pipe, Wake};
+pub(super) use sys::sha256;
 
 /// This app as registered with the chat service. Not a secret. The service only
 /// lets in its testers, so others can use an app of their own.
