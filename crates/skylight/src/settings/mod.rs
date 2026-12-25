@@ -1,0 +1,900 @@
+//! The settings window. The app decides what is on each page; this draws it
+//! and says what was changed. Changes show on the island at once.
+
+use crate::custom::{CustomStore, CustomTheme, CustomTile};
+use crate::guide::{Button, Shown, Step};
+use crate::i18n::{fill, tr};
+use crate::pets::{Animal, COLUMNS, ROWS};
+use crate::render::icons::{self, Icon};
+use crate::render::text::{style, Align};
+use crate::sources::picture;
+use crate::sources::plugins::{Act, Listed, Mark};
+use crate::theme::{from_hsv, rgb, to_hsv, Back, Corner, Kit, Theme, LIGHT, PRESETS};
+use crate::angel;
+use crate::ribbon;
+use crate::theme;
+use crate::tree;
+use crate::ui::{Canvas, Layer, Ui};
+use crate::views::call::AMBER;
+use crate::views::guide::{Guide, SIZE as ART};
+use crate::views::menu::{End, Page, Pick, Row, Slide, Which};
+use crate::views::pet::dot;
+use crate::views::parts::{self, icon, tinted};
+use std::collections::HashMap;
+use std::ops::Range;
+use std::time::{Duration, Instant};
+use windows::core::Result;
+use windows::UI::Composition::ContainerVisual;
+
+mod draw;
+mod studio;
+mod themes;
+use studio::*;
+use themes::*;
+
+#[cfg_attr(windows, path = "../windows/settings.rs")]
+#[cfg_attr(target_os = "macos", path = "../mac/settings.rs")]
+#[cfg_attr(target_os = "linux", path = "../linux/settings.rs")]
+mod frame;
+pub use frame::{Frame, Proc};
+
+/// Keys as Windows numbers them.
+pub const ESCAPE: u32 = 0x1b;
+const ENTER: u32 = 0x0d;
+const BACK: u32 = 0x08;
+const DELETE: u32 = 0x2e;
+
+const SIZE: (f32, f32) = (820.0, 600.0);
+const SIDE: f32 = 196.0;
+const TAB: f32 = 38.0;
+const TABS_Y: f32 = 62.0;
+const PAD: f32 = 26.0;
+/// Where the page starts, and how wide it is.
+const X: f32 = SIDE + PAD;
+const W: f32 = SIZE.0 - SIDE - PAD * 2.0;
+const HEAD_Y: f32 = 66.0;
+const INSET: f32 = 16.0;
+const SLIDER: f32 = 200.0;
+const TILES: usize = 5;
+const TILE: (f32, f32) = ((W - 2.0 * INSET - 12.0 * 4.0) / 5.0, 92.0);
+/// The same for the pets.
+const PETS: usize = 6;
+const PET: (f32, f32) = ((W - 2.0 * INSET - 10.0 * 5.0) / 6.0, 80.0);
+const GREEN: (f32, f32, f32) = (0.19, 0.82, 0.35);
+const BLUE: (f32, f32, f32) = (0.04, 0.52, 1.0);
+const RED: (f32, f32, f32) = (1.0, 0.27, 0.23);
+/// Red-400 (#F87171) and Red-600 (#DC2626) for custom-theme deletion UI.
+const RED_400: Rgb = (0.973, 0.443, 0.443);
+const RED_600: Rgb = (0.863, 0.149, 0.149);
+const MODAL: (f32, f32) = (380.0, 224.0);
+const PREVIEW_H: f32 = 148.0;
+const CUSTOM_ROW_H: f32 = 72.0;
+const SHAPE_H: f32 = 76.0;
+
+/// The colour of the logo.
+const SKY: Rgb = (0.25, 0.64, 1.0);
+
+type Rgb = (f32, f32, f32);
+/// A box: x, y, width and height.
+type Area = (f32, f32, f32, f32);
+
+/// The guide, from its top: way back, warning, title, text, drawing, buttons.
+const WARN: f32 = 42.0;
+const TITLE_Y: f32 = 32.0;
+const DRAWING_Y: f32 = 94.0;
+const MAIN_H: f32 = 42.0;
+const GUIDE: f32 = 500.0;
+const LINK: f32 = 68.0;
+/// The logo of a plugin, and the switch beside it.
+const BADGE: f32 = 38.0;
+const SWITCH: (f32, f32) = (42.0, 25.0);
+/// A click this soon after the page turned by itself was meant for the page
+/// before. Coming back to the window turns it, often with that same click.
+const SETTLE: Duration = Duration::from_millis(350);
+type Tab = (Page, &'static str, &'static Icon, Rgb);
+
+const TABS: [Tab; 13] = [
+    (Page::Look, "Appearance", &icons::DROP, (0.35, 0.34, 0.84)),
+    (Page::Island, "Island", &icons::ISLAND, (0.3, 0.3, 0.33)),
+    (Page::Bar, "Bar", &icons::STAR, (0.93, 0.42, 0.62)),
+    (Page::Pet, "Pet", &icons::PAW, (0.72, 0.48, 0.3)),
+    (Page::Notices, "Alerts", &icons::BELL, (1.0, 0.27, 0.23)),
+    (Page::Music, "Music", &icons::NOTE, (0.98, 0.18, 0.38)),
+    (Page::Ai, "AI tools", &icons::PROMPT, (0.85, 0.47, 0.2)),
+    (Page::Talk, "Calls", &icons::MIC, (0.19, 0.72, 0.35)),
+    (Page::Focus, "Focus timer", &icons::TIMER, (1.0, 0.58, 0.0)),
+    (Page::Todo, "To-do", &icons::CHECK, (0.0, 0.6, 0.65)),
+    (Page::Plugins, "Plugins", &icons::BOLT, (0.55, 0.36, 0.9)),
+    (Page::Keys, "Shortcuts", &icons::KEYBOARD, (0.2, 0.55, 0.95)),
+    (Page::General, "General", &icons::MIXER, (0.45, 0.45, 0.5)),
+];
+
+pub enum Item {
+    /// Starts a new group, with a small title above it.
+    Head(&'static str),
+    Row(Row),
+    Slide { label: &'static str, unit: &'static str, range: (u32, u32), at: u32, what: Slide },
+    Choice { label: &'static str, note: String, options: Vec<&'static str>, at: Option<usize>, what: Which },
+    /// Built-in themes, followed by user-created custom themes, followed by the
+    /// special `Custom` tile (always last).
+    Themes {
+        active_preset: Option<usize>,
+        active_custom: Option<String>,
+        custom: Vec<CustomTile>,
+    },
+    /// The shapes, drawn, to click on one.
+    Shapes { options: Vec<(Corner, Pick)>, at: Corner },
+    /// Top navigation bar for Custom Theme Studio library and editor.
+    StudioBar {
+        back: Page,
+        action: Option<(&'static str, Pick)>,
+    },
+    /// One custom theme entry inside the Studio library.
+    CustomRow {
+        theme: CustomTheme,
+        active: bool,
+    },
+    /// Live preview card inside the Custom Theme Studio editor.
+    Preview(CustomTheme),
+    /// Inline rename input (None = editor draft, Some(id) = library theme).
+    RenameField {
+        target: Option<String>,
+        name: String,
+    },
+    /// All pets, and the one on the bar.
+    Pets(Option<Animal>),
+    /// A shortcut, by its place in the settings.
+    Key { label: &'static str, value: String, which: usize },
+    /// Something to connect: its name, how that is going, and the button.
+    Link { label: String, note: String, good: Option<bool>, button: Button },
+    /// A plugin: what it says about itself, its command, and its switch.
+    Plugin(Box<Listed>),
+    /// The way back to the page before.
+    Back(Pick),
+    /// One step of the guide. It has the page to itself.
+    Guide(Box<Shown>),
+}
+
+impl Item {
+    fn height(&self) -> f32 {
+        match self {
+            Self::Head(title) if title.is_empty() => 16.0,
+            Self::Head(_) => 40.0,
+            Self::Row(r) if !r.note.is_empty() => 56.0,
+            Self::Choice { note, .. } if !note.is_empty() => 58.0,
+            Self::Link { .. } => LINK,
+            Self::Plugin(p) => if p.about.text.is_empty() { 66.0 } else { 85.0 },
+            Self::Back(_) => 30.0,
+            Self::Guide(_) => GUIDE,
+            Self::Themes { custom, .. } => {
+                let total = PRESETS.len() + custom.len() + 1;
+                INSET * 2.0 + (TILE.1 + 10.0) * total.div_ceil(TILES) as f32 - 10.0
+            }
+            Self::StudioBar { .. } => 44.0,
+            Self::Shapes { .. } => SHAPE_H,
+            Self::CustomRow { .. } => CUSTOM_ROW_H,
+            Self::Preview(_) => PREVIEW_H,
+            Self::RenameField { .. } => 54.0,
+            Self::Pets(_) => INSET * 2.0 + (PET.1 + 10.0) * (Animal::ALL.len() + 1).div_ceil(PETS) as f32 + 12.0,
+            _ => 46.0,
+        }
+    }
+}
+
+/// Width of a button, from the text in it.
+fn wide(text: &str) -> f32 {
+    units(text) * 7.6 + 36.0
+}
+
+/// Character count where CJK and full-width glyphs count for almost two Latin ones.
+pub fn units(text: &str) -> f32 {
+    text.chars().map(|c| if fullwidth(c) { 1.85 } else { 1.0 }).sum()
+}
+
+fn fullwidth(c: char) -> bool {
+    matches!(c as u32,
+        0x2e80..=0x303f | 0x3040..=0x9fff | 0xac00..=0xd7af | 0xf900..=0xfaff
+        | 0xff00..=0xff60 | 0xffe0..=0xffe6 | 0x20000..=0x3ffff)
+}
+
+fn inside((x, y, w, h): Area, (px, py): (f32, f32)) -> bool {
+    (x..x + w).contains(&px) && (y..y + h).contains(&py)
+}
+
+/// Where the main button of a guide is, with the quiet one under it.
+fn under(s: &Shown, y: f32) -> (Area, Area) {
+    let top = y + drawing(s) + ART.1 + 14.0;
+    let centred = |w: f32, y, h| (X + (W - w) / 2.0, y, w, h);
+    (centred(wide(&s.main.text).max(250.0), top, MAIN_H), centred(s.other.as_ref().map_or(0.0, |b| wide(&b.text)), top + MAIN_H + 5.0, 28.0))
+}
+
+fn drawing(s: &Shown) -> f32 {
+    DRAWING_Y + if s.warn.is_some() { WARN } else { 0.0 }
+}
+
+/// The buttons of an item that starts at `y`, and what each one does.
+fn buttons(item: &Item, y: f32) -> Vec<(Area, Pick)> {
+    match item {
+        Item::Link { button, .. } => {
+            let w = wide(&button.text);
+            vec![((X + W - INSET - w, y + LINK / 2.0 - 17.0, w, 34.0), button.pick.clone())]
+        }
+        Item::Plugin(p) => {
+            // The command has the whole width below, so that all of it is seen.
+            let right = X + W - INSET - if p.command.is_some() { SWITCH.0 + 10.0 } else { 0.0 };
+            let act = act(p, right, y);
+            let right = act.as_ref().map_or(right, |a| a.0.0 - 6.0);
+            let act = act.and_then(|(area, act)| if let Act::Do { pick, .. } = act { Some((area, pick.clone())) } else { None });
+            // A button that leads to the website needs no arrow beside it.
+            let there = matches!(act, Some((_, Pick::PluginSite(_))));
+            let site = p.about.website.clone().filter(|_| !there).map(|w| ((right - 28.0, y + 10.0, 28.0, 28.0), Pick::PluginSite(w)));
+            let turn = p.command.clone().map(|c| ((X, y, W, item.height()), Pick::Plugin(p.id.clone(), c)));
+            act.into_iter().chain(site).chain(turn).collect()
+        }
+        Item::Back(to) => vec![((X - 8.0, y - 6.0, 76.0, 30.0), to.clone())],
+        Item::Guide(s) => {
+            let back = s.step.before().map_or(Pick::Unguide, Pick::Guide);
+            let (main, other) = under(s, y);
+            let mut all = vec![((X - 8.0, y - 6.0, 76.0, 30.0), back), (main, s.main.pick.clone())];
+            all.extend(s.other.as_ref().map(|b| (other, b.pick.clone())));
+            all
+        }
+        Item::Shapes { options, .. } => {
+            let gap = 6.0;
+            let n = options.len() as f32;
+            let w = (W - INSET * 2.0 - gap * (n - 1.0)) / n;
+            options.iter().enumerate()
+                .map(|(i, o)| ((X + INSET + i as f32 * (w + gap), y + 6.0, w, SHAPE_H - 12.0), o.1.clone()))
+                .collect()
+        }
+        Item::StudioBar { back, action } => {
+            let mut all = vec![((X + 6.0, y + 7.0, 82.0, 30.0), Pick::Page(*back))];
+            if let Some((label, pick)) = action {
+                let w = wide(label);
+                all.push(((X + W - INSET - w, y + 6.0, w, 32.0), pick.clone()));
+            }
+            all
+        }
+        Item::CustomRow { theme, active } => {
+            custom_row_buttons(theme, *active, y)
+                .into_iter()
+                .map(|(a, p, _, _)| (a, p))
+                .collect()
+        }
+        Item::RenameField { target, .. } => {
+            let w = 84.0;
+            let btn = (X + W - INSET - w, y + 12.0, w, 30.0);
+            let pick = match target {
+                Some(id) => Pick::RenameCustom(id.clone()),
+                None => Pick::RenameDraft,
+            };
+            vec![(btn, pick)]
+        }
+        _ => vec![],
+    }
+}
+
+/// What is on the right of a plugin that starts at `y`, and where.
+fn act(p: &Listed, right: f32, y: f32) -> Option<(Area, &Act)> {
+    let act = p.act.as_ref()?;
+    let w = match act {
+        Act::Do { text, .. } => units(text) * 7.2 + 28.0,
+        Act::Say(text) => units(text) * 7.0 + 8.0,
+    };
+    Some(((right - w, y + 10.0, w, 28.0), act))
+}
+
+/// Widths of the parts of a choice, from the text in them.
+fn parts(options: &[&str]) -> Vec<f32> {
+    options.iter().map(|o| units(o) * 7.1 + 22.0).collect()
+}
+
+pub struct Settings {
+    pub frame: Frame,
+    root: ContainerVisual,
+    pub page: Page,
+    title: &'static str,
+    items: Vec<Item>,
+    theme: Theme,
+    scroll: f32,
+    at: Option<(f32, f32)>,
+    /// Slider being held, by item.
+    held: Option<usize>,
+    /// Shortcut waiting for its keys.
+    listening: Option<usize>,
+    trouble: Option<&'static str>,
+    layer: Layer,
+    /// The moving drawing of a step, only while it is seen.
+    art: Option<Guide>,
+    /// The page turned without a click.
+    turned: Option<Instant>,
+    /// Pieces of the pictures that come with themes, and their size.
+    samples: [Option<(Vec<u8>, u32)>; Kit::ALL.len()],
+    /// What the other themes are shown on.
+    sky: Option<(Vec<u8>, u32)>,
+    /// Cached square thumbnails for custom theme images, keyed by theme ID.
+    custom_thumbs: HashMap<String, (Option<String>, crate::theme::Spot, (Vec<u8>, u32))>,
+    /// Centered delete confirmation modal: (theme_id, theme_name).
+    pub delete_modal: Option<(String, String)>,
+    /// Active inline rename input: (target_id or None for draft, edited text).
+    pub rename_edit: Option<(Option<String>, String)>,
+    /// Whether the entire inline rename text is selected (auto Ctrl+A on focus).
+    pub rename_all_selected: bool,
+    /// The first half of a character that comes in two.
+    half: Option<u16>,
+    /// The draft's image, read once while its sliders move.
+    draft_source: Option<(String, Vec<u8>, (u32, u32))>,
+}
+
+impl Settings {
+    pub fn open(ui: &Ui, proc: Proc) -> Result<Self> {
+        let layer = ui.layer(SIZE, |_| Ok(()))?;
+        layer.look(ui, 1.0, 0.0, 1.0, 1)?;
+        let root = ui.c.CreateContainerVisual()?;
+        root.SetSize(ui.v2(SIZE))?;
+        root.Children()?.InsertAtTop(&layer.visual)?;
+        let frame = Frame::open(ui, proc, SIZE, &root)?;
+        let tile = |piece| picture::cut(piece, (TILE.1 - 24.0) / TILE.0, 10.0 / TILE.0);
+        Ok(Self {
+            frame, root, page: Page::Look, title: "", items: vec![], theme: Theme::default(), scroll: 0.0,
+            at: None, held: None, listening: None, trouble: None, layer, art: None, turned: None,
+            samples: Kit::ALL.map(|kit| picture::sample(kit).map(tile)),
+            sky: picture::sky().map(tile),
+            custom_thumbs: HashMap::new(),
+            delete_modal: None,
+            rename_edit: None,
+            rename_all_selected: false,
+            half: None,
+            draft_source: None,
+        })
+    }
+
+    pub fn front(&self) {
+        self.frame.front();
+    }
+
+    pub fn open_delete_modal(&mut self, ui: &Ui, id: String, name: String) -> Result<()> {
+        self.rename_edit = None;
+        self.rename_all_selected = false;
+        self.delete_modal = Some((id, name));
+        self.draw(ui)
+    }
+
+    pub fn start_rename(&mut self, ui: &Ui, target: Option<String>, current: String) -> Result<()> {
+        self.delete_modal = None;
+        self.rename_edit = Some((target, current));
+        self.rename_all_selected = true;
+        self.draw(ui)
+    }
+
+    pub fn sync_custom_thumbs(&mut self, store: &CustomStore, draft: Option<&CustomTheme>) {
+        let tile = |piece| picture::cut(piece, (TILE.1 - 24.0) / TILE.0, 10.0 / TILE.0);
+        let mut active_keys = std::collections::HashSet::new();
+        for t in &store.themes {
+            active_keys.insert(t.id.clone());
+            let wants = t.image.clone();
+            let needs_load = self
+                .custom_thumbs
+                .get(&t.id)
+                .is_none_or(|(cached, spot, _)| *cached != wants || *spot != t.spot);
+            if needs_load {
+                self.custom_thumbs.remove(&t.id);
+                if let Some(filename) = wants.as_deref() {
+                    if let Some(path) = store.image_path(filename) {
+                        if let Some(sample) = picture::custom_sample(&path, t.spot).map(tile) {
+                            self.custom_thumbs.insert(t.id.clone(), (wants, t.spot, sample));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(d) = draft {
+            let key = "__draft__".to_owned();
+            active_keys.insert(key.clone());
+            let wants = d.image.clone();
+            let needs_load = self
+                .custom_thumbs
+                .get(&key)
+                .is_none_or(|(cached, spot, _)| *cached != wants || *spot != d.spot);
+            if needs_load {
+                self.custom_thumbs.remove(&key);
+                if let Some(filename) = wants.as_deref() {
+                    if self.draft_source.as_ref().is_none_or(|s| s.0 != filename) {
+                        self.draft_source = store
+                            .image_path(filename)
+                            .and_then(|path| picture::custom_source(&path))
+                            .map(|(pixels, size)| (filename.to_owned(), pixels, size));
+                    }
+                    if let Some((_, pixels, size)) = &self.draft_source {
+                        let sample = picture::custom_crop(pixels, *size, d.spot);
+                        self.custom_thumbs.insert(key, (wants, d.spot, sample));
+                    }
+                }
+            }
+        }
+        self.custom_thumbs.retain(|k, _| active_keys.contains(k));
+        if draft.is_none() {
+            self.draft_source = None;
+        }
+    }
+
+    pub fn fill(&mut self, ui: &Ui, page: Page, items: Vec<Item>, theme: &Theme) -> Result<()> {
+        if page != self.page {
+            self.scroll = 0.0;
+            self.held = None;
+            self.listening = None;
+            self.rename_edit = None;
+            self.rename_all_selected = false;
+        }
+        self.page = page;
+        self.title = match page {
+            Page::Store => tr("Browse plugins"),
+            Page::Studio => tr("Custom Theme Studio"),
+            Page::Editor => tr("Edit Custom Theme"),
+            _ => TABS.iter().find(|t| t.0 == page).map_or("", |t| tr(t.1)),
+        };
+        self.items = items;
+        self.theme = theme.clone();
+        self.scroll = self.scroll.min(self.longest());
+        self.illustrate(ui)?;
+        self.draw(ui)
+    }
+
+    /// Puts the drawing that belongs to the page into it, or takes it away.
+    fn illustrate(&mut self, ui: &Ui) -> Result<()> {
+        theme::in_the_dark(|| self.sketch(ui))
+    }
+
+    fn sketch(&mut self, ui: &Ui) -> Result<()> {
+        let step = self.items.iter().find_map(|i| if let Item::Guide(s) = i { Some(s.step) } else { None });
+        let put = self.root.Children()?;
+        if self.art.as_ref().map(|a| a.step) != step {
+            if let Some(old) = self.art.take() {
+                put.Remove(&old.root)?;
+            }
+            if let Some(step) = step {
+                let art = Guide::new(ui, step)?;
+                put.InsertAtTop(&art.root)?;
+                self.art = Some(art);
+            }
+        }
+        let Some(art) = &self.art else { return Ok(()) };
+        let y = self.placed().find_map(|(_, i, r)| if let Item::Guide(s) = i { Some(r.start + drawing(s)) } else { None });
+        art.root.SetOffset(ui.v3((X, y.unwrap_or(0.0))))
+    }
+
+    /// The page is about to turn by itself.
+    pub fn turning(&mut self) {
+        self.turned = Some(Instant::now());
+    }
+
+    /// The step of the guide on show.
+    pub fn step(&self) -> Option<Step> {
+        self.art.as_ref().map(|a| a.step)
+    }
+
+    /// True while the next keys go to a shortcut, the delete modal, or rename input.
+    pub fn listens(&self) -> bool {
+        self.listening.is_some() || self.delete_modal.is_some() || self.rename_edit.is_some()
+    }
+
+    fn longest(&self) -> f32 {
+        let all: f32 = self.items.iter().map(Item::height).sum();
+        (HEAD_Y + all + PAD - SIZE.1).max(0.0)
+    }
+
+    /// Items with the space each takes from top to bottom.
+    fn placed(&self) -> impl Iterator<Item = (usize, &Item, Range<f32>)> {
+        let mut y = HEAD_Y - self.scroll;
+        self.items.iter().enumerate().map(move |(i, item)| {
+            let from = y;
+            y += item.height();
+            (i, item, from..y)
+        })
+    }
+
+    pub fn wheel(&mut self, ui: &Ui, delta: f32) -> Result<()> {
+        let to = (self.scroll - delta * 0.6).clamp(0.0, self.longest());
+        if to == self.scroll || self.held.is_some() {
+            return Ok(());
+        }
+        self.scroll = to;
+        self.illustrate(ui)?;
+        self.draw(ui)
+    }
+
+    pub fn left(&mut self, ui: &Ui) -> Result<()> {
+        if self.at.take().is_some() { self.draw(ui) } else { Ok(()) }
+    }
+
+    pub fn moved(&mut self, ui: &Ui, x: f32, y: f32) -> Result<Option<Pick>> {
+        let was = self.lit();
+        self.at = Some((x, y));
+        if let Some(i) = self.held {
+            return Ok(self.slide(i, x, false));
+        }
+        // Drawing the whole window costs on a Mac, and most moves change
+        // nothing.
+        if !cfg!(target_os = "macos") || self.lit() != was {
+            self.draw(ui)?;
+        }
+        Ok(None)
+    }
+
+    /// What the pointer lights up: a tab, a row, or a button in it.
+    fn lit(&self) -> (Option<usize>, Option<usize>, Option<usize>) {
+        let Some((x, y)) = self.at else { return (None, None, None) };
+        let tab = (x < SIDE && y >= TABS_Y).then(|| ((y - TABS_Y) / TAB) as usize).filter(|i| *i < TABS.len());
+        let over = self.held.is_none() && y > HEAD_Y - 14.0 && (X..X + W).contains(&x);
+        let row = over.then(|| self.placed().find(|(_, _, r)| r.contains(&y)).map(|p| p.0)).flatten();
+        let button = self.placed().find_map(|(_, i, r)| buttons(i, r.start).iter().position(|b| inside(b.0, (x, y))));
+        (tab, row, button)
+    }
+
+    pub fn up(&mut self, x: f32) -> Option<Pick> {
+        let i = self.held.take()?;
+        self.slide(i, x, true)
+    }
+
+    fn slide(&mut self, i: usize, x: f32, done: bool) -> Option<Pick> {
+        let Some(Item::Slide { range, at, what, .. }) = self.items.get_mut(i) else { return None };
+        let part = ((x - (X + W - INSET - SLIDER)) / SLIDER).clamp(0.0, 1.0);
+        *at = range.0 + ((range.1 - range.0) as f32 * part).round() as u32;
+        Some(Pick::Slide(*what, *at, done))
+    }
+
+    pub fn down(&mut self, x: f32, y: f32) -> Option<Pick> {
+        self.at = Some((x, y));
+        self.trouble = None;
+        if let Some((id, _)) = self.delete_modal.clone() {
+            let (card, cancel, delete) = modal_layout();
+            if inside(cancel, (x, y)) || !inside(card, (x, y)) {
+                self.delete_modal = None;
+                return Some(Pick::CancelDeleteCustom);
+            }
+            if inside(delete, (x, y)) {
+                self.delete_modal = None;
+                return Some(Pick::ConfirmDeleteCustom(id));
+            }
+            // Swallow clicks inside the modal so they never hit underlying tiles.
+            return None;
+        }
+        if self.turned.take().is_some_and(|t| t.elapsed() < SETTLE) {
+            return None;
+        }
+        if self.listening.take().is_some() {
+            return Some(Pick::Quiet);
+        }
+        if let Some((target, name)) = self.rename_edit.take() {
+            let save_hit = self.placed().find_map(|(_, item, r)| {
+                if let Item::StudioBar { action: Some((_, Pick::SaveCustom)), .. } = item {
+                    buttons(item, r.start)
+                        .into_iter()
+                        .find(|(area, pick)| *pick == Pick::SaveCustom && inside(*area, (x, y)))
+                        .map(|_| Pick::SaveCustom)
+                } else {
+                    None
+                }
+            });
+            self.rename_all_selected = false;
+            if save_hit.is_some() {
+                // Put it back temporarily so SaveCustom can validate and commit it.
+                self.rename_edit = Some((target, name));
+                return Some(Pick::SaveCustom);
+            }
+            return Some(Pick::SetCustomName(target, name));
+        }
+        if x < SIDE {
+            let i = ((y - TABS_Y) / TAB).floor();
+            return TABS.get(i as usize).filter(|_| i >= 0.0).map(|t| Pick::Page(t.0));
+        }
+        if y < HEAD_Y - 12.0 || !(X..X + W).contains(&x) {
+            return None;
+        }
+        let (i, from) = self.placed().find(|(_, _, r)| r.contains(&y)).map(|(i, _, r)| (i, r.start))?;
+        match &self.items[i] {
+            Item::Row(row) => row.pick.clone(),
+            item @ (Item::Link { .. } | Item::Plugin(_) | Item::Back(_) | Item::Guide(_) | Item::StudioBar { .. } | Item::CustomRow { .. } | Item::RenameField { .. } | Item::Shapes { .. }) => {
+                buttons(item, from).into_iter().find(|b| inside(b.0, (x, y))).map(|b| b.1)
+            }
+            Item::Slide { .. } if x >= X + W - INSET - SLIDER - 12.0 => {
+                self.held = Some(i);
+                self.slide(i, x, false)
+            }
+            Item::Choice { options, what, .. } => {
+                let widths = parts(options);
+                let mut left = X + W - INSET - widths.iter().sum::<f32>();
+                for (n, w) in widths.iter().enumerate() {
+                    if (left..left + w).contains(&x) {
+                        return Some(Pick::Choose(*what, n));
+                    }
+                    left += w;
+                }
+                None
+            }
+            Item::Themes { custom, .. } => {
+                let total = PRESETS.len() + custom.len() + 1;
+                for n in 0..total {
+                    let tile = theme_tile_area(from, n);
+                    let full = (tile.0, tile.1, tile.2, TILE.1);
+                    if !inside(full, (x, y)) {
+                        continue;
+                    }
+                    if n < PRESETS.len() {
+                        return Some(Pick::Theme(n));
+                    }
+                    let custom_idx = n - PRESETS.len();
+                    if let Some(ct) = custom.get(custom_idx) {
+                        if inside(delete_icon_area(tile), (x, y)) {
+                            return Some(Pick::AskDeleteCustom(ct.id.clone(), ct.name.clone()));
+                        }
+                        return Some(Pick::CustomTheme(ct.id.clone()));
+                    }
+                    return Some(Pick::OpenStudio);
+                }
+                None
+            }
+            Item::Pets(_) => {
+                let column = ((x - X - INSET) / (PET.0 + 10.0)).floor();
+                let row = ((y - from - INSET) / (PET.1 + 10.0)).floor();
+                let n = row * PETS as f32 + column;
+                (column >= 0.0 && column < PETS as f32 && row >= 0.0 && (n as usize) <= Animal::ALL.len()).then(|| Pick::Pet(pet(n as usize)))
+            }
+            Item::Key { which, .. } => {
+                self.listening = Some(*which);
+                Some(Pick::Listen)
+            }
+            _ => None,
+        }
+    }
+
+    /// A character was typed, as the keyboard layout or input method has it.
+    pub fn typed(&mut self, unit: u16) -> Option<Pick> {
+        self.rename_edit.as_ref()?;
+        // Ctrl+V.
+        if unit == 22 {
+            return Some(Pick::PasteName);
+        }
+        if (0xd800..0xdc00).contains(&unit) {
+            self.half = Some(unit);
+            return None;
+        }
+        let units = self.half.take().into_iter().chain([unit]);
+        let text: String = char::decode_utf16(units).filter_map(|c| c.ok()).collect();
+        self.insert(&text);
+        Some(Pick::Quiet)
+    }
+
+    /// Adds to the name being typed, in the place of all that is selected.
+    pub fn insert(&mut self, text: &str) {
+        let Some((_, name)) = &mut self.rename_edit else { return };
+        let mut new = text.chars().filter(|c| !c.is_control()).peekable();
+        if new.peek().is_none() {
+            return;
+        }
+        if std::mem::take(&mut self.rename_all_selected) {
+            name.clear();
+        }
+        let room = 48usize.saturating_sub(name.chars().count());
+        name.extend(new.take(room));
+    }
+
+    /// A key was pressed. Handles delete modal Escape, inline rename keys,
+    /// and shortcut recording.
+    pub fn key(&mut self, key: u32) -> Option<Pick> {
+        if self.delete_modal.is_some() {
+            if key == ESCAPE {
+                self.delete_modal = None;
+                return Some(Pick::CancelDeleteCustom);
+            }
+            return None;
+        }
+        if let Some((target, mut name)) = self.rename_edit.take() {
+            let [ctrl, ..] = self.frame.held();
+            if key == ESCAPE {
+                self.rename_all_selected = false;
+                return Some(Pick::Quiet);
+            }
+            if key == ENTER {
+                self.rename_all_selected = false;
+                return Some(Pick::SetCustomName(target, name));
+            }
+            if ctrl && key == 0x41 {
+                // Ctrl+A selects the entire name.
+                self.rename_all_selected = true;
+                self.rename_edit = Some((target, name));
+                return Some(Pick::Quiet);
+            }
+            if key == BACK || key == DELETE {
+                if self.rename_all_selected {
+                    name.clear();
+                    self.rename_all_selected = false;
+                } else {
+                    name.pop();
+                }
+            }
+            self.rename_edit = Some((target, name));
+            return Some(Pick::Quiet);
+        }
+        let which = self.listening?;
+        if key == ESCAPE {
+            self.listening = None;
+            return Some(Pick::Quiet);
+        }
+        if key == BACK || key == DELETE {
+            self.listening = None;
+            return Some(Pick::Key(which, String::new()));
+        }
+        let name = match key {
+            0x30..=0x39 | 0x41..=0x5a => (key as u8 as char).to_string(),
+            0x70..=0x87 => format!("F{}", key - 0x6f),
+            0x20 => "Space".into(),
+            // Only a modifier so far.
+            _ => return None,
+        };
+        let mods = self.frame.held().into_iter().zip(["Ctrl", "Alt", "Shift", "Win"]);
+        let mut all: Vec<&str> = mods.filter(|m| m.0).map(|m| m.1).collect();
+        if !all.iter().any(|m| *m != "Shift") {
+            self.trouble = Some(if cfg!(target_os = "macos") {
+                tr("Hold Control, Option or Command as well")
+            } else {
+                tr("Hold Ctrl, Alt or Win as well")
+            });
+            return Some(Pick::Listen);
+        }
+        all.push(&name);
+        self.listening = None;
+        Some(Pick::Key(which, all.join("+")))
+    }
+
+    fn draw(&self, ui: &Ui) -> Result<()> {
+        theme::in_the_dark(|| self.paint(ui))
+    }
+
+    fn paint(&self, ui: &Ui) -> Result<()> {
+        self.layer.redraw(ui, |c| {
+            c.fill((0.115, 0.115, 0.125));
+            self.draw_items(ui, c)?;
+            // Covers what scrolled under the title.
+            c.card((SIDE, 0.0, SIZE.0 - SIDE, HEAD_Y - 14.0), 0.0, &c.color((0.115, 0.115, 0.125), 1.0)?);
+            c.text.draw(c.dc, self.title, style(22.0, 700.0, Align::Left), (X, 18.0, W, 30.0), &c.white(1.0)?)?;
+            self.draw_tabs(c)?;
+            if self.delete_modal.is_some() {
+                self.draw_delete_modal(c)?;
+            }
+            Ok(())
+        })
+    }
+
+}
+
+/// The pet on this tile. The first has none.
+fn pet(tile: usize) -> Option<Animal> {
+    Some(Animal::ALL[tile.checked_sub(1)?])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_page_has_one_tab() {
+        for (i, tab) in TABS.iter().enumerate() {
+            assert!(TABS[i + 1..].iter().all(|t| t.0 != tab.0));
+        }
+        assert!(TABS_Y + TABS.len() as f32 * TAB < SIZE.1);
+    }
+
+    #[test]
+    fn a_step_fits_without_scrolling() {
+        use crate::guide::{shown, Stage};
+        assert!(HEAD_Y + GUIDE + PAD <= SIZE.1);
+        for step in Step::CALLS.into_iter().chain(Step::MESSAGES) {
+            for gone in [false, true] {
+                let s = shown(step, gone, &Stage::Offer, Some("Something is wrong".into()));
+                for (area, _) in buttons(&Item::Guide(Box::new(s)), 0.0) {
+                    assert!(area.1 + area.3 <= GUIDE && area.0 >= X - 8.0 && area.0 + area.2 <= X + W);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn custom_tile_is_always_last_and_delete_icon_sits_top_right() {
+        for count in [0usize, 1, 7] {
+            let custom: Vec<CustomTile> = (0..count)
+                .map(|i| CustomTile {
+                    id: format!("custom-{i}"),
+                    name: format!("Theme {i}"),
+                    back: crate::theme::Back::Solid,
+                    tint: [20, 30, 40],
+                    cover: 50,
+                    line: [255, 255, 255],
+                    pen: 1,
+                    corner: crate::theme::Corner::Round,
+                    snow: false,
+                    tree: false,
+                    ribbon: false,
+                    angel: false,
+                    has_image: false,
+                })
+                .collect();
+            let item = Item::Themes { active_preset: None, active_custom: None, custom };
+            let total = PRESETS.len() + count + 1;
+            let expected_rows = total.div_ceil(TILES);
+            let h = item.height();
+            let min_h = INSET * 2.0 + expected_rows as f32 * TILE.1 + (expected_rows - 1) as f32 * 10.0;
+            assert!(h >= min_h, "height {h} too small for {count} custom themes (expected >= {min_h})");
+            let custom_btn = theme_tile_area(0.0, total - 1);
+            for i in 0..count {
+                let tile = theme_tile_area(0.0, PRESETS.len() + i);
+                assert!(tile.1 < custom_btn.1 || (tile.1 == custom_btn.1 && tile.0 < custom_btn.0));
+                let del = delete_icon_area(tile);
+                assert!(del.0 >= tile.0 + tile.2 / 2.0);
+                assert!(del.1 >= tile.1 && del.1 + del.3 <= tile.1 + tile.3);
+                assert!(del.0 + del.2 <= tile.0 + tile.2);
+            }
+        }
+    }
+
+    #[test]
+    fn delete_modal_is_centered_with_side_by_side_buttons() {
+        let (card, cancel, delete) = modal_layout();
+        assert!(((card.0 + card.2 / 2.0) - SIZE.0 / 2.0).abs() < 0.01);
+        assert!(((card.1 + card.3 / 2.0) - SIZE.1 / 2.0).abs() < 0.01);
+        assert!((cancel.1 - delete.1).abs() < 0.01);
+        assert!(cancel.0 + cancel.2 < delete.0);
+        assert!(cancel.0 >= card.0 && delete.0 + delete.2 <= card.0 + card.2);
+        assert!(cancel.1 + cancel.3 <= card.1 + card.3);
+    }
+
+    #[test]
+    fn a_plugin_that_cannot_run_has_no_switch() {
+        use crate::sources::plugins::About;
+        let item = |command: Option<&str>, website: Option<&str>| Item::Plugin(Box::new(Listed {
+            id: "p".into(), name: "P".into(), on: false, note: String::new(), logo: None, command: command.map(|c| vec![c.into()]),
+            about: About { website: website.map(Into::into), ..Default::default() }, mark: Mark::None, act: None, offered: false,
+        }));
+        let site = Pick::PluginSite("https://a".into());
+        let turn = Pick::Plugin("p".into(), vec!["c".into()]);
+        let picks = |item: &Item| buttons(item, 0.0).into_iter().map(|b| b.1).collect::<Vec<_>>();
+        assert!(picks(&item(None, None)) == []);
+        assert!(picks(&item(None, Some("https://a"))) == std::slice::from_ref(&site));
+        // The link comes first, as the switch takes the whole row.
+        assert!(picks(&item(Some("c"), Some("https://a"))) == [site, turn]);
+        let (link, _) = buttons(&item(Some("c"), Some("https://a")), 0.0).remove(0);
+        assert!(link.0 + link.2 <= X + W - INSET - SWITCH.0);
+    }
+
+    #[test]
+    fn the_buttons_of_a_plugin_do_not_overlap() {
+        use crate::sources::plugins::About;
+        let install = Pick::Install("p".into(), vec!["c".into()]);
+        let site = Pick::PluginSite("https://a".into());
+        for command in [None, Some(vec!["c".to_string()])] {
+            let act = Act::Do { text: "Install again".into(), main: true, pick: install.clone() };
+            let item = |act| Item::Plugin(Box::new(Listed {
+                id: "p".into(), name: "P".into(), on: false, note: String::new(), logo: None, command: command.clone(),
+                about: About { website: Some("https://a".into()), ..Default::default() }, mark: Mark::Checked, act: Some(act), offered: command.is_none(),
+            }));
+            let all = buttons(&item(act), 0.0);
+            assert!(all[0].1 == install && all[1].1 == site);
+            assert!(all[1].0.0 + all[1].0.2 <= all[0].0.0 && all[0].0.0 + all[0].0.2 <= X + W - INSET);
+            assert!(command.is_none() || all[0].0.0 + all[0].0.2 <= X + W - INSET - SWITCH.0);
+            let visit = Act::Do { text: "Get it".into(), main: true, pick: site.clone() };
+            assert_eq!(buttons(&item(visit), 0.0).iter().filter(|b| b.1 == site).count(), 1);
+            // A word alone does nothing.
+            assert!(!buttons(&item(Act::Say("Added".into())), 0.0).iter().any(|b| b.1 == install));
+        }
+    }
+
+    #[test]
+    fn chinese_buttons_and_choices_are_sized_wider_than_latin() {
+        assert_eq!(wide("Allow"), 5.0 * 7.6 + 36.0);
+        assert!(wide("连接 Discord") >= "连接 Discord".chars().filter(|c| !c.is_ascii()).count() as f32 * 14.0 + 20.0);
+        let ws = parts(&["关闭", "跟随系统", "English"]);
+        assert!(ws[0] >= 2.0 * 13.0 + 16.0);
+        assert!(ws[1] >= 4.0 * 13.0 + 16.0);
+        assert_eq!(ws[2], 7.0 * 7.1 + 22.0);
+    }
+}
