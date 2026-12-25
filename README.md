@@ -12,7 +12,7 @@
 
 [Download](#download) · [Install](#install) · [Documentation](#documentation) · [Privacy](#privacy) · [Build](#build) · [Contributing](#contributing) · [Sponsor](https://github.com/sponsors/COPPSARY)
 
-<a href="https://www.producthunt.com/products/skylight-5?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-skylight-5"><img src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1379889&theme=neutral" alt="Skylight on Product Hunt" width="250" height="54"></a>
+<a href="https://www.producthunt.com/products/skylight-5?embed=true&utm_source=badge-top-post-badge&utm_medium=badge&utm_campaign=badge-skylight-5"><img src="https://api.producthunt.com/widgets/embed-image/v1/top-post-badge.svg?post_id=1379889&theme=neutral&period=daily" alt="Skylight, #3 Product of the Day on Product Hunt" width="250" height="54"></a>
 
 <img src="docs/images/desktop.jpg" alt="A desktop with the open island at the top, showing a song, its controls and the volume" width="820">
 
@@ -30,10 +30,14 @@ when you point at it, and gets out of the way of your windows.
 - **Alerts:** battery, Bluetooth devices, low memory, and notifications from the apps you pick.
 - **Focus timer:** work and break rounds, which can pause your music.
 - **To-do:** a short list for today, with tasks that come back every day.
+- **Plugins:** add cards of your own, [made in any language](docs/plugins.md).
 - **Your bar:** add the time, date, battery, tasks left and your own emoji or picture.
 - **Your look:** sixteen themes, among them Ribbon, Angel, Christmas, a snow globe with a tree and lights, and Edgerunners, Spider-Man and
   Hunter x Hunter, each with a picture of its own. Choose a floating island or a notch, round or cut corners,
   the colour and width of the outline, and your own picture, zoomed and placed as you like.
+- **A pet:** choose one of eleven pixel animals, among them a capybara, a fox and a red panda, to live on the bar. It
+  dances to your music, cheers or sulks after a build, naps when nothing happens, and now and then chases a butterfly
+  or kicks a ball. Off until you choose one.
 - **Out of the way:** it can hide while an app window is where it sits, and comes back when that is gone.
 
 | Edgerunners | Spider-Man | Hunter x Hunter |
@@ -119,6 +123,7 @@ The [user guide](docs/guide.md) has the rest.
 |---|---|
 | [User guide](docs/guide.md) | Gestures, look, music, lyrics, alerts, focus timer, shortcuts, `sky` |
 | [AI tools](docs/ai-tools.md) | Usage, answering from the island, connecting |
+| [Plugins](docs/plugins.md) | Adding cards, and making your own |
 | [Calls](docs/calls.md) | Mute and volume, who is talking, setting up Discord |
 
 | Working on it | |
@@ -152,6 +157,9 @@ The photo of who wrote comes from a file of the chat app on this PC, which the l
 notifications that Windows keeps points to. Nothing is sent anywhere.
 
 **To-do.** Tasks are saved in a plain file on this computer and never sent anywhere.
+
+**Plugins.** These are programs made by others, which can read your files and use the internet. None runs
+until you turn it on. [What to know before you do](docs/plugins.md#is-it-safe)
 
 **Lyrics.** Synced lyrics send the song title, artist and length to an online lyrics
 service. Turn them off in settings. Titles from a web

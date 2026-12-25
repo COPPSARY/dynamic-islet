@@ -3,9 +3,11 @@
 
 use crate::guide::{Button, Shown, Step};
 use crate::i18n::{fill, tr};
+use crate::pets::{Animal, COLUMNS, ROWS};
 use crate::render::icons::{self, Icon};
 use crate::render::text::{style, Align};
 use crate::sources::picture;
+use crate::sources::plugins::Listed;
 use crate::theme::{from_hsv, rgb, to_hsv, Back, Corner, Kit, Theme, LIGHT, PRESETS};
 use crate::angel;
 use crate::ribbon;
@@ -15,7 +17,8 @@ use crate::ui::{Canvas, Layer, Ui};
 use crate::views::call::AMBER;
 use crate::views::guide::{Guide, SIZE as ART};
 use crate::views::menu::{End, Page, Pick, Row, Slide, Which};
-use crate::views::parts::{icon, tinted};
+use crate::views::pet::dot;
+use crate::views::parts::{self, icon, tinted};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 use windows::core::Result;
@@ -45,6 +48,9 @@ const INSET: f32 = 16.0;
 const SLIDER: f32 = 200.0;
 const TILES: usize = 5;
 const TILE: (f32, f32) = ((W - 2.0 * INSET - 12.0 * 4.0) / 5.0, 92.0);
+/// The same for the pets.
+const PETS: usize = 6;
+const PET: (f32, f32) = ((W - 2.0 * INSET - 10.0 * 5.0) / 6.0, 80.0);
 const GREEN: (f32, f32, f32) = (0.19, 0.82, 0.35);
 const BLUE: (f32, f32, f32) = (0.04, 0.52, 1.0);
 const RED: (f32, f32, f32) = (1.0, 0.27, 0.23);
@@ -63,21 +69,26 @@ const DRAWING_Y: f32 = 94.0;
 const MAIN_H: f32 = 42.0;
 const GUIDE: f32 = 500.0;
 const LINK: f32 = 68.0;
+/// The logo of a plugin, and the switch beside it.
+const BADGE: f32 = 38.0;
+const SWITCH: (f32, f32) = (42.0, 25.0);
 /// A click this soon after the page turned by itself was meant for the page
 /// before. Coming back to the window turns it, often with that same click.
 const SETTLE: Duration = Duration::from_millis(350);
 type Tab = (Page, &'static str, &'static Icon, Rgb);
 
-const TABS: [Tab; 11] = [
+const TABS: [Tab; 13] = [
     (Page::Look, "Appearance", &icons::DROP, (0.35, 0.34, 0.84)),
     (Page::Island, "Island", &icons::ISLAND, (0.3, 0.3, 0.33)),
     (Page::Bar, "Bar", &icons::STAR, (0.93, 0.42, 0.62)),
+    (Page::Pet, "Pet", &icons::PAW, (0.72, 0.48, 0.3)),
     (Page::Notices, "Alerts", &icons::BELL, (1.0, 0.27, 0.23)),
     (Page::Music, "Music", &icons::NOTE, (0.98, 0.18, 0.38)),
     (Page::Ai, "AI tools", &icons::PROMPT, (0.85, 0.47, 0.2)),
     (Page::Talk, "Calls", &icons::MIC, (0.19, 0.72, 0.35)),
     (Page::Focus, "Focus timer", &icons::TIMER, (1.0, 0.58, 0.0)),
     (Page::Todo, "To-do", &icons::CHECK, (0.0, 0.6, 0.65)),
+    (Page::Plugins, "Plugins", &icons::BOLT, (0.55, 0.36, 0.9)),
     (Page::Keys, "Shortcuts", &icons::KEYBOARD, (0.2, 0.55, 0.95)),
     (Page::General, "General", &icons::MIXER, (0.45, 0.45, 0.5)),
 ];
@@ -90,10 +101,14 @@ pub enum Item {
     Choice { label: &'static str, note: String, options: Vec<&'static str>, at: Option<usize>, what: Which },
     /// All themes, and the one now in use.
     Themes(Option<usize>),
+    /// All pets, and the one on the bar.
+    Pets(Option<Animal>),
     /// A shortcut, by its place in the settings.
     Key { label: &'static str, value: String, which: usize },
     /// Something to connect: its name, how that is going, and the button.
     Link { label: String, note: String, good: Option<bool>, button: Button },
+    /// A plugin: what it says about itself, its command, and its switch.
+    Plugin(Box<Listed>),
     /// One step of the guide. It has the page to itself.
     Guide(Box<Shown>),
 }
@@ -106,8 +121,10 @@ impl Item {
             Self::Row(r) if !r.note.is_empty() => 56.0,
             Self::Choice { note, .. } if !note.is_empty() => 58.0,
             Self::Link { .. } => LINK,
+            Self::Plugin(p) => if p.about.text.is_empty() { 66.0 } else { 85.0 },
             Self::Guide(_) => GUIDE,
             Self::Themes(_) => INSET * 2.0 + (TILE.1 + 10.0) * PRESETS.len().div_ceil(TILES) as f32 - 10.0,
+            Self::Pets(_) => INSET * 2.0 + (PET.1 + 10.0) * (Animal::ALL.len() + 1).div_ceil(PETS) as f32 + 12.0,
             _ => 46.0,
         }
     }
@@ -119,7 +136,7 @@ fn wide(text: &str) -> f32 {
 }
 
 /// Character count where CJK and full-width glyphs count for almost two Latin ones.
-fn units(text: &str) -> f32 {
+pub fn units(text: &str) -> f32 {
     text.chars().map(|c| if fullwidth(c) { 1.85 } else { 1.0 }).sum()
 }
 
@@ -150,6 +167,13 @@ fn buttons(item: &Item, y: f32) -> Vec<(Area, Pick)> {
         Item::Link { button, .. } => {
             let w = wide(&button.text);
             vec![((X + W - INSET - w, y + LINK / 2.0 - 17.0, w, 34.0), button.pick.clone())]
+        }
+        Item::Plugin(p) => {
+            // The command has the whole width below, so that all of it is seen.
+            let right = X + W - INSET - if p.command.is_some() { SWITCH.0 + 10.0 } else { 0.0 };
+            let site = p.about.website.clone().map(|w| ((right - 28.0, y + 10.0, 28.0, 28.0), Pick::PluginSite(w)));
+            let turn = p.command.clone().map(|c| ((X, y, W, item.height()), Pick::Plugin(p.id.clone(), c)));
+            site.into_iter().chain(turn).collect()
         }
         Item::Guide(s) => {
             let back = s.step.before().map_or(Pick::Unguide, Pick::Guide);
@@ -350,7 +374,7 @@ impl Settings {
         let (i, from) = self.placed().find(|(_, _, r)| r.contains(&y)).map(|(i, _, r)| (i, r.start))?;
         match &self.items[i] {
             Item::Row(row) => row.pick.clone(),
-            item @ (Item::Link { .. } | Item::Guide(_)) => {
+            item @ (Item::Link { .. } | Item::Plugin(_) | Item::Guide(_)) => {
                 buttons(item, from).into_iter().find(|b| inside(b.0, (x, y))).map(|b| b.1)
             }
             Item::Slide { .. } if x >= X + W - INSET - SLIDER - 12.0 => {
@@ -373,6 +397,12 @@ impl Settings {
                 let row = ((y - from - INSET) / (TILE.1 + 10.0)).floor();
                 let n = row * TILES as f32 + column;
                 (column >= 0.0 && column < TILES as f32 && row >= 0.0 && (n as usize) < PRESETS.len()).then_some(Pick::Theme(n as usize))
+            }
+            Item::Pets(_) => {
+                let column = ((x - X - INSET) / (PET.0 + 10.0)).floor();
+                let row = ((y - from - INSET) / (PET.1 + 10.0)).floor();
+                let n = row * PETS as f32 + column;
+                (column >= 0.0 && column < PETS as f32 && row >= 0.0 && (n as usize) <= Animal::ALL.len()).then(|| Pick::Pet(pet(n as usize)))
             }
             Item::Key { which, .. } => {
                 self.listening = Some(*which);
@@ -510,11 +540,7 @@ impl Settings {
                 self.label(c, &row.label, &row.note, y, h, room, ink, if row.pick.is_some() { 1.0 } else { 0.5 })?;
                 match row.end {
                     End::Switch(on) => {
-                        let (sw, sh) = (42.0, 25.0);
-                        let x = right - sw;
-                        c.pill((x, middle - sh / 2.0, sw, sh), &if on { c.color(GREEN, 1.0)? } else { c.white(0.2)? });
-                        c.disc((if on { x + sw - sh / 2.0 } else { x + sh / 2.0 }, middle), sh / 2.0 - 2.0, &c.white(1.0)?);
-                        Ok(())
+                        draw_switch(c, on, right, middle)
                     }
                     End::More => icon(c, &icons::MORE, (right - 5.0, middle), 17.0, 0.45),
                     End::Word(word) => {
@@ -577,6 +603,7 @@ impl Settings {
                 Ok(())
             }
             Item::Themes(now) => self.draw_themes(ui, c, *now, y),
+            Item::Pets(now) => draw_pets(ui, c, *now, y),
             Item::Link { label, note, good, button } => {
                 let (area, _) = buttons(item, y).remove(0);
                 let mut x = X + INSET;
@@ -591,6 +618,7 @@ impl Settings {
                 c.text.draw(c.dc, note, style(13.0, 480.0, Align::Left), (x, middle, w, 20.0), &c.white(0.65)?)?;
                 self.draw_button(c, button, area, 13.5)
             }
+            Item::Plugin(p) => self.draw_plugin(ui, c, p, buttons(item, y), y),
             Item::Guide(shown) => self.draw_guide(c, shown, y),
             Item::Key { label, value, which } => {
                 let waits = self.listening == Some(*which);
@@ -609,6 +637,45 @@ impl Settings {
                 c.text.draw(c.dc, text, style(13.5, 580.0, Align::Center), area, &c.white(1.0)?)
             }
         }
+    }
+
+    fn draw_plugin(&self, ui: &Ui, c: &Canvas, p: &Listed, buttons: Vec<(Area, Pick)>, y: f32) -> Result<()> {
+        let alpha = if p.command.is_some() { 1.0 } else { 0.5 };
+        let at = (X + INSET + BADGE / 2.0, y + 14.0 + BADGE / 2.0);
+        if let Some(logo) = &p.logo {
+            parts::logo(ui, c, logo, at, BADGE)?;
+        } else {
+            c.card((at.0 - BADGE / 2.0, at.1 - BADGE / 2.0, BADGE, BADGE), 9.0, &c.white(0.1)?);
+            icon(c, &icons::BOLT, at, 22.0, 0.7)?;
+        }
+        let (x, right) = (X + INSET + BADGE + 12.0, X + W - INSET);
+        let mut room = right - x;
+        let site = buttons.iter().find(|b| matches!(b.1, Pick::PluginSite(_))).map(|b| b.0);
+        if p.command.is_some() {
+            draw_switch(c, p.on, right, y + 24.0)?;
+            room -= SWITCH.0 + 10.0;
+        }
+        if let Some(area) = site {
+            let over = self.at.is_some_and(|at| inside(area, at));
+            icon(c, &icons::GO, (area.0 + area.2 / 2.0, area.1 + area.3 / 2.0), 20.0, if over { 1.0 } else { 0.5 })?;
+            room -= area.2 + 6.0;
+        }
+        let name = style(14.5, 560.0, Align::Left);
+        c.text.draw(c.dc, &p.name, name, (x, y + 11.0, room, 22.0), &c.white(alpha)?)?;
+        let by = if p.about.author.is_empty() { String::new() } else { fill(tr("by {author}"), &[("author", &p.about.author)]) };
+        let from = [by.as_str(), &p.about.version].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" \u{b7} ");
+        let start = c.text.width(&p.name, name)? + 9.0;
+        if start + 40.0 < room {
+            c.text.draw(c.dc, &from, style(12.5, 460.0, Align::Left), (x + start, y + 11.5, room - start, 22.0), &c.white(0.45)?)?;
+        }
+        let mut top = y + 33.0;
+        if !p.about.text.is_empty() {
+            c.text.draw(c.dc, &p.about.text, style(13.0, 480.0, Align::Left), (x, top, room, 19.0), &c.white(0.75 * alpha)?)?;
+            top += 20.0;
+        }
+        // The user agrees to this command, so none of it is cut off.
+        let how = c.text.fit(&p.note, style(12.0, 460.0, Align::Left), right - x)?;
+        c.text.draw(c.dc, &p.note, how, (x, top, right - x, 17.0), &c.white(0.5)?)
     }
 
     fn draw_button(&self, c: &Canvas, button: &Button, area: Area, size: f32) -> Result<()> {
@@ -726,6 +793,44 @@ impl Settings {
     }
 }
 
+/// The pet on this tile. The first has none.
+fn pet(tile: usize) -> Option<Animal> {
+    Some(Animal::ALL[tile.checked_sub(1)?])
+}
+
+fn draw_pets(ui: &Ui, c: &Canvas, now: Option<Animal>, y: f32) -> Result<()> {
+    // As large as on the bar, and on whole pixels like there.
+    let dot = dot(ui.scale) / ui.scale;
+    let whole = |v: f32| (v * ui.scale).round() / ui.scale;
+    for n in 0..=Animal::ALL.len() {
+        let (pet, on) = (pet(n), pet(n) == now);
+        let x = X + INSET + (n % PETS) as f32 * (PET.0 + 10.0);
+        let top = y + INSET + (n / PETS) as f32 * (PET.1 + 10.0);
+        let area = (x, top, PET.0, PET.1 - 24.0);
+        c.card(area, 10.0, &c.color((0.0, 0.0, 0.0), 0.55)?);
+        if let Some(pet) = pet {
+            let corner = (x + (PET.0 - dot * COLUMNS as f32) / 2.0, top + (area.3 - dot * ROWS as f32) / 2.0);
+            pet.portrait().paint(c, (whole(corner.0), whole(corner.1)), dot)?;
+        }
+        let edge = if on { c.color(BLUE, 1.0)? } else { c.white(0.12)? };
+        c.frame(area, 10.0, if on { 2.4 } else { 1.0 }, &edge);
+        let label = (x - 4.0, top + PET.1 - 21.0, PET.0 + 8.0, 18.0);
+        let style = style(12.5, if on { 640.0 } else { 520.0 }, Align::Center);
+        c.text.draw(c.dc, tr(pet.map_or("None", Animal::name)), style, label, &c.white(if on { 1.0 } else { 0.7 })?)?;
+    }
+    let below = y + INSET + (PET.1 + 10.0) * (Animal::ALL.len() + 1).div_ceil(PETS) as f32;
+    let note = tr("Dances to music, cares about your builds, and plays by itself when nothing happens");
+    c.text.draw(c.dc, note, style(12.5, 500.0, Align::Left), (X + INSET, below, W - INSET * 2.0, 18.0), &c.white(0.55)?)
+}
+
+/// A switch that ends at `right`.
+fn draw_switch(c: &Canvas, on: bool, right: f32, middle: f32) -> Result<()> {
+    let ((w, h), x) = (SWITCH, right - SWITCH.0);
+    c.pill((x, middle - h / 2.0, w, h), &if on { c.color(GREEN, 1.0)? } else { c.white(0.2)? });
+    c.disc((if on { x + w - h / 2.0 } else { x + h / 2.0 }, middle), h / 2.0 - 2.0, &c.white(1.0)?);
+    Ok(())
+}
+
 /// What is behind the sample of the Christmas theme: hills at night.
 fn winter(c: &Canvas, (x, top): (f32, f32)) -> Result<()> {
     let middle = (x + TILE.0 / 2.0, top + 34.0);
@@ -799,6 +904,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_plugin_that_cannot_run_has_no_switch() {
+        use crate::sources::plugins::About;
+        let item = |command: Option<&str>, website: Option<&str>| Item::Plugin(Box::new(Listed {
+            id: "p".into(), name: "P".into(), on: false, note: String::new(), logo: None, command: command.map(|c| vec![c.into()]),
+            about: About { website: website.map(Into::into), ..Default::default() },
+        }));
+        let site = Pick::PluginSite("https://a".into());
+        let turn = Pick::Plugin("p".into(), vec!["c".into()]);
+        let picks = |item: &Item| buttons(item, 0.0).into_iter().map(|b| b.1).collect::<Vec<_>>();
+        assert!(picks(&item(None, None)) == []);
+        assert!(picks(&item(None, Some("https://a"))) == std::slice::from_ref(&site));
+        // The link comes first, as the switch takes the whole row.
+        assert!(picks(&item(Some("c"), Some("https://a"))) == [site, turn]);
+        let (link, _) = buttons(&item(Some("c"), Some("https://a")), 0.0).remove(0);
+        assert!(link.0 + link.2 <= X + W - INSET - SWITCH.0);
     }
 
     #[test]
