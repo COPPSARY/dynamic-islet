@@ -29,6 +29,9 @@ const TONGUE: Ink = 0xff8fa0;
 const GLOW: Ink = 0xb99ad6;
 const TEAR: Ink = 0x8cc8ff;
 
+/// How long a nickname may be.
+pub const NICKNAME: usize = 20;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Animal {
     Capybara,
@@ -63,6 +66,57 @@ impl Animal {
             Self::Penguin => "Penguin",
             Self::Bear => "Bear",
             Self::Otter => "Otter",
+        }
+    }
+
+    /// What it is like, in a few words.
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::Capybara => "Nothing can hurry it, not even its orange",
+            Self::Fox => "Cannot keep its tail still",
+            Self::Owl => "Sees everything, also behind itself",
+            Self::Cat => "Washes first, and then we will see",
+            Self::Dog => "So happy that you are here",
+            Self::Panda => "Nearly awake, most of the time",
+            Self::Pig => "Follows its nose, wherever that leads",
+            Self::RedPanda => "A little shy, and very proud of its tail",
+            Self::Penguin => "Dressed for every occasion",
+            Self::Bear => "Would do anything for honey",
+            Self::Otter => "Goes nowhere without its shell",
+        }
+    }
+
+    /// What it plays with, for the games it has in `Act::of`.
+    pub fn loves(self) -> [&'static str; 2] {
+        match self {
+            Self::Capybara => ["Hot baths", "Walks with a duckling"],
+            Self::Fox => ["Butterflies", "Heaps of leaves"],
+            Self::Owl => ["Night flights", "Fallen stars"],
+            Self::Cat => ["Dots of light", "Balls of wool"],
+            Self::Dog => ["Its own tail", "Playing ball"],
+            Self::Panda => ["Bamboo", "Rolling about"],
+            Self::Pig => ["Mud puddles", "Mushrooms"],
+            Self::RedPanda => ["Strawberries", "Scaring frogs"],
+            Self::Penguin => ["Snowflakes", "Belly slides"],
+            Self::Bear => ["Honey", "Beehives"],
+            Self::Otter => ["Juggling", "Soap bubbles"],
+        }
+    }
+
+    /// The colour of its place in the settings.
+    pub fn tint(self) -> (f32, f32, f32) {
+        match self {
+            Self::Capybara => (0.25, 0.7, 0.66),
+            Self::Fox => (1.0, 0.6, 0.25),
+            Self::Owl => (0.45, 0.45, 0.95),
+            Self::Cat => (0.72, 0.56, 0.96),
+            Self::Dog => (0.35, 0.65, 1.0),
+            Self::Panda => (0.4, 0.8, 0.45),
+            Self::Pig => (1.0, 0.55, 0.7),
+            Self::RedPanda => (0.95, 0.42, 0.3),
+            Self::Penguin => (0.4, 0.8, 1.0),
+            Self::Bear => (1.0, 0.76, 0.25),
+            Self::Otter => (0.25, 0.58, 0.88),
         }
     }
 

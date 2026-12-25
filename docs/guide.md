@@ -82,6 +82,9 @@ Choose one on the **Pet** page of the settings, and it moves in at the right end
 capybara, fox, owl, cat, dog, panda, pig, red panda, penguin, bear or otter. The bar gets a little wider for it, so it
 never covers anything.
 
+Point at a pet there to see what it is like. **Give it a name** beside the chosen one gives it a nickname, which it also has
+in its card. Each pet keeps its own, and an empty name takes it away again.
+
 - It dances while music plays.
 - It cheers when a build or test you started with [`sky`](#builds-and-tests) passes, and sulks when it fails. The
   card with the result shows first, and the pet once that has closed.

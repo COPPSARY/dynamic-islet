@@ -28,6 +28,8 @@ pub const SAYS: [&str; 8] = [
     "Hello!", "Just saying hi", "Had some water yet?", "Look what I can do", "Time to stretch?", "You are doing great",
     "Take a little break?", "I was thinking of you",
 ];
+/// When it has just got a name.
+pub const NAMED: &str = "I like that name!";
 /// When an AI tool is done, and when a notification came.
 pub const DONE: [&str; 3] = ["Your AI is done!", "All finished!", "Come and have a look!"];
 pub const NOTICED: [&str; 3] = ["Something new for you!", "Did you see that?", "You got a notification!"];
@@ -46,6 +48,7 @@ pub struct Visit {
 /// What it says the next time. The greeting is only for the first.
 fn says(why: Why, times: usize) -> &'static str {
     match why {
+        Why::Named => NAMED,
         Why::Done => DONE[times % DONE.len()],
         Why::Notice => NOTICED[times % NOTICED.len()],
         _ if times == 0 => SAYS[0],
@@ -113,16 +116,17 @@ fn film(animal: Animal, steps: &[(Step, i32)]) -> Film {
 }
 
 impl Visit {
-    pub fn new(ui: &Ui, main: &Shape, animal: Animal, why: Why, times: usize) -> Result<Self> {
+    pub fn new(ui: &Ui, main: &Shape, (animal, name): (Animal, Option<&str>), why: Why, times: usize) -> Result<Self> {
         let root = ui.c.CreateContainerVisual()?;
         root.SetOpacity(0.0)?;
         let reel = Reel::new(ui, (COLUMNS, ROWS), dot(ui.scale) * LARGE, &root)?;
         let (w, h) = SIZE;
         let x = PAD + dot(ui.scale) * LARGE * COLUMNS as f32 / ui.scale + 16.0;
+        let called = name.unwrap_or(tr(animal.name())).to_owned();
         let card = ui.still(SIZE, move |c| {
             let (says, name) = (style(16.0, 640.0, Align::Left), style(13.5, 520.0, Align::Left));
             c.text.draw(c.dc, tr(self::says(why, times)), says, (x, h / 2.0 - 21.0, w - x - 12.0, 23.0), &c.white(1.0)?)?;
-            c.text.draw(c.dc, tr(animal.name()), name, (x, h / 2.0 + 1.0, w - x - 12.0, 20.0), &c.white(0.55)?)
+            c.text.draw(c.dc, &called, name, (x, h / 2.0 + 1.0, w - x - 12.0, 20.0), &c.white(0.55)?)
         })?;
         let put = main.content.Children()?;
         put.InsertAtTop(&card.visual)?;

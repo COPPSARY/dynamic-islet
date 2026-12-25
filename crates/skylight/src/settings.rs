@@ -4,7 +4,7 @@
 use crate::custom::{CustomStore, CustomTheme, CustomTile};
 use crate::guide::{Button, Shown, Step};
 use crate::i18n::{fill, tr};
-use crate::pets::{Animal, COLUMNS, ROWS};
+use crate::pets::{Animal, COLUMNS, NICKNAME, ROWS};
 use crate::render::icons::{self, Icon};
 use crate::render::text::{style, Align};
 use crate::sources::picture;
@@ -17,13 +17,14 @@ use crate::tree;
 use crate::ui::{Canvas, Layer, Ui};
 use crate::views::call::AMBER;
 use crate::views::guide::{Guide, SIZE as ART};
-use crate::views::menu::{End, Page, Pick, Row, Slide, Which};
-use crate::views::pet::dot;
+use crate::views::menu::{End, Named, Page, Pick, Row, Slide, Which};
+use crate::views::pet::{dot, Film, Reel};
 use crate::views::parts::{self, icon, tinted};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 use windows::core::Result;
+use windows::Foundation::Numerics::Vector3;
 use windows::UI::Composition::ContainerVisual;
 
 #[cfg_attr(windows, path = "windows/settings.rs")]
@@ -53,7 +54,11 @@ const TILES: usize = 5;
 const TILE: (f32, f32) = ((W - 2.0 * INSET - 12.0 * 4.0) / 5.0, 92.0);
 /// The same for the pets.
 const PETS: usize = 6;
-const PET: (f32, f32) = ((W - 2.0 * INSET - 10.0 * 5.0) / 6.0, 80.0);
+const PET: (f32, f32) = ((W - 2.0 * INSET - 10.0 * 5.0) / 6.0, 90.0);
+/// How high the place of the one that is chosen or pointed at is, and where the
+/// pet stands in it.
+const STAGE: f32 = 120.0;
+const STANDS: f32 = 28.0;
 const GREEN: (f32, f32, f32) = (0.19, 0.82, 0.35);
 const BLUE: (f32, f32, f32) = (0.04, 0.52, 1.0);
 const RED: (f32, f32, f32) = (1.0, 0.27, 0.23);
@@ -130,13 +135,13 @@ pub enum Item {
     },
     /// Live preview card inside the Custom Theme Studio editor.
     Preview(CustomTheme),
-    /// Inline rename input (None = editor draft, Some(id) = library theme).
+    /// Inline rename input for a theme.
     RenameField {
-        target: Option<String>,
+        target: Named,
         name: String,
     },
-    /// All pets, and the one on the bar.
-    Pets(Option<Animal>),
+    /// All pets, the one on the bar, and their nicknames.
+    Pets { now: Option<Animal>, names: Vec<(Animal, String)> },
     /// A shortcut, by its place in the settings.
     Key { label: &'static str, value: String, which: usize },
     /// Something to connect: its name, how that is going, and the button.
@@ -166,7 +171,7 @@ impl Item {
             Self::CustomRow { .. } => CUSTOM_ROW_H,
             Self::Preview(_) => PREVIEW_H,
             Self::RenameField { .. } => 54.0,
-            Self::Pets(_) => INSET * 2.0 + (PET.1 + 10.0) * (Animal::ALL.len() + 1).div_ceil(PETS) as f32 + 12.0,
+            Self::Pets { .. } => INSET * 2.0 + STAGE + (PET.1 + 10.0) * (Animal::ALL.len() + 1).div_ceil(PETS) as f32,
             _ => 46.0,
         }
     }
@@ -279,6 +284,12 @@ fn buttons(item: &Item, y: f32) -> Vec<(Area, Pick)> {
             all.extend(s.other.as_ref().map(|b| (other, b.pick.clone())));
             all
         }
+        // With half of the space between them, so that it does not flicker.
+        Item::Pets { now, names } => (0..=Animal::ALL.len())
+            .map(|n| (pet_tile(y, n), Pick::Pet(pet(n))))
+            .map(|((x, y, w, h), pick)| ((x - 5.0, y - 5.0, w + 10.0, h + 10.0), pick))
+            .chain(now.map(|pet| (naming(y, nickname(names, pet)).0, Pick::NamePet(pet))))
+            .collect(),
         Item::Shapes { options, .. } => {
             let gap = 6.0;
             let n = options.len() as f32;
@@ -305,8 +316,8 @@ fn buttons(item: &Item, y: f32) -> Vec<(Area, Pick)> {
             let w = 84.0;
             let btn = (X + W - INSET - w, y + 12.0, w, 30.0);
             let pick = match target {
-                Some(id) => Pick::RenameCustom(id.clone()),
-                None => Pick::RenameDraft,
+                Named::Theme(id) => Pick::RenameCustom(id.clone()),
+                _ => Pick::RenameDraft,
             };
             vec![(btn, pick)]
         }
@@ -317,6 +328,14 @@ fn buttons(item: &Item, y: f32) -> Vec<(Area, Pick)> {
 /// Widths of the parts of a choice, from the text in them.
 fn parts(options: &[&str]) -> Vec<f32> {
     options.iter().map(|o| units(o) * 7.1 + 22.0).collect()
+}
+
+/// A pet in its place, which cuts it off at the title.
+struct Shows {
+    window: ContainerVisual,
+    place: ContainerVisual,
+    reel: Reel,
+    now: Option<(Animal, bool)>,
 }
 
 pub struct Settings {
@@ -336,6 +355,9 @@ pub struct Settings {
     layer: Layer,
     /// The moving drawing of a step, only while it is seen.
     art: Option<Guide>,
+    /// The pet that shows what it is like, which one that is and whether it
+    /// moves.
+    pet: Option<Shows>,
     /// The page turned without a click.
     turned: Option<Instant>,
     /// Pieces of the pictures that come with themes, and their size.
@@ -346,8 +368,8 @@ pub struct Settings {
     custom_thumbs: HashMap<String, (Option<String>, crate::theme::Spot, (Vec<u8>, u32))>,
     /// Centered delete confirmation modal: (theme_id, theme_name).
     pub delete_modal: Option<(String, String)>,
-    /// Active inline rename input: (target_id or None for draft, edited text).
-    pub rename_edit: Option<(Option<String>, String)>,
+    /// Active inline rename input: what it is for, and the edited text.
+    pub rename_edit: Option<(Named, String)>,
     /// Whether the entire inline rename text is selected (auto Ctrl+A on focus).
     pub rename_all_selected: bool,
     /// The first half of a character that comes in two.
@@ -367,7 +389,7 @@ impl Settings {
         let tile = |piece| picture::cut(piece, (TILE.1 - 24.0) / TILE.0, 10.0 / TILE.0);
         Ok(Self {
             frame, root, page: Page::Look, title: "", items: vec![], theme: Theme::default(), scroll: 0.0,
-            at: None, held: None, listening: None, trouble: None, layer, art: None, turned: None,
+            at: None, held: None, listening: None, trouble: None, layer, art: None, pet: None, turned: None,
             samples: Kit::ALL.map(|kit| picture::sample(kit).map(tile)),
             sky: picture::sky().map(tile),
             custom_thumbs: HashMap::new(),
@@ -390,7 +412,7 @@ impl Settings {
         self.draw(ui)
     }
 
-    pub fn start_rename(&mut self, ui: &Ui, target: Option<String>, current: String) -> Result<()> {
+    pub fn start_rename(&mut self, ui: &Ui, target: Named, current: String) -> Result<()> {
         self.delete_modal = None;
         self.rename_edit = Some((target, current));
         self.rename_all_selected = true;
@@ -471,7 +493,52 @@ impl Settings {
 
     /// Puts the drawing that belongs to the page into it, or takes it away.
     fn illustrate(&mut self, ui: &Ui) -> Result<()> {
-        theme::in_the_dark(|| self.sketch(ui))
+        theme::in_the_dark(|| self.sketch(ui))?;
+        self.present(ui)
+    }
+
+    /// The pet that is pointed at, or else the chosen one, and where its place
+    /// begins. None on other pages.
+    fn presented(&self) -> Option<(Option<Animal>, f32)> {
+        self.placed().find_map(|(_, item, r)| {
+            let Item::Pets { now, .. } = item else { return None };
+            // The one that gets a name stays.
+            if let Some((Named::Pet(pet), _)) = &self.rename_edit {
+                return Some((Some(*pet), r.start + INSET));
+            }
+            let at = self.at.filter(|at| at.1 > HEAD_Y - 14.0);
+            let over = at.and_then(|at| buttons(item, r.start).into_iter().find(|b| inside(b.0, at)));
+            Some((if let Some((_, Pick::Pet(Some(pet)))) = over { Some(pet) } else { *now }, r.start + INSET))
+        })
+    }
+
+    /// Has that pet move about in its place, or takes it away.
+    fn present(&mut self, ui: &Ui) -> Result<()> {
+        let to = self.presented().and_then(|(pet, y)| Some((pet?, y)));
+        let Some((animal, y)) = to else {
+            return self.pet.take().map_or(Ok(()), |old| self.root.Children()?.Remove(&old.window));
+        };
+        let dot = dot(ui.scale) * 2.0;
+        if self.pet.is_none() {
+            // It scrolls away under the title.
+            let (window, top) = (ui.c.CreateContainerVisual()?, HEAD_Y - 14.0);
+            window.SetSize(ui.v2((W, SIZE.1 - top)))?;
+            window.SetOffset(ui.v3((X, top)))?;
+            window.SetClip(&ui.c.CreateInsetClip()?)?;
+            let place = ui.c.CreateContainerVisual()?;
+            window.Children()?.InsertAtTop(&place)?;
+            self.root.Children()?.InsertAtTop(&window)?;
+            let reel = Reel::new(ui, (COLUMNS, ROWS), dot, &place)?;
+            self.pet = Some(Shows { window, place, reel, now: None });
+        }
+        let Some(shows) = &mut self.pet else { return Ok(()) };
+        let high = dot * ROWS as f32 / ui.scale;
+        let to = ui.v3((INSET + STANDS, y - (HEAD_Y - 14.0) + (STAGE - 14.0 - high) / 2.0));
+        shows.place.SetOffset(Vector3 { x: to.x.round(), y: to.y.round(), z: 0.0 })?;
+        if shows.now.replace((animal, ui.motion)) != Some((animal, ui.motion)) {
+            shows.reel.load(ui, &Film::preview(animal, ui.motion), ui.motion)?;
+        }
+        Ok(())
     }
 
     fn sketch(&mut self, ui: &Ui) -> Result<()> {
@@ -533,7 +600,11 @@ impl Settings {
     }
 
     pub fn left(&mut self, ui: &Ui) -> Result<()> {
-        if self.at.take().is_some() { self.draw(ui) } else { Ok(()) }
+        if self.at.take().is_none() {
+            return Ok(());
+        }
+        self.present(ui)?;
+        self.draw(ui)
     }
 
     pub fn moved(&mut self, ui: &Ui, x: f32, y: f32) -> Result<Option<Pick>> {
@@ -542,6 +613,7 @@ impl Settings {
         if let Some(i) = self.held {
             return Ok(self.slide(i, x, false));
         }
+        self.present(ui)?;
         // Drawing the whole window costs on a Mac, and most moves change
         // nothing.
         if !cfg!(target_os = "macos") || self.lit() != was {
@@ -611,7 +683,7 @@ impl Settings {
                 self.rename_edit = Some((target, name));
                 return Some(Pick::SaveCustom);
             }
-            return Some(Pick::SetCustomName(target, name));
+            return Some(Pick::SetName(target, name));
         }
         if x < SIDE {
             let i = ((y - TABS_Y) / TAB).floor();
@@ -623,7 +695,7 @@ impl Settings {
         let (i, from) = self.placed().find(|(_, _, r)| r.contains(&y)).map(|(i, _, r)| (i, r.start))?;
         match &self.items[i] {
             Item::Row(row) => row.pick.clone(),
-            item @ (Item::Link { .. } | Item::Plugin(_) | Item::Guide(_) | Item::StudioBar { .. } | Item::CustomRow { .. } | Item::RenameField { .. } | Item::Shapes { .. }) => {
+            item @ (Item::Link { .. } | Item::Plugin(_) | Item::Guide(_) | Item::StudioBar { .. } | Item::CustomRow { .. } | Item::RenameField { .. } | Item::Shapes { .. } | Item::Pets { .. }) => {
                 buttons(item, from).into_iter().find(|b| inside(b.0, (x, y))).map(|b| b.1)
             }
             Item::Slide { .. } if x >= X + W - INSET - SLIDER - 12.0 => {
@@ -663,12 +735,6 @@ impl Settings {
                 }
                 None
             }
-            Item::Pets(_) => {
-                let column = ((x - X - INSET) / (PET.0 + 10.0)).floor();
-                let row = ((y - from - INSET) / (PET.1 + 10.0)).floor();
-                let n = row * PETS as f32 + column;
-                (column >= 0.0 && column < PETS as f32 && row >= 0.0 && (n as usize) <= Animal::ALL.len()).then(|| Pick::Pet(pet(n as usize)))
-            }
             Item::Key { which, .. } => {
                 self.listening = Some(*which);
                 Some(Pick::Listen)
@@ -704,7 +770,9 @@ impl Settings {
         if std::mem::take(&mut self.rename_all_selected) {
             name.clear();
         }
-        let room = 48usize.saturating_sub(name.chars().count());
+        let most: usize = if matches!(self.rename_edit, Some((Named::Pet(_), _))) { NICKNAME } else { 48 };
+        let Some((_, name)) = &mut self.rename_edit else { return };
+        let room = most.saturating_sub(name.chars().count());
         name.extend(new.take(room));
     }
 
@@ -726,7 +794,7 @@ impl Settings {
             }
             if key == ENTER {
                 self.rename_all_selected = false;
-                return Some(Pick::SetCustomName(target, name));
+                return Some(Pick::SetName(target, name));
             }
             if ctrl && key == 0x41 {
                 // Ctrl+A selects the entire name.
@@ -972,8 +1040,11 @@ impl Settings {
             Item::StudioBar { back, action } => self.draw_studio_bar(c, *back, action.as_ref(), y),
             Item::CustomRow { theme, active } => self.draw_custom_row(ui, c, theme, *active, y),
             Item::Preview(theme) => self.draw_preview(ui, c, theme, y),
-            Item::RenameField { target, name } => self.draw_rename_field(c, target.as_deref(), name, y),
-            Item::Pets(now) => draw_pets(ui, c, *now, y),
+            Item::RenameField { target, name } => self.draw_rename_field(c, target, name, y),
+            Item::Pets { now, names } => {
+                self.draw_stage(c, *now, names, y)?;
+                draw_pets(ui, c, *now, names, self.presented().and_then(|p| p.0), y)
+            }
             Item::Link { label, note, good, button } => {
                 let (area, _) = buttons(item, y).remove(0);
                 let mut x = X + INSET;
@@ -1448,32 +1519,91 @@ impl Settings {
         Ok(())
     }
 
-    fn draw_rename_field(&self, c: &Canvas, target: Option<&str>, name: &str, y: f32) -> Result<()> {
-        let editing = self.rename_edit.as_ref().filter(|(t, _)| t.as_deref() == target);
+    fn draw_rename_field(&self, c: &Canvas, target: &Named, name: &str, y: f32) -> Result<()> {
+        let editing = self.rename_edit.as_ref().filter(|(t, _)| t == target);
         let shown = editing.map_or(name, |(_, s)| s.as_str());
-        let field = (X + INSET, y + 10.0, W - INSET * 2.0 - 96.0, 34.0);
-        let field_bg = if editing.is_some() { (0.06, 0.07, 0.1) } else { (0.09, 0.09, 0.11) };
-        c.card(field, 8.0, &c.color(field_bg, 1.0)?);
-        let border = if editing.is_some() { c.color(BLUE, 0.95)? } else { c.white(0.16)? };
-        c.frame(field, 8.0, if editing.is_some() { 1.6 } else { 1.0 }, &border);
-
-        let text_x = field.0 + 10.0;
-        let text_style = style(14.0, 520.0, Align::Left);
-        let text_w = c.text.width(shown, text_style).unwrap_or(0.0).min(field.2 - 22.0);
-        if editing.is_some() && self.rename_all_selected && !shown.is_empty() {
-            c.card((text_x - 2.0, field.1 + 7.0, text_w + 4.0, 20.0), 4.0, &c.color(BLUE, 0.42)?);
-        }
-        c.text.draw(c.dc, shown, text_style, (text_x, field.1, field.2 - 20.0, field.3), &c.white(1.0)?)?;
-        if editing.is_some() {
-            // Visible caret at the end of the editable text.
-            let cx = (text_x + text_w + 2.0).min(field.0 + field.2 - 8.0);
-            c.card((cx, field.1 + 8.0, 1.8, 18.0), 0.9, &c.color((1.0, 1.0, 1.0), 0.95)?);
-        }
+        self.draw_input(c, (X + INSET, y + 10.0, W - INSET * 2.0 - 96.0, 34.0), shown, editing.is_some())?;
 
         let btn = (X + W - INSET - 84.0, y + 12.0, 84.0, 30.0);
         let over = self.at.is_some_and(|at| inside(btn, at));
         c.card(btn, 8.0, &if editing.is_some() { c.color(BLUE, 0.9)? } else { c.white(if over { 0.2 } else { 0.12 })? });
-        c.text.draw(c.dc, if editing.is_some() { tr("Editing") } else { tr("Rename") }, style(13.0, 580.0, Align::Center), btn, &c.white(1.0)?)?;
+        c.text.draw(c.dc, if editing.is_some() { tr("Editing") } else { tr("Rename") }, style(13.0, 580.0, Align::Center), btn, &c.white(1.0)?)
+    }
+
+    /// A field with text in it, with a caret behind that while it is typed.
+    fn draw_input(&self, c: &Canvas, field: Area, shown: &str, editing: bool) -> Result<()> {
+        let field_bg = if editing { (0.06, 0.07, 0.1) } else { (0.09, 0.09, 0.11) };
+        c.card(field, 8.0, &c.color(field_bg, 1.0)?);
+        let border = if editing { c.color(BLUE, 0.95)? } else { c.white(0.16)? };
+        c.frame(field, 8.0, if editing { 1.6 } else { 1.0 }, &border);
+
+        let text_x = field.0 + 10.0;
+        let text_style = style(14.0, 520.0, Align::Left);
+        let text_w = c.text.width(shown, text_style).unwrap_or(0.0).min(field.2 - 22.0);
+        if editing && self.rename_all_selected && !shown.is_empty() {
+            c.card((text_x - 2.0, field.1 + 7.0, text_w + 4.0, 20.0), 4.0, &c.color(BLUE, 0.42)?);
+        }
+        c.text.draw(c.dc, shown, text_style, (text_x, field.1, field.2 - 20.0, field.3), &c.white(1.0)?)?;
+        if editing {
+            // Visible caret at the end of the editable text.
+            let cx = (text_x + text_w + 2.0).min(field.0 + field.2 - 8.0);
+            c.card((cx, field.1 + 8.0, 1.8, 18.0), 0.9, &c.color((1.0, 1.0, 1.0), 0.95)?);
+        }
+        Ok(())
+    }
+
+    /// The pet that is pointed at or else chosen, and what it is like. It is not
+    /// drawn here itself, as it moves.
+    fn draw_stage(&self, c: &Canvas, now: Option<Animal>, names: &[(Animal, String)], y: f32) -> Result<()> {
+        let shown = self.presented().and_then(|p| p.0);
+        let stage = (X + INSET, y + INSET, W - INSET * 2.0, STAGE - 14.0);
+        let tint = shown.map_or((0.6, 0.6, 0.65), Animal::tint);
+        c.card(stage, 14.0, &c.color((0.0, 0.0, 0.0), 0.3)?);
+        c.card(stage, 14.0, &c.color(tint, 0.2)?);
+        let middle = (stage.0 + STANDS + 40.0, stage.1 + stage.3 / 2.0);
+        c.disc(middle, 46.0, &c.color(tint, 0.2)?);
+        let (left, wide) = (stage.0 + 146.0, stage.2 - 162.0);
+        let (large, small) = (style(19.0, 700.0, Align::Left), style(13.0, 480.0, Align::Left));
+        let Some(pet) = shown else {
+            tinted(c, &icons::PAW, middle, 44.0, (1.0, 1.0, 1.0), 0.35)?;
+            c.text.draw(c.dc, tr("No pet yet"), large, (left, stage.1 + 27.0, wide, 25.0), &c.white(1.0)?)?;
+            return c.text.draw(c.dc, tr("Choose one and it moves in at once"), small, (left, stage.1 + 53.0, wide, 19.0), &c.white(0.72)?);
+        };
+        let (top, name) = (stage.1 + 13.0, nickname(names, pet));
+        let typed = self.rename_edit.as_ref().filter(|(what, _)| *what == Named::Pet(pet));
+        let (button, says) = naming(y, name);
+        let mut about = tr(pet.about());
+        if let Some((_, typed)) = typed {
+            let field = (left - 10.0, top - 5.0, 250.0, 28.0);
+            self.draw_input(c, field, typed, true)?;
+            if typed.is_empty() {
+                c.text.draw(c.dc, tr(pet.name()), style(14.0, 520.0, Align::Left), (left + 8.0, field.1, 200.0, field.3), &c.white(0.35)?)?;
+            }
+            about = tr("Enter saves it. Leave it empty for no name");
+        } else {
+            // What it is stays there, beside a name of its own.
+            let room = if now == shown { button.0 - left - 10.0 } else { wide };
+            let title = name.unwrap_or(tr(pet.name()));
+            c.text.draw(c.dc, title, large, (left, top, room, 25.0), &c.white(1.0)?)?;
+            let x = c.text.width(title, large).unwrap_or(0.0) + 9.0;
+            if name.is_some() && x + 40.0 < room {
+                c.text.draw(c.dc, tr(pet.name()), small, (left + x, top + 3.0, room - x, 20.0), &c.white(0.5)?)?;
+            }
+            if now == shown {
+                let over = self.at.is_some_and(|at| inside(button, at));
+                c.card(button, 8.0, &c.white(if over { 0.24 } else { 0.13 })?);
+                c.text.draw(c.dc, tr(says), style(12.5, 580.0, Align::Center), button, &c.white(1.0)?)?;
+            }
+        }
+        c.text.draw(c.dc, about, small, (left, top + 26.0, wide, 19.0), &c.white(0.72)?)?;
+        let mut x = left;
+        for what in pet.loves() {
+            let w = units(tr(what)) * 6.8 + 24.0;
+            let area = (x, top + 53.0, w, 25.0);
+            c.pill(area, &c.color(tint, 0.3)?);
+            c.text.draw(c.dc, tr(what), style(12.0, 580.0, Align::Center), area, &c.white(0.95)?)?;
+            x += w + 7.0;
+        }
         Ok(())
     }
 
@@ -1526,29 +1656,52 @@ fn pet(tile: usize) -> Option<Animal> {
     Some(Animal::ALL[tile.checked_sub(1)?])
 }
 
-fn draw_pets(ui: &Ui, c: &Canvas, now: Option<Animal>, y: f32) -> Result<()> {
-    // As large as on the bar, and on whole pixels like there.
-    let dot = dot(ui.scale) / ui.scale;
+fn nickname(names: &[(Animal, String)], pet: Animal) -> Option<&str> {
+    names.iter().find(|n| n.0 == pet).map(|n| n.1.as_str())
+}
+
+/// The button to name the chosen pet, in an item that starts at `y`.
+fn naming(y: f32, name: Option<&str>) -> (Area, &'static str) {
+    let text = if name.is_some() { "Rename" } else { "Give it a name" };
+    let w = units(tr(text)) * 6.8 + 24.0;
+    ((X + W - INSET * 2.0 - w + 4.0, y + INSET + 12.0, w, 27.0), text)
+}
+
+/// Where a tile is, with its name, in an item that starts at `y`.
+fn pet_tile(y: f32, n: usize) -> Area {
+    let x = X + INSET + (n % PETS) as f32 * (PET.0 + 10.0);
+    (x, y + INSET + STAGE + (n / PETS) as f32 * (PET.1 + 10.0), PET.0, PET.1)
+}
+
+/// `shown` is the one that is pointed at or else chosen.
+fn draw_pets(ui: &Ui, c: &Canvas, now: Option<Animal>, names: &[(Animal, String)], shown: Option<Animal>, y: f32) -> Result<()> {
+    // Half as large again as on the bar, and on whole pixels like there.
+    let dot = (3.0 * ui.scale).floor().max(1.0) / ui.scale;
     let whole = |v: f32| (v * ui.scale).round() / ui.scale;
     for n in 0..=Animal::ALL.len() {
-        let (pet, on) = (pet(n), pet(n) == now);
-        let x = X + INSET + (n % PETS) as f32 * (PET.0 + 10.0);
-        let top = y + INSET + (n / PETS) as f32 * (PET.1 + 10.0);
-        let area = (x, top, PET.0, PET.1 - 24.0);
-        c.card(area, 10.0, &c.color((0.0, 0.0, 0.0), 0.55)?);
+        let (pet, (x, top, w, h)) = (pet(n), pet_tile(y, n));
+        let (on, over) = (pet == now, pet.is_some() && pet == shown);
+        let area = (x, top, w, h - 24.0);
+        c.card(area, 12.0, &c.color((0.0, 0.0, 0.0), 0.3)?);
+        let tint = pet.map_or((0.6, 0.6, 0.65), Animal::tint);
+        c.card(area, 12.0, &c.color(tint, if on || over { 0.3 } else { 0.14 })?);
         if let Some(pet) = pet {
-            let corner = (x + (PET.0 - dot * COLUMNS as f32) / 2.0, top + (area.3 - dot * ROWS as f32) / 2.0);
+            let corner = (x + (w - dot * COLUMNS as f32) / 2.0, top + (area.3 - dot * ROWS as f32) / 2.0);
             pet.portrait().paint(c, (whole(corner.0), whole(corner.1)), dot)?;
+        } else {
+            c.pill((x + w / 2.0 - 9.0, top + area.3 / 2.0 - 1.5, 18.0, 3.0), &c.white(0.4)?);
         }
-        let edge = if on { c.color(BLUE, 1.0)? } else { c.white(0.12)? };
-        c.frame(area, 10.0, if on { 2.4 } else { 1.0 }, &edge);
-        let label = (x - 4.0, top + PET.1 - 21.0, PET.0 + 8.0, 18.0);
+        if on {
+            c.frame(area, 12.0, 2.4, &c.color(BLUE, 1.0)?);
+        } else {
+            c.frame(area, 12.0, 1.0, &c.white(if over { 0.35 } else { 0.08 })?);
+        }
+        let label = (x - 4.0, top + h - 21.0, w + 8.0, 18.0);
         let style = style(12.5, if on { 640.0 } else { 520.0 }, Align::Center);
-        c.text.draw(c.dc, tr(pet.map_or("None", Animal::name)), style, label, &c.white(if on { 1.0 } else { 0.7 })?)?;
+        let name = pet.map_or(tr("None"), |p| nickname(names, p).unwrap_or(tr(p.name())));
+        c.text.draw(c.dc, name, style, label, &c.white(if on || over { 1.0 } else { 0.7 })?)?;
     }
-    let below = y + INSET + (PET.1 + 10.0) * (Animal::ALL.len() + 1).div_ceil(PETS) as f32;
-    let note = tr("Dances to music, cares about your builds, and plays by itself when nothing happens");
-    c.text.draw(c.dc, note, style(12.5, 500.0, Align::Left), (X + INSET, below, W - INSET * 2.0, 18.0), &c.white(0.55)?)
+    Ok(())
 }
 
 /// A switch that ends at `right`.

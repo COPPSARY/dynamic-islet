@@ -113,6 +113,8 @@ impl Act {
 pub enum Why {
     /// It has just moved in.
     New,
+    /// It has just got a name.
+    Named,
     /// Only to say hi.
     Passing,
     /// An AI tool is done.

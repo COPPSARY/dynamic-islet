@@ -4,7 +4,7 @@
 //! nothing moves. On a Mac the compositor is this process, which draws again
 //! only when the drawing changes.
 
-use super::nature::{asleep, awake, cheer, dance, glad, sulk};
+use super::nature::{asleep, awake, cheer, dance, glad, preview, sulk};
 use super::play::{play, Step};
 use super::PILL;
 use crate::island::pet::{Act, Mood};
@@ -128,6 +128,12 @@ impl Film {
 
     fn pet(animal: Animal, steps: &[Step]) -> Self {
         Self::new((COLUMNS, ROWS), steps.iter().map(|(time, pose, air)| (*time, animal.draw(pose, air), (pose.at, 0))))
+    }
+
+    /// What it is like, or only how it looks if nothing may move.
+    pub fn preview(animal: Animal, moves: bool) -> Self {
+        let steps = preview(animal);
+        Self::pet(animal, if moves { &steps } else { &steps[..1] })
     }
 
     /// What it plays with, or none if there is nothing.
@@ -367,6 +373,12 @@ mod tests {
                 assert!((6..=16384 / (6 * COLUMNS)).contains(&film.drawings.len()), "{animal:?} {mood:?}");
                 assert!(film.steps.iter().all(|s| s.1 >= 5 && (s.0 as usize) < film.drawings.len()), "{animal:?} {mood:?}");
             }
+        }
+        // Large in the settings, also at 300%.
+        for animal in Animal::ALL {
+            let film = Film::preview(animal, true);
+            assert!((20..=16384 / (12 * COLUMNS)).contains(&film.drawings.len()), "{animal:?} {}", film.drawings.len());
+            assert_eq!(Film::preview(animal, false).drawings.len(), 1);
         }
         // And each looks like itself.
         let all = Animal::ALL.map(Animal::portrait);

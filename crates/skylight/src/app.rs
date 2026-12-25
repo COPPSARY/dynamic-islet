@@ -1146,7 +1146,7 @@ impl App {
         }
         let times = if why == Why::New { 0 } else { self.visits + 1 };
         self.visits = times;
-        self.views.visit = Some(Visit::new(&self.ui, &self.main, animal, why, times)?);
+        self.views.visit = Some(Visit::new(&self.ui, &self.main, (animal, self.config.nickname(animal)), why, times)?);
         self.plan_visit();
         self.alert(Kind::Pet)
     }

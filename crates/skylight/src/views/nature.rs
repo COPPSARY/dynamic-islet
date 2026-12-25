@@ -641,6 +641,11 @@ pub fn sulk(animal: Animal) -> Vec<Step> {
     p.steps
 }
 
+/// What it is like, to be seen before it is chosen: again and again.
+pub fn preview(animal: Animal) -> Vec<Step> {
+    [awake(animal), glad(animal), dance(animal)].concat()
+}
+
 /// It has come by and brought you something: how it stands there with that, at
 /// each of its steps.
 pub fn brings(animal: Animal, step: i32) -> (Pose, Vec<Air>) {
