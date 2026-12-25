@@ -151,7 +151,12 @@ impl Text {
     fn make(&self, s: Style, clock: bool) -> Owned {
         unsafe {
             let mut extra = vec![];
-            let khmer = cf::array(&[self.khmer.0]);
+            // Keep Simplified Chinese in the cascade list alongside Khmer, so
+            // overriding the list for Khmer does not cut off Chinese fallback.
+            let zh_name = cf::string("PingFang SC");
+            let zh_attrs = cf::dictionary(&[(cf::kCTFontFamilyNameAttribute, zh_name.0)]);
+            let zh_font = Owned(cf::CTFontDescriptorCreateWithAttributes(zh_attrs.0));
+            let khmer = cf::array(&[self.khmer.0, zh_font.0]);
             extra.push((cf::kCTFontCascadeListAttribute, khmer.0));
             // Keeps what the pairs point at alive until they are used.
             let mut kept = vec![];
