@@ -67,7 +67,8 @@ impl Glass {
         };
         let clipped = c.CreateContainerVisual()?;
         clipped.SetRelativeSizeAdjustment(all)?;
-        clipped.SetClip(&c.CreateGeometricClipWithGeometry(&outline(0.0)?)?)?;
+        let round = outline(0.0)?;
+        clipped.SetClip(&c.CreateGeometricClipWithGeometry(&round)?)?;
         root.Children()?.InsertAtTop(&clipped)?;
 
         let sheet = |brush: &CompositionBrush| -> Result<SpriteVisual> {
