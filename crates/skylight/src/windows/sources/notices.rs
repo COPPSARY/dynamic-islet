@@ -41,8 +41,12 @@ fn watch(shared: &Notices, side: u32) -> Result<()> {
     let mut heard = apps::notified().iter().any(|a| chat(a));
     // Everything already waiting at the start is old news.
     let mut seen: Option<HashSet<u32>> = None;
+    let mut changes = toast::Changes::default();
     loop {
-        if let Ok(all) = listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) {
+        // First, so that it knows this state of the list the next time.
+        if !changes.any() && seen.is_some() {
+            // Nothing new.
+        } else if let Ok(all) = listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) {
             let mut now = HashSet::new();
             for n in &all {
                 let Ok(id) = n.Id() else { continue };

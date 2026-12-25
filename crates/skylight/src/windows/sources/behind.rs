@@ -57,6 +57,7 @@ impl Behind {
         let (lock, wake) = &*self.0;
         let (mut last, mut changed) = (None, Instant::now());
         let (mut area, mut below) = (None, None);
+        let mut card = false;
         loop {
             let mut want = lock.lock().unwrap();
             if *want == area {
@@ -67,7 +68,7 @@ impl Behind {
             drop(want);
             let shot = match area {
                 Some(area) if hides() => grab(area),
-                Some(area) => match look(&mut below, area) {
+                Some(area) => match look(&mut below, &mut card, area) {
                     None => continue,
                     shot => shot,
                 },
@@ -86,18 +87,20 @@ impl Behind {
 }
 
 /// Puts part of the screen together from the windows there. None if nothing
-/// changed, or after trouble. Then it starts anew, as with a graphics driver that was replaced.
-fn look(below: &mut Option<Below>, area: RECT) -> Option<Shot> {
+/// changed, or after trouble. Then it starts anew, as with a graphics driver that was replaced,
+/// and with the graphics card, in case it could not see without.
+fn look(below: &mut Option<Below>, card: &mut bool, area: RECT) -> Option<Shot> {
     let (w, h) = (area.right - area.left, area.bottom - area.top);
     if w <= 0 || h <= 0 {
         return None;
     }
     if below.is_none() {
-        *below = Below::new().ok();
+        *below = Below::new(*card).ok();
     }
     let seen = below.as_mut()?.look(area);
     if seen.is_err() {
         *below = None;
+        *card = true;
     }
     Some(shrink(&seen.ok()??, w as usize, h as usize))
 }
@@ -140,18 +143,21 @@ fn grab(area: RECT) -> Option<Shot> {
 fn shrink(pixels: &[u8], w: usize, h: usize) -> Shot {
     let (sw, sh) = (w.div_ceil(LESS), h.div_ceil(LESS));
     let mut out = Vec::with_capacity(sw * sh * 4);
-    for y in 0..sh {
-        for x in 0..sw {
-            let (mut sum, mut n) = ([0u32; 3], 0);
-            for row in y * LESS..((y + 1) * LESS).min(h) {
-                for at in x * LESS..((x + 1) * LESS).min(w) {
-                    let p = (row * w + at) * 4;
-                    (0..3).for_each(|c| sum[c] += pixels[p + c] as u32);
-                    n += 1;
+    let mut sums = vec![[0u32; 3]; sw];
+    for rows in pixels[..w * h * 4].chunks(w * 4 * LESS) {
+        sums.fill([0; 3]);
+        for row in rows.chunks_exact(w * 4) {
+            for (sum, square) in sums.iter_mut().zip(row.as_chunks::<4>().0.chunks(LESS)) {
+                for p in square {
+                    (0..3).for_each(|c| sum[c] += p[c] as u32);
                 }
             }
-            out.extend(sum.map(|s| (s / n) as u8));
-            out.push(255);
+        }
+        let tall = rows.len() / (w * 4);
+        for (x, sum) in sums.iter().enumerate() {
+            let n = (LESS.min(w - x * LESS) * tall) as u32;
+            let [b, g, r] = sum.map(|s| (s / n) as u8);
+            out.extend([b, g, r, 255]);
         }
     }
     Shot { pixels: out, size: (sw as u32, sh as u32), real: (w as u32, h as u32) }
