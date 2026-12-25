@@ -165,6 +165,8 @@ pub struct Config {
     pub replies: bool,
     /// Keep the island out of screenshots and screen sharing.
     pub private: bool,
+    /// Look for newer versions of this app.
+    pub updates: bool,
     /// Keep the first AI tool connected, or ask before connecting it.
     pub hooked: bool,
     /// Follow local logs even while waiting to connect the second tool.
@@ -251,7 +253,7 @@ impl Default for Config {
             // A Mac keeps the island below the camera or the menu bar, where an
             // app window is nearly always under it.
             hide: if cfg!(target_os = "macos") { Hide::Off } else { Hide::Apps }, edge: true, alerts: true, motion: Motion::Windows, stretchy: true, single: true, power: true, devices: true, low: 20, memory: Memory::Open, pet: None, visits: true, visit_minutes: 45, visit_done: false, visit_notice: false,
-            hide_when_idle: false, wide: true, lyrics: true, lyrics_beside: false, replies: true, private: false, calls: true, numbers: true, offered: false, hooked: true, logged: true, agent: true, commands: false, usage: true, startup: true, focus: 25, rest: 5, quiet_break: false, focus_card: true, todo_card: false, plugin_news: true, plugin_auto: false, bar_icon: String::new(), bar_ai: true, bar_date: false, bar_clock: false, bar_battery: false, bar_tasks: false, shortcuts: true,
+            hide_when_idle: false, wide: true, lyrics: true, lyrics_beside: false, replies: true, private: false, updates: true, calls: true, numbers: true, offered: false, hooked: true, logged: true, agent: true, commands: false, usage: true, startup: true, focus: 25, rest: 5, quiet_break: false, focus_card: true, todo_card: false, plugin_news: true, plugin_auto: false, bar_icon: String::new(), bar_ai: true, bar_date: false, bar_clock: false, bar_battery: false, bar_tasks: false, shortcuts: true,
             keys: ["Ctrl+Alt+I", "Ctrl+Alt+M", "Ctrl+Alt+P"].map(Into::into), lang: Lang::System, font: None, favourite: None, notify: vec![], discord_app: String::new() }
     }
 }
@@ -544,6 +546,7 @@ impl Config {
                 "lyrics_beside" => c.lyrics_beside = on,
                 "replies" => c.replies = on,
                 "private" => c.private = on,
+                "look_for_updates" => c.updates = on,
                 "connect_ai_tool" => c.hooked = on,
                 "logged_ai_tool" => c.logged = on,
                 "third_ai_tool" => c.agent = on,
@@ -761,6 +764,8 @@ impl Config {
              notify = {}\n\
              # ID of your own Discord app, or empty for the built-in one.\n\
              discord_app = {}\n\
+             # Look for a newer version once a day. It is only installed after a click.\n\
+             look_for_updates = {}\n\
              # ID of the active custom theme, or empty for a built-in one.\n\
              custom_theme = {}\n",
             yes(self.hide_when_idle),
@@ -782,6 +787,7 @@ impl Config {
             self.favourite.as_deref().unwrap_or(""),
             self.notify.join(", "),
             self.discord_app,
+            yes(self.updates),
             self.active_custom.as_deref().unwrap_or(""),
         )
     }
@@ -1181,7 +1187,7 @@ fn valid_value(key: &str, value: &str) -> bool {
         "top_edge", "alerts_while_hidden", "power_alerts", "bluetooth_alerts", "hide_when_idle", "wide", "lyrics", "lyrics_beside",
         "replies", "private", "connect_ai_tool", "logged_ai_tool", "third_ai_tool", "third_ai_tool_commands", "usage",
         "start_with_windows", "usage_percent", "calls", "voice_chat_offered", "pause_music_on_break", "focus_on_island",
-        "todo_on_island", "plugin_updates", "plugins_update_themselves", "bar_ai", "bar_date", "bar_clock", "bar_battery", "bar_tasks", "shortcuts", "pet_visits", "pet_after_ai", "pet_after_notifications",
+        "todo_on_island", "plugin_updates", "plugins_update_themselves", "bar_ai", "bar_date", "bar_clock", "bar_battery", "bar_tasks", "shortcuts", "look_for_updates", "pet_visits", "pet_after_ai", "pet_after_notifications",
     ];
     if BOOLS.contains(&key) { return matches!(value, "yes" | "true" | "on" | "1" | "no" | "false" | "off" | "0"); }
     match key {
@@ -1280,6 +1286,7 @@ mod tests {
             lyrics_beside: true,
             replies: false,
             private: true,
+            updates: false,
             calls: false,
             numbers: false,
             hooked: false,

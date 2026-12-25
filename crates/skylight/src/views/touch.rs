@@ -2,7 +2,8 @@
 
 use super::parts::{color, icon};
 use crate::render::icons::{self, Icon};
-use crate::ui::{ms, Canvas, Layer, Ui};
+use crate::theme::ink;
+use crate::ui::{ms, Canvas, Kept, Layer, Ui};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 use windows::core::{Interface, Result};
@@ -91,6 +92,8 @@ pub struct Bead {
     label: Option<Layer>,
     /// Where its parent starts on the canvas.
     from: Cell<f32>,
+    /// Follows the ink.
+    _ink: Kept,
 }
 
 impl Bead {
@@ -136,16 +139,19 @@ impl Bead {
     }
 
     fn build(ui: &Ui) -> Result<Self> {
-        let (c, ink) = (&ui.c, crate::theme::ink());
+        let c = &ui.c;
         let all = Vector2 { x: 1.0, y: 1.0 };
         let (root, body, inner) = (c.CreateContainerVisual()?, c.CreateShapeVisual()?, c.CreateContainerVisual()?);
         let outline = c.CreateRoundedRectangleGeometry()?;
-        let gradient = |stops: &[(f32, f32)], to: Point| -> Result<CompositionLinearGradientBrush> {
+        let mut inks = vec![];
+        let mut gradient = |stops: &[(f32, f32)], to: Point| -> Result<CompositionLinearGradientBrush> {
             let brush = c.CreateLinearGradientBrush()?;
             brush.SetStartPoint(Vector2 { x: 0.0, y: 0.0 })?;
             brush.SetEndPoint(Vector2 { x: to.0, y: to.1 })?;
             for (at, alpha) in stops {
-                brush.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(*at, color(ink, *alpha))?)?;
+                let stop = c.CreateColorGradientStopWithOffsetAndColor(*at, color(ink(), *alpha))?;
+                brush.ColorStops()?.Append(&stop)?;
+                inks.push((stop, *alpha));
             }
             Ok(brush)
         };
@@ -155,7 +161,7 @@ impl Bead {
         shape.SetStrokeThickness(ui.scale)?;
         body.Shapes()?.Append(&shape)?;
         // Many faint discs, for a light without an edge.
-        let glow = ui.layer((GLOW, GLOW), |c| {
+        let glow = ui.still((GLOW, GLOW), |c| {
             let faint = c.white(0.032)?;
             (1..=16).for_each(|i| c.disc((GLOW / 2.0, GLOW / 2.0), GLOW / 2.0 * (i as f32 / 16.0).powf(0.8), &faint));
             Ok(())
@@ -170,6 +176,7 @@ impl Bead {
         root.SetOpacity(0.0)?;
         Ok(Self {
             root, body, outline, glow, area: Cell::default(), held: Cell::default(), label: None, from: Cell::default(),
+            _ink: ui.keep(move |_| inks.iter().try_for_each(|(stop, alpha)| stop.SetColor(color(ink(), *alpha)))),
         })
     }
 
@@ -272,7 +279,7 @@ impl Skip {
         root.SetCenterPoint(ui.v3((SKIP / 2.0, SKIP / 2.0)))?;
         let mut arrows = vec![];
         for _ in 0..3 {
-            let arrow = ui.layer((ARROW, ARROW), |c| icon(c, &icons::PLAY, (ARROW / 2.0 - 1.15, ARROW / 2.0), ARROW, 1.0))?;
+            let arrow = ui.still((ARROW, ARROW), |c| icon(c, &icons::PLAY, (ARROW / 2.0 - 1.15, ARROW / 2.0), ARROW, 1.0))?;
             // The layer's own fade is not needed: its parent is shown or not.
             arrow.show(ui, true)?;
             let holder = ui.c.CreateContainerVisual()?;
@@ -336,7 +343,7 @@ impl Toggle {
         root.SetSize(ui.v2((TOGGLE, TOGGLE)))?;
         root.SetCenterPoint(ui.v3((TOGGLE / 2.0, TOGGLE / 2.0)))?;
         let glyph = |what: &'static Icon| {
-            ui.layer((TOGGLE, TOGGLE), |c| icon(c, what, (TOGGLE / 2.0, TOGGLE / 2.0), 40.0, 1.0))
+            ui.still((TOGGLE, TOGGLE), move |c| icon(c, what, (TOGGLE / 2.0, TOGGLE / 2.0), 40.0, 1.0))
         };
         let me = Self { play: glyph(&icons::PLAY)?, pause: glyph(&icons::PAUSE)?, root, playing };
         me.root.Children()?.InsertAtTop(&me.play.visual)?;

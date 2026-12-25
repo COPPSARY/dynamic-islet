@@ -22,6 +22,8 @@ pub enum Kind {
     Memory,
     /// Cards of plugins.
     Plugin,
+    /// A newer version of this app.
+    Update,
     /// The pet comes by. Only as an alert.
     Pet,
     /// Settings.

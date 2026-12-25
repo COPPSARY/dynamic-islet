@@ -26,6 +26,7 @@ pub mod status;
 pub mod tick;
 pub mod todo;
 pub mod touch;
+pub mod update;
 pub mod visit;
 pub mod voice;
 
@@ -116,6 +117,8 @@ pub trait Activity {
     fn scroll(&mut self, _: &Ui, _: f32) -> Result<bool> {
         Ok(false)
     }
+    /// Draws everything again, after the words, the font or the ink changed.
+    fn repaint(&mut self, ui: &Ui) -> Result<()>;
     /// Opens whatever this activity belongs to.
     fn open(&self);
 }
