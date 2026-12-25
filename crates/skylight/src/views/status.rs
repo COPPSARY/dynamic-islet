@@ -1,6 +1,7 @@
 //! Charger, battery, power mode, Bluetooth devices and what the apps of
 //! plugins tell, each with a short animation. The compositor runs all of them.
 
+use super::device::{ring, Card};
 use super::parts::{color, tinted};
 use super::touch::pop;
 use super::{left, Activity, Form, Pointer, PILL};
@@ -9,20 +10,20 @@ use crate::launch::Place;
 use crate::render::icons::{self, Icon};
 use crate::render::text::{style, Align};
 use crate::shape::Shape;
-use crate::sources::bluetooth::{Device, Kind};
+use crate::sources::bluetooth::Device;
 use crate::sources::alert::Alert;
 use crate::sources::plugins;
 use crate::sources::power::{Change, TOGETHER};
 use crate::ui::{ms, Layer, Ui};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::{Interface, Result, HSTRING};
 use windows::Foundation::Numerics::Vector2;
 use windows::UI::Composition::*;
 
-type Rgb = (f32, f32, f32);
-const GREEN: Rgb = (0.19, 0.82, 0.35);
+pub(super) type Rgb = (f32, f32, f32);
+pub(super) const GREEN: Rgb = (0.19, 0.82, 0.35);
 const YELLOW: Rgb = (1.0, 0.84, 0.04);
-const RED: Rgb = (1.0, 0.27, 0.23);
+pub(super) const RED: Rgb = (1.0, 0.27, 0.23);
 const BLUE: Rgb = (0.25, 0.61, 1.0);
 const GREY: Rgb = (0.62, 0.62, 0.66);
 
@@ -45,6 +46,8 @@ const CELL: (f32, f32) = (21.0, 9.0);
 pub enum Status {
     Power(Change),
     Device(Device),
+    /// The same with made-up levels, to show what it looks like.
+    Example(Device),
     /// Told by the app of a plugin.
     App(Alert),
 }
@@ -61,6 +64,13 @@ struct Look {
 }
 
 impl Status {
+    fn device(&self) -> Option<&Device> {
+        match self {
+            Self::Device(d) | Self::Example(d) => Some(d),
+            _ => None,
+        }
+    }
+
     fn charger(&self) -> bool {
         matches!(self, Self::Power(Change::Plugged(_) | Change::Unplugged(_)))
     }
@@ -107,21 +117,8 @@ impl Status {
                 };
                 look(tr("Power mode"), tr(name), &icons::GAUGE, tint)
             }
-            Self::Device(d) => {
-                let icon = match d.kind {
-                    Kind::Headphones => &icons::HEADPHONES,
-                    Kind::Earbuds => &icons::EARBUDS,
-                    Kind::Speaker => &icons::SPEAKER,
-                    Kind::Keyboard => &icons::KEYBOARD,
-                    Kind::Mouse => &icons::MOUSE,
-                    Kind::Gamepad => &icons::GAMEPAD,
-                    Kind::Phone => &icons::PHONE,
-                    Kind::Watch => &icons::WATCH,
-                    Kind::Other => &icons::BLUETOOTH,
-                };
-                let (note, tint) = if d.on { (tr("Connected"), BLUE) } else { (tr("Disconnected"), GREY) };
-                Look { level: d.battery.filter(|_| d.on), ..look(&d.name, note, icon, tint) }
-            }
+            // Has a card of its own.
+            Self::Device(d) | Self::Example(d) => look(&d.name, "", &icons::BLUETOOTH, BLUE),
             Self::App(a) => {
                 let slim = a.title.chars().count() + a.text.chars().count() <= SHORT;
                 let tint = a.tint.map_or(crate::theme::ink(), super::plugin::light);
@@ -147,28 +144,17 @@ pub struct StatusView {
     cell: CompositionRoundedRectangleGeometry,
     fill: CompositionColorBrush,
     bubble: Layer,
+    /// What a device has instead of all this, and those that wait their turn.
+    device: Option<Card>,
+    next: Vec<Status>,
+    content: ContainerVisual,
     open: bool,
 }
 
 impl StatusView {
     pub fn new(ui: &Ui, main: &Shape, data: Status) -> Result<Self> {
         let c = &ui.c;
-        let ring = c.CreateShapeVisual()?;
-        ring.SetSize(ui.v2((SIGN, SIGN)))?;
-        ring.SetCenterPoint(ui.v3((SIGN / 2.0, SIGN / 2.0)))?;
-        // Starts at the top instead of the right.
-        ring.SetRotationAngleInDegrees(-90.0)?;
-        ring.SetOpacity(0.0)?;
-        let circle = c.CreateEllipseGeometry()?;
-        circle.SetCenter(ui.v2((SIGN / 2.0, SIGN / 2.0)))?;
-        circle.SetRadius(ui.v2((SIGN / 2.0 - 1.5, SIGN / 2.0 - 1.5)))?;
-        let pen = c.CreateColorBrush()?;
-        let line = c.CreateSpriteShapeWithGeometry(&circle)?;
-        line.SetStrokeBrush(&pen)?;
-        line.SetStrokeThickness(2.4 * ui.scale)?;
-        line.SetStrokeStartCap(CompositionStrokeCap::Round)?;
-        line.SetStrokeEndCap(CompositionStrokeCap::Round)?;
-        ring.Shapes()?.Append(&line)?;
+        let (ring, circle, pen) = ring(ui, SIGN, 2.6)?;
 
         let charge = c.CreateShapeVisual()?;
         charge.SetSize(ui.v2(CELL))?;
@@ -180,7 +166,7 @@ impl StatusView {
         body.SetFillBrush(&fill)?;
         charge.Shapes()?.Append(&body)?;
 
-        let me = Self {
+        let mut me = Self {
             data,
             more: String::new(),
             since: Instant::now(),
@@ -188,6 +174,9 @@ impl StatusView {
             sign: ui.layer((SIGN, SIGN), |_| Ok(()))?,
             bubble: ui.layer((PILL, PILL), |_| Ok(()))?,
             ring, circle, pen, charge, cell, fill,
+            device: None,
+            next: vec![],
+            content: main.content.clone(),
             open: false,
         };
         let put = main.content.Children()?;
@@ -195,8 +184,44 @@ impl StatusView {
         put.InsertAtTop(&me.ring)?;
         put.InsertAtTop(&me.sign.visual)?;
         put.InsertAtTop(&me.charge)?;
+        me.seat(ui)?;
         me.draw(ui)?;
         Ok(me)
+    }
+
+    /// Gives a device its card, and takes the old one away.
+    fn seat(&mut self, ui: &Ui) -> Result<()> {
+        if let Some(old) = self.device.take() {
+            old.remove(&self.content)?;
+        }
+        if let Some(device) = self.data.device() {
+            let example = matches!(self.data, Status::Example(_));
+            self.device = Some(Card::new(ui, &self.content, device.clone(), example)?);
+        }
+        Ok(())
+    }
+
+    /// The next picture of a device.
+    pub fn frame(&mut self, ui: &Ui, frame: super::device::Frame) -> Result<()> {
+        self.device.as_mut().map_or(Ok(()), |d| d.frame(ui, frame))
+    }
+
+    /// How long it stays open, if not as long as most.
+    pub fn stays(&self) -> Option<Duration> {
+        self.device.as_ref().map(Card::stays)
+    }
+
+    /// A device that came while another one was shown.
+    pub fn next(&mut self) -> Option<Status> {
+        if self.next.is_empty() { None } else { Some(self.next.remove(0)) }
+    }
+
+    /// Lets go of what only a card that is open needs.
+    pub fn rest(&mut self) -> Result<()> {
+        match self.device.take_if(|_| !self.open) {
+            Some(old) => old.remove(&self.content),
+            None => Ok(()),
+        }
     }
 
     /// Shows something new. True when it needs an alert of its own, false when
@@ -224,6 +249,29 @@ impl StatusView {
             return Ok(true);
         }
         self.more.clear();
+        if let Status::Device(d) = &data {
+            // Its levels came, for the card or for one that waits.
+            if d.on && d.battery.any() {
+                if let Some(Status::Device(waits)) = self.next.iter_mut().find(|n| n.device().is_some_and(|n| n.name == d.name && n.on)) {
+                    waits.battery = d.battery;
+                    return Ok(false);
+                }
+                let shown = matches!(&self.data, Status::Device(a) if a.name == d.name && a.on);
+                if let Some(card) = self.device.as_mut().filter(|_| shown && self.open) {
+                    card.levels(ui, d.battery)?;
+                    self.data = data;
+                    return Ok(true);
+                }
+                // The card is gone already.
+                return Ok(false);
+            }
+            let other = matches!(&self.data, Status::Device(a) if a.name != d.name);
+            if self.open && other {
+                self.next.retain(|n| n.device().is_none_or(|n| n.name != d.name));
+                self.next.push(data);
+                return Ok(false);
+            }
+        }
         if let (Status::App(a), Status::App(b)) = (&self.data, &data) {
             // A key held down moves the bar, and does not start over.
             if self.open && (&a.from, &a.about) == (&b.from, &b.about) && self.data.look().slim == data.look().slim {
@@ -232,26 +280,17 @@ impl StatusView {
                 return Ok(true);
             }
         }
-        let late = match (&self.data, &data) {
-            (Status::Device(a), Status::Device(b)) => a.name == b.name && a.on == b.on && b.battery.is_some(),
-            _ => false,
-        };
-        if late && !self.open {
-            // The battery level came after the card was gone.
-            return Ok(false);
-        }
         self.data = data;
+        self.seat(ui)?;
         self.draw(ui)?;
-        if late {
-            self.place(ui)?;
-            self.charge_up(ui, 0)?;
-        } else {
-            self.open = false;
-        }
-        Ok(!late)
+        self.open = false;
+        Ok(true)
     }
 
     fn draw(&self, ui: &Ui) -> Result<()> {
+        if let Some(card) = &self.device {
+            return card.write(ui);
+        }
         let look = self.data.look();
         let (w, h) = self.size(Form::Expanded);
         let ink = if look.tint == GREY { 0.75 } else { 1.0 };
@@ -366,10 +405,8 @@ impl StatusView {
         self.pen.SetColor(color(look.tint, 1.0))?;
         self.sign.show(ui, !look.slim)?;
         self.charge_up(ui, 240)?;
-        // A device that left opens its ring instead.
-        let gone = matches!(&self.data, Status::Device(d) if !d.on);
         self.ring.SetOpacity(if look.slim { 0.0 } else { 1.0 })?;
-        let (from, to) = if gone { (1.0, 0.0) } else { (0.0, 1.0) };
+        let (from, to) = (0.0, 1.0);
         if !ui.motion {
             self.circle.StopAnimation(&HSTRING::from("TrimEnd"))?;
             return self.circle.SetTrimEnd(to);
@@ -386,7 +423,7 @@ impl StatusView {
 }
 
 /// Quick start and a long, soft end.
-fn soft(ui: &Ui) -> Result<CubicBezierEasingFunction> {
+pub(super) fn soft(ui: &Ui) -> Result<CubicBezierEasingFunction> {
     ui.c.CreateCubicBezierEasingFunction(Vector2 { x: 0.22, y: 1.0 }, Vector2 { x: 0.36, y: 1.0 })
 }
 
@@ -396,6 +433,9 @@ impl Activity for StatusView {
     }
 
     fn size(&self, _: Form) -> (f32, f32) {
+        if let Some(card) = &self.device {
+            return (card.wide(), super::device::TALL);
+        }
         match self.data.look().slim {
             true if self.more.is_empty() => SLIM,
             true => (SLIM_MORE, SLIM.1),
@@ -405,6 +445,21 @@ impl Activity for StatusView {
 
     fn arrange(&mut self, ui: &Ui, form: Form) -> Result<()> {
         let open = form == Form::Expanded;
+        if self.data.device().is_some() {
+            if let Some(card) = &mut self.device {
+                match (open, self.open) {
+                    (true, false) => card.play(ui)?,
+                    (false, true) => card.close(ui)?,
+                    _ => {}
+                }
+            }
+            self.open = open;
+            for hidden in [&self.ring.cast::<Visual>()?, &self.charge.cast()?] {
+                hidden.SetOpacity(0.0)?;
+            }
+            self.sign.show(ui, false)?;
+            return self.card.show(ui, false);
+        }
         if open && !self.open {
             self.place(ui)?;
             self.play(ui)?;
@@ -430,7 +485,7 @@ impl Activity for StatusView {
     fn open(&self) {
         crate::launch::settings(match &self.data {
             Status::Power(_) => Place::Power,
-            Status::Device(_) => Place::Bluetooth,
+            Status::Device(_) | Status::Example(_) => Place::Bluetooth,
             Status::App(a) => {
                 if let Some(action) = &a.action {
                     plugins::click(&a.from, action);

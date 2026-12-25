@@ -1,9 +1,9 @@
-//! The settings window on Linux: an ordinary window that the desktop manages
-//! and gives its title bar.
+//! The settings window on Linux: glass without a title bar, which the desktop
+//! manages like any other window.
 
 use crate::i18n::tr;
 use crate::ui::Ui;
-use crate::window::{connection, failed, X};
+use crate::window::{connection, failed, RECT, X};
 use std::cell::Cell;
 use std::sync::Arc;
 use windows::core::Result;
@@ -26,7 +26,7 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub fn open(ui: &Ui, _: Proc, size: (f32, f32), content: &ContainerVisual) -> Result<Self> {
+    pub fn open(ui: &Ui, _: Proc, size: (f32, f32), _: f32, content: &ContainerVisual) -> Result<Self> {
         let x = connection()?;
         let px = |v: f32| (v * ui.scale).round();
         let (w, h) = (px(size.0), px(size.1));
@@ -45,6 +45,11 @@ impl Frame {
         let me = Self { x, window, gc, size: (w as u16, h as u16), root, mods: Cell::default() };
         me.front();
         Ok(me)
+    }
+
+    /// The desktop cannot say what is behind it without the window itself in it.
+    pub fn area(&self) -> Option<RECT> {
+        None
     }
 
     pub fn front(&self) {
@@ -66,8 +71,7 @@ impl Frame {
 
     /// Sends rows `from..to` of a picture of the window, as BGRA.
     pub fn present(&self, pixels: &[u8], width: u16, from: u16, to: u16) -> Result<()> {
-        let depth = self.x.conn.setup().roots.iter().find(|s| s.root == self.x.root).map_or(24, |s| s.root_depth);
-        self.x.present((self.window, self.gc, depth), pixels, width, from, to)
+        self.x.present((self.window, self.gc, 32), pixels, width, from, to)
     }
 }
 

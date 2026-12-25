@@ -2,6 +2,8 @@
 
 use crate::i18n::Lang;
 use crate::pets::Animal;
+use crate::sources::bluetooth::Device;
+use skylight_model::{Buds, Thing, Tone};
 use crate::theme::{hex, unhex, Back, Corner, Kit, Spot, Theme, LENT};
 use notify::{event::{ModifyKind, RenameMode}, EventKind, RecursiveMode, Watcher};
 use std::{
@@ -125,6 +127,8 @@ pub struct Config {
     pub notch_split: bool,
     /// Split, names and titles on the bar in place of the small pill's signs.
     pub split_long: bool,
+    /// How black the glass of the settings window is, in percent.
+    pub settings_black: u32,
     /// Stay visible over fullscreen apps.
     pub fullscreen: bool,
     pub hide: Hide,
@@ -197,6 +201,9 @@ pub struct Config {
     /// An emoji, or the path of a picture, shown on the bar. Empty for none.
     pub bar_icon: String,
     /// AI usage and work in progress on the closed island.
+    /// Look for new versions of plugins, and install them without a click.
+    pub plugin_news: bool,
+    pub plugin_auto: bool,
     pub bar_ai: bool,
     pub bar_date: bool,
     pub bar_clock: bool,
@@ -215,6 +222,8 @@ pub struct Config {
     pub favourite: Option<String>,
     /// Apps whose notifications may appear.
     pub notify: Vec<String>,
+    /// How the user wants devices to look, by their names.
+    pub looks: Vec<(String, (Thing, Tone))>,
     /// The ID of the user's own app at the voice chat service, or empty for
     /// the one built in.
     pub discord_app: String,
@@ -246,12 +255,12 @@ fn take_over(old: &Path, new: &Path) -> std::io::Result<()> {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { theme: Theme::default(), active_custom: None, notch: false, notch_split: false, split_long: false, fullscreen: false,
+        Self { theme: Theme::default(), active_custom: None, notch: false, notch_split: false, split_long: false, settings_black: 100, fullscreen: false,
             // A Mac keeps the island below the camera or the menu bar, where an
             // app window is nearly always under it.
             hide: if cfg!(target_os = "macos") { Hide::Off } else { Hide::Apps }, edge: true, alerts: true, motion: Motion::Windows, stretchy: true, single: true, power: true, devices: true, low: 20, memory: Memory::Open, pet: None, visits: true, visit_minutes: 45, visit_done: false, visit_notice: false,
-            hide_when_idle: false, wide: true, lyrics: true, lyrics_beside: false, replies: true, private: false, updates: true, calls: true, numbers: true, offered: false, hooked: true, logged: true, agent: true, commands: false, usage: true, startup: true, focus: 25, rest: 5, quiet_break: false, focus_card: true, todo_card: false, bar_icon: String::new(), bar_ai: true, bar_date: false, bar_clock: false, bar_battery: false, bar_tasks: false, shortcuts: true,
-            keys: ["Ctrl+Alt+I", "Ctrl+Alt+M", "Ctrl+Alt+P"].map(Into::into), lang: Lang::System, font: None, favourite: None, notify: vec![], discord_app: String::new() }
+            hide_when_idle: false, wide: true, lyrics: true, lyrics_beside: false, replies: true, private: false, updates: true, calls: true, numbers: true, offered: false, hooked: true, logged: true, agent: true, commands: false, usage: true, startup: true, focus: 25, rest: 5, quiet_break: false, focus_card: true, todo_card: false, plugin_news: true, plugin_auto: false, bar_icon: String::new(), bar_ai: true, bar_date: false, bar_clock: false, bar_battery: false, bar_tasks: false, shortcuts: true,
+            keys: ["Ctrl+Alt+I", "Ctrl+Alt+M", "Ctrl+Alt+P"].map(Into::into), lang: Lang::System, font: None, favourite: None, notify: vec![], looks: vec![], discord_app: String::new() }
     }
 }
 
@@ -297,6 +306,11 @@ fn slot(key: &str) -> Option<(usize, &str)> {
 }
 
 impl Config {
+    /// How a device looks: as the user chose, or as its kind does.
+    pub fn look_of(&self, device: &Device) -> (Thing, Tone) {
+        self.looks.iter().find(|l| l.0 == device.name).map_or_else(|| device.look(), |l| l.1)
+    }
+
     pub fn path() -> PathBuf {
         #[cfg(windows)]
         let base = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default());
@@ -503,6 +517,7 @@ impl Config {
                 "notch" => c.notch = on,
                 "notch_split" => c.notch_split = on,
                 "split_long" => c.split_long = on,
+                "settings_black" => c.settings_black = number(100).min(100),
                 "show_in_fullscreen" => c.fullscreen = on,
                 "stretchy" => c.stretchy = on,
                 "swipe_moves_one" => c.single = on,
@@ -558,6 +573,8 @@ impl Config {
                 "pause_music_on_break" => c.quiet_break = on,
                 "focus_on_island" => c.focus_card = on,
                 "todo_on_island" => c.todo_card = on,
+                "plugin_updates" => c.plugin_news = on,
+                "plugins_update_themselves" => c.plugin_auto = on,
                 "bar_icon" => c.bar_icon = value.into(),
                 "bar_ai" => c.bar_ai = on,
                 "bar_date" => c.bar_date = on,
@@ -571,6 +588,7 @@ impl Config {
                 "language" => c.lang = Lang::from_code(value),
                 "font" => c.font = (!value.is_empty()).then(|| value.into()),
                 "favourite" => c.favourite = (!value.is_empty()).then(|| value.into()),
+                "device_looks" => c.looks = value.split('|').filter_map(look).collect(),
                 "notify" => {
                     c.notify = value.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
                 }
@@ -639,6 +657,8 @@ impl Config {
              # On a Mac with a camera notch: a part of the bar on each side of it.\n\
              notch_split = {}\n\
              split_long = {}\n\
+             # The glass of the settings window, from 0 for clear to 100 for black.\n\
+             settings_black = {}\n\
              show_in_fullscreen = {}\n\
              # Hide by itself: off, apps (while an app window is in the way) or always.\n\
              auto_hide = {}\n\
@@ -676,7 +696,7 @@ impl Config {
             t.kept.map_or(String::new(), |(corner, size)| format!("{} {size}", corner_name(corner))),
             pictures,
             yes(t.lent),
-            yes(self.notch), yes(self.notch_split), yes(self.split_long), yes(self.fullscreen),
+            yes(self.notch), yes(self.notch_split), yes(self.split_long), self.settings_black, yes(self.fullscreen),
             match self.hide {
                 Hide::Off => "off",
                 Hide::Apps => "apps",
@@ -734,6 +754,9 @@ impl Config {
              focus_on_island = {}\n\
              # The to-do card on the island. Its tasks are in todo.txt, beside this file.\n\
              todo_on_island = {}\n\
+             # Once a day, look for new versions of plugins that were installed from the list.\n\
+             plugin_updates = {}\n\
+             plugins_update_themselves = {}\n\
              # On the wide bar, left of the music. The icon is an emoji or the path of a picture.\n\
              bar_icon = {}\n\
              bar_ai = {}\n\
@@ -754,6 +777,7 @@ impl Config {
              favourite = {}\n\
              # App names whose notifications may appear, separated by commas.\n\
              notify = {}\n\
+             device_looks = {}\n\
              # ID of your own Discord app, or empty for the built-in one.\n\
              discord_app = {}\n\
              # Look for a newer version once a day. It is only installed after a click.\n\
@@ -772,12 +796,13 @@ impl Config {
             yes(self.agent),
             yes(self.commands),
             yes(self.usage),
-            yes(self.numbers), yes(self.calls), yes(self.offered), self.focus, self.rest, yes(self.quiet_break), yes(self.focus_card), yes(self.todo_card), self.bar_icon, yes(self.bar_ai), yes(self.bar_date), yes(self.bar_clock), yes(self.bar_battery), yes(self.bar_tasks), yes(self.shortcuts),
+            yes(self.numbers), yes(self.calls), yes(self.offered), self.focus, self.rest, yes(self.quiet_break), yes(self.focus_card), yes(self.todo_card), yes(self.plugin_news), yes(self.plugin_auto), self.bar_icon, yes(self.bar_ai), yes(self.bar_date), yes(self.bar_clock), yes(self.bar_battery), yes(self.bar_tasks), yes(self.shortcuts),
             self.keys[0], self.keys[1], self.keys[2],
             self.lang.code(),
             self.font.as_deref().unwrap_or(""),
             self.favourite.as_deref().unwrap_or(""),
             self.notify.join(", "),
+            self.looks.iter().map(look_text).collect::<Vec<_>>().join(" | "),
             self.discord_app,
             yes(self.updates),
             self.active_custom.as_deref().unwrap_or(""),
@@ -1173,13 +1198,33 @@ fn values(text: &str) -> std::collections::HashMap<&str, &str> {
     }).collect()
 }
 
+/// Shape, colour and name of a device, such as `stem white My earbuds`.
+fn look(text: &str) -> Option<(String, (Thing, Tone))> {
+    let mut words = text.trim().splitn(3, ' ');
+    let shape = words.next()?;
+    let thing = SHAPES.iter().find(|s| s.0 == shape)?.1;
+    let tone = words.next()?;
+    let tone = Tone::ALL.into_iter().find(|t| format!("{t:?}").eq_ignore_ascii_case(tone))?;
+    Some((words.next().filter(|n| !n.is_empty())?.into(), (thing, tone)))
+}
+
+const SHAPES: [(&str, Thing); 5] = [
+    ("stem", Thing::Buds(Buds::Stem)), ("round", Thing::Buds(Buds::Round)), ("sport", Thing::Buds(Buds::Hook)),
+    ("headphones", Thing::Headphones), ("headset", Thing::Headset),
+];
+
+fn look_text((name, (thing, tone)): &(String, (Thing, Tone))) -> String {
+    let shape = SHAPES.iter().find(|s| s.1 == *thing).map_or("round", |s| s.0);
+    format!("{shape} {} {}", format!("{tone:?}").to_lowercase(), name.replace(['|', '\n', '\r'], " ").trim())
+}
+
 fn valid_value(key: &str, value: &str) -> bool {
     const BOOLS: &[&str] = &[
         "theme_snow", "theme_tree", "notch", "notch_split", "split_long", "show_in_fullscreen", "stretchy", "swipe_moves_one",
         "top_edge", "alerts_while_hidden", "power_alerts", "bluetooth_alerts", "hide_when_idle", "wide", "lyrics", "lyrics_beside",
         "replies", "private", "connect_ai_tool", "logged_ai_tool", "third_ai_tool", "third_ai_tool_commands", "usage",
         "start_with_windows", "usage_percent", "calls", "voice_chat_offered", "pause_music_on_break", "focus_on_island",
-        "todo_on_island", "bar_ai", "bar_date", "bar_clock", "bar_battery", "bar_tasks", "shortcuts", "look_for_updates", "pet_visits", "pet_after_ai", "pet_after_notifications",
+        "todo_on_island", "plugin_updates", "plugins_update_themselves", "bar_ai", "bar_date", "bar_clock", "bar_battery", "bar_tasks", "shortcuts", "look_for_updates", "pet_visits", "pet_after_ai", "pet_after_notifications",
     ];
     if BOOLS.contains(&key) { return matches!(value, "yes" | "true" | "on" | "1" | "no" | "false" | "off" | "0"); }
     match key {
@@ -1191,7 +1236,7 @@ fn valid_value(key: &str, value: &str) -> bool {
         "theme_kit" => value.is_empty() || Kit::ALL.into_iter().any(|kit| kit_name(kit) == value),
         "auto_hide" => matches!(value, "off" | "apps" | "always"),
         "animations" => matches!(value, "windows" | "on" | "off"),
-        "low_battery" | "pet_minutes" | "focus_minutes" | "break_minutes" => value.parse::<u32>().is_ok(),
+        "low_battery" | "settings_black" | "pet_minutes" | "focus_minutes" | "break_minutes" => value.parse::<u32>().is_ok(),
         "memory" => matches!(value, "off" | "open" | "bar"),
         "pet" => matches!(value, "no" | "off") || Animal::named(value).is_some(),
         "language" => matches!(value, "system" | "english" | "chinese"),
@@ -1256,6 +1301,7 @@ mod tests {
             notch: true,
             notch_split: true,
             split_long: true,
+            settings_black: 80,
             fullscreen: true,
             stretchy: false,
             single: false,
@@ -1293,6 +1339,8 @@ mod tests {
             quiet_break: true,
             focus_card: false,
             todo_card: true,
+            plugin_news: false,
+            plugin_auto: true,
             bar_icon: "\u{1f338}".into(),
             bar_ai: false,
             bar_date: true,
@@ -1305,6 +1353,7 @@ mod tests {
             font: Some("Some Font".into()),
             favourite: Some("Player.exe".into()),
             notify: vec!["Mail".into(), "Team Chat".into()],
+            looks: vec![("My buds, left = right".into(), (Thing::Buds(Buds::Hook), Tone::Pink)), ("耳机 Q45".into(), (Thing::Headphones, Tone::Silver))],
             discord_app: "123456789012345678".into(),
         };
         assert_eq!(Config::parse(&c.text()), c);

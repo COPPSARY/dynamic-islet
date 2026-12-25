@@ -63,6 +63,18 @@ impl Gpu {
         scale: f32,
         draw: impl FnOnce(&ID2D1DeviceContext) -> Result<()>,
     ) -> Result<CompositionDrawingSurface> {
+        self.part((0.0, 0.0), size, scale, draw)
+    }
+
+    /// Only the part of a drawing that starts at `from`, so that it takes no more
+    /// memory than what is in it.
+    pub fn part(
+        &self,
+        from: (f32, f32),
+        size: (f32, f32),
+        scale: f32,
+        draw: impl FnOnce(&ID2D1DeviceContext) -> Result<()>,
+    ) -> Result<CompositionDrawingSurface> {
         self.drew.set(true);
         let surface = self.device.CreateDrawingSurface(
             Size {
@@ -78,8 +90,8 @@ impl Gpu {
             let dc: ID2D1DeviceContext = interop.BeginDraw(None, &mut origin)?;
             dc.SetDpi(96.0 * scale, 96.0 * scale);
             dc.SetTransform(&Matrix3x2::translation(
-                origin.x as f32 / scale,
-                origin.y as f32 / scale,
+                origin.x as f32 / scale - from.0,
+                origin.y as f32 / scale - from.1,
             ));
             dc.Clear(Some(&D2D1_COLOR_F::default()));
             // Surfaces are transparent, where subpixel text would fringe.
