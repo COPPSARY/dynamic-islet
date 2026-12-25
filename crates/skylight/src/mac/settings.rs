@@ -36,6 +36,11 @@ impl Frame {
         host::focus(self.window);
     }
 
+    /// Changes the title bar after a language switch.
+    pub fn set_title(&self, title: &str) {
+        host::set_title(self.window, title);
+    }
+
     /// Whether Control, Option, Shift and Command are held.
     pub fn held(&self) -> [bool; 4] {
         [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN].map(|k| unsafe { GetKeyState(k.0 as i32) } < 0)

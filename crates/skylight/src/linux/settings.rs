@@ -53,6 +53,12 @@ impl Frame {
         crate::launch::show(self.window);
     }
 
+    /// Changes the title bar after a language switch.
+    pub fn set_title(&self, title: &str) {
+        let _ = self.x.rename(self.window, title);
+        let _ = self.x.conn.flush();
+    }
+
     /// Whether Ctrl, Alt, Shift and Win are held.
     pub fn held(&self) -> [bool; 4] {
         self.mods.get()

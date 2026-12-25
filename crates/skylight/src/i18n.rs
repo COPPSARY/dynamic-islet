@@ -135,13 +135,25 @@ fn locale_is_chinese(locale: &str) -> bool {
         || l.starts_with("zh_cn") || l.starts_with("zh_sg")
 }
 
+/// The first of the display languages. The user's locale follows the region
+/// the formats are set to, which may be another.
 #[cfg(windows)]
 fn system_locale() -> Option<String> {
-    let mut buf = [0u16; 85];
-    let n = unsafe { windows::Win32::Globalization::GetUserDefaultLocaleName(&mut buf) };
-    (n > 1).then(|| String::from_utf16_lossy(&buf[..n as usize - 1]))
+    use windows::core::PWSTR;
+    use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    let (mut count, mut size) = (0, 0);
+    // With nowhere to write, it only says how long the list is.
+    unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut size) }.ok()?;
+    let mut list = vec![0u16; size as usize];
+    let room = Some(PWSTR(list.as_mut_ptr()));
+    unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, room, &mut size) }.ok()?;
+    // Names one after another, each ended by a zero.
+    let first = list.split(|&c| c == 0).next()?;
+    (!first.is_empty()).then(|| String::from_utf16_lossy(first))
 }
 
+/// The first of the preferred languages. The current locale follows the region,
+/// so a Mac in Chinese set to another country would not count.
 #[cfg(target_os = "macos")]
 fn system_locale() -> Option<String> {
     use objc2::rc::Retained;
@@ -149,9 +161,9 @@ fn system_locale() -> Option<String> {
     use objc2::{class, msg_send};
     use objc2_foundation::NSString;
     unsafe {
-        let locale: Retained<AnyObject> = msg_send![class!(NSLocale), currentLocale];
-        let id: Retained<NSString> = msg_send![&*locale, localeIdentifier];
-        Some(id.to_string())
+        let all: Retained<AnyObject> = msg_send![class!(NSLocale), preferredLanguages];
+        let first: Option<Retained<NSString>> = msg_send![&*all, firstObject];
+        first.map(|l| l.to_string())
     }
 }
 
@@ -389,6 +401,7 @@ const ZH: &[(&str, &str)] = &[
     ("Picture", "图片"),
     ("Pictures", "图片"),
     ("Play or pause", "播放或暂停"),
+    ("Please unpack the whole zip first, then open Install in the unpacked folder.", "请先解压整个 zip 文件，再打开解压出的文件夹中的 Install。"),
     ("Plum", "绛紫"),
     ("Power mode", "电源模式"),
     ("Press the keys…", "请按下组合键…"),
@@ -551,6 +564,7 @@ const ZH: &[(&str, &str)] = &[
     ("{} always works", "快捷键 {} 始终可用"),
     ("{} did not accept that", "{} 未接受该请求"),
     ("{} h", "{} 小时"),
+    ("{} in use elsewhere", "{} 已被其他应用占用"),
     ("{} min", "{} 分钟"),
     ("{} more", "还有 {} 人"),
     ("{} sent a message", "{} 发来一条消息"),
@@ -577,7 +591,7 @@ mod tests {
 
     #[test]
     fn locales_pick_simplified_chinese_only() {
-        for zh in ["zh-CN", "zh-Hans", "zh-Hans-CN", "zh_CN.UTF-8", "zh_SG"] {
+        for zh in ["zh-CN", "zh-Hans", "zh-Hans-CN", "zh-Hans-KH", "zh_CN.UTF-8", "zh_SG"] {
             assert!(locale_is_chinese(zh), "{zh}");
         }
         for other in ["en-US", "zh-TW", "zh-HK", "zh-Hant", "ja-JP", ""] {

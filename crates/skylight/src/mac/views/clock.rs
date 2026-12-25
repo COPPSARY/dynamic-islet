@@ -11,10 +11,15 @@ fn zh_locale() -> Retained<AnyObject> {
 
 fn zh_time(date: &AnyObject) -> String {
     unsafe {
+        // How this Mac writes a short time says whether it counts to 12 or 24.
+        let own: Retained<AnyObject> = msg_send![class!(NSDateFormatter), new];
+        let _: () = msg_send![&*own, setTimeStyle: 1usize];
+        let pattern: Retained<NSString> = msg_send![&*own, dateFormat];
+        let shape = if pattern.to_string().contains(['H', 'k']) { "HH:mm" } else { "ah:mm" };
         let format: Retained<AnyObject> = msg_send![class!(NSDateFormatter), new];
         let zh = zh_locale();
         let _: () = msg_send![&*format, setLocale: &*zh];
-        let _: () = msg_send![&*format, setDateFormat: &*NSString::from_str("HH:mm")];
+        let _: () = msg_send![&*format, setDateFormat: &*NSString::from_str(shape)];
         let time: Retained<NSString> = msg_send![&*format, stringFromDate: date];
         time.to_string()
     }

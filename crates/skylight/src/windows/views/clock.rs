@@ -5,6 +5,14 @@ fn weekday_zh(day_of_week: u16) -> &'static str {
         .get(day_of_week as usize).copied().unwrap_or("")
 }
 
+/// Whether the user counts the hours to 12.
+fn twelve_hours() -> bool {
+    use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_ITIME};
+    let mut value = [0u16; 2];
+    let len = unsafe { GetLocaleInfoEx(windows::core::PCWSTR::null(), LOCALE_ITIME, Some(&mut value)) };
+    len > 0 && value[0] == u16::from(b'0')
+}
+
 /// Unix seconds as local date and time.
 fn local(at: i64) -> Option<SYSTEMTIME> {
     use windows::Win32::System::Time::*;
@@ -44,8 +52,14 @@ pub(super) fn moment(at: i64, now: i64) -> String {
     let mut text = [0u16; 40];
     let zh = crate::i18n::chinese();
     let locale = if zh { windows::core::w!("zh-CN") } else { windows::core::PCWSTR::null() };
+    // Chinese words would bring their own hour style, so the user's is spelled out.
+    let shape = match zh {
+        false => windows::core::PCWSTR::null(),
+        true if twelve_hours() => windows::core::w!("tth:mm"),
+        true => windows::core::w!("HH:mm"),
+    };
     unsafe {
-        let len = GetTimeFormatEx(locale, TIME_NOSECONDS, Some(&local), None, Some(&mut text));
+        let len = GetTimeFormatEx(locale, TIME_NOSECONDS, Some(&local), shape, Some(&mut text));
         let time = String::from_utf16_lossy(&text[..(len.max(1) - 1) as usize]);
         if at - now < 20 * 3600 {
             return time;

@@ -895,7 +895,6 @@ impl App {
             if let Some(notice) = &mut self.views.notice {
                 notice.refresh_text(&self.ui)?;
             }
-            #[cfg(windows)]
             if let Some(settings) = &self.settings {
                 settings.frame.set_title(tr("Skylight settings"));
             }
