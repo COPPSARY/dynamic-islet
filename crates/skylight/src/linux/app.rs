@@ -576,6 +576,11 @@ impl Loop {
             }
             Event::ButtonPress(e) if e.event == window && e.detail == 1 => with(|a| {
                 let s = a.ui.scale;
+                // Free places at the top move the window.
+                if a.settings.as_ref().is_some_and(|w| w.grips(f32::from(e.event_x) / s, f32::from(e.event_y) / s)) {
+                    a.windows.x.drag(window, (e.root_x, e.root_y));
+                    return Ok(());
+                }
                 a.adjust(|settings, ui| settings.down(ui, f32::from(e.event_x) / s, f32::from(e.event_y) / s))
             }),
             Event::ButtonPress(e) if e.event == window && matches!(e.detail, 4 | 5) => {

@@ -268,6 +268,11 @@ unsafe extern "system" fn adjust_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
             let (x, y) = spot(a);
             a.adjust(|s, ui| s.moved(ui, x, y))
         }),
+        #[cfg(target_os = "macos")]
+        WM_LBUTTONDOWN if with(|a| { let (x, y) = spot(a); a.settings.as_ref().is_some_and(|s| s.grips(x, y)) }) == Some(true) => {
+            skylight_mac::host::drag(h);
+            None
+        }
         WM_LBUTTONDOWN => {
             unsafe { SetCapture(h) };
             with(|a| {
@@ -291,6 +296,7 @@ unsafe extern "system" fn adjust_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
         WM_CHAR => with(|a| a.adjust(|s, _| Ok(s.typed(w.0 as u16)))),
         WM_CLOSE => with(App::close_settings),
         // Free places at the top move the window.
+        #[cfg(windows)]
         WM_NCHITTEST => {
             let mut at = POINT { x: l.0 as i16 as i32, y: (l.0 >> 16) as i16 as i32 };
             let _ = unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut at) };
@@ -300,6 +306,7 @@ unsafe extern "system" fn adjust_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
             });
             return LRESULT(if free == Some(true) { HTCAPTION } else { HTCLIENT } as isize);
         }
+        #[cfg(windows)]
         WM_MOVE | WM_SIZE => {
             unsafe { crate::settings::follow(h) };
             with(|a| { a.watch_settings(); Ok(()) })

@@ -39,7 +39,8 @@ pub enum Role {
     Visual,
     /// Invisible, and takes the pointer and the keyboard.
     Input,
-    /// An ordinary window with a title bar, of this size.
+    /// An ordinary window of this size. Its title bar is clear and empty, and
+    /// all of it belongs to the content.
     Titled(&'static str, f64, f64),
 }
 
@@ -461,7 +462,7 @@ pub fn create(role: Role, proc: WNDPROC) -> HWND {
     };
     let frame = CGRect { origin: CGPoint::default(), size };
     // Titled, closable and small, or a borderless panel that does not activate.
-    let style: usize = if titled { 1 | 2 | 4 } else { 1 << 7 };
+    let style: usize = if titled { 1 | 2 | 4 | 1 << 15 } else { 1 << 7 };
     let (window, view): (Object, Object) = unsafe {
         let class = if titled { class!(NSWindow) } else { panel_class() };
         let window: Allocated<AnyObject> = msg_send![class, alloc];
@@ -483,6 +484,17 @@ pub fn create(role: Role, proc: WNDPROC) -> HWND {
                 let _: () = msg_send![&*window, setTitle: &*NSString::from_str(title)];
                 let dark: Option<Object> = msg_send![class!(NSAppearance), appearanceNamed: NSAppearanceNameDarkAqua];
                 let _: () = msg_send![&*window, setAppearance: dark.as_deref()];
+                let _: () = msg_send![&*window, setTitlebarAppearsTransparent: Bool::YES];
+                let _: () = msg_send![&*window, setTitleVisibility: 1isize];
+                let _: () = msg_send![&*window, setOpaque: Bool::NO];
+                let _: () = msg_send![&*window, setBackgroundColor: &*clear_color()];
+                // The settings have a button of their own for this.
+                for which in 0..3usize {
+                    let button: Option<Object> = msg_send![&*window, standardWindowButton: which];
+                    if let Some(button) = button {
+                        let _: () = msg_send![&*button, setHidden: Bool::YES];
+                    }
+                }
             }
             Role::Visual | Role::Input => {
                 let _: () = msg_send![&*window, setOpaque: Bool::NO];
@@ -606,6 +618,19 @@ pub fn set_frame(window: HWND, to: RECT) {
         let _: () = msg_send![&*window, setFrame: frame, display: Bool::NO];
     }
     wake();
+}
+
+/// Moves a window along with the pointer until the button is let go. Only while
+/// it is being pressed.
+pub fn drag(window: HWND) {
+    let Some(window) = window_of(id_of(window)) else { return };
+    unsafe {
+        let app: Object = msg_send![class!(NSApplication), sharedApplication];
+        let event: Option<Object> = msg_send![&*app, currentEvent];
+        if let Some(event) = event {
+            let _: () = msg_send![&*window, performWindowDragWithEvent: &*event];
+        }
+    }
 }
 
 /// Changes what a titled window is called.

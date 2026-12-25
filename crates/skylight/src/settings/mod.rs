@@ -392,7 +392,7 @@ impl Settings {
         let text = drawn(&sheet, SIZE)?;
         let over = plain(&sheet)?;
         let below = plain(&root)?;
-        let thumbs = [Thumb::new(ui, &below)?, Thumb::new(ui, &below)?];
+        let thumbs = [Thumb::new(ui, &below, true)?, Thumb::new(ui, &below, false)?];
         let (head, ask) = (drawn(&root, SIZE)?, drawn(&root, SIZE)?);
         let frame = Frame::open(ui, proc, SIZE, glass::ROUND, &root)?;
         let tile = |piece| picture::cut(piece, (TILE.1 - 24.0) / TILE.0, 10.0 / TILE.0);
@@ -696,7 +696,8 @@ impl Settings {
 
     fn slide(&mut self, i: usize, x: f32, done: bool) -> Option<Pick> {
         let Some(Item::Slide { range, at, what, .. }) = self.items.get_mut(i) else { return None };
-        let part = ((x - (X + W - INSET - SLIDER)) / SLIDER).clamp(0.0, 1.0);
+        // The knob stays within its track.
+        let part = ((x - (X + W - INSET - SLIDER) - PILL.0 / 2.0) / (SLIDER - PILL.0)).clamp(0.0, 1.0);
         *at = range.0 + ((range.1 - range.0) as f32 * part).round() as u32;
         Some(Pick::Slide(*what, *at, done))
     }

@@ -11,7 +11,7 @@ use windows::UI::Composition::*;
 
 /// A knob is a pill, wider than it is high.
 const KNOB: (f32, f32) = (24.0, 21.0);
-const PILL: (f32, f32) = (26.0, 18.0);
+pub(super) const PILL: (f32, f32) = (26.0, 18.0);
 pub(super) const TRACK: f32 = 6.0;
 
 /// A plain shape with round ends.
@@ -103,7 +103,7 @@ impl Slider {
             return Ok(());
         }
         self.part = part;
-        let x = SLIDER * part;
+        let x = PILL.0 / 2.0 + (SLIDER - PILL.0) * part;
         if let Some(fill) = &self.fill {
             fill.visual.SetOffset(ui.v3((0.0, (PILL.1 - TRACK) / 2.0)))?;
             fill.size(ui, (x.max(TRACK), TRACK))?;
@@ -181,7 +181,7 @@ impl Live {
                             Part::Slider(s)
                         }
                         Want::Choice(area) => {
-                            let t = Thumb::new(ui, below)?;
+                            let t = Thumb::new(ui, below, false)?;
                             t.go(ui, area)?;
                             Part::Choice(t)
                         }

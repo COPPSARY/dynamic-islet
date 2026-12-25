@@ -269,11 +269,13 @@ pub struct Thumb {
     outline: CompositionRoundedRectangleGeometry,
     /// Where it is or on its way to, once it is anywhere.
     area: Cell<Option<(f32, f32, f32, f32)>>,
+    /// Slides up and down, not sideways.
+    upright: bool,
 }
 
 impl Thumb {
     /// Lies on top of all else that is in `put` so far.
-    pub fn new(ui: &Ui, put: &ContainerVisual) -> Result<Self> {
+    pub fn new(ui: &Ui, put: &ContainerVisual, upright: bool) -> Result<Self> {
         let c = &ui.c;
         let (root, body) = (c.CreateContainerVisual()?, c.CreateShapeVisual()?);
         let outline = c.CreateRoundedRectangleGeometry()?;
@@ -294,10 +296,11 @@ impl Thumb {
         root.Children()?.InsertAtTop(&body)?;
         root.SetOpacity(0.0)?;
         put.Children()?.InsertAtTop(&root)?;
-        Ok(Self { root, body, outline, area: Cell::default() })
+        Ok(Self { root, body, outline, area: Cell::default(), upright })
     }
 
-    /// Slides to an area, or fades away without one. The first time it is just there.
+    /// Slides to an area, or goes away without one. It is just there the first time,
+    /// and when all that it lies on moved.
     pub fn go(&self, ui: &Ui, area: Option<(f32, f32, f32, f32)>) -> Result<()> {
         let before = self.area.replace(area);
         let Some((x, y, w, h)) = area.filter(|_| before != area) else {
@@ -308,7 +311,7 @@ impl Thumb {
         self.root.SetCenterPoint(ui.v3((w / 2.0, h / 2.0)))?;
         self.outline.SetCornerRadius(ui.v2((round, round)))?;
         self.root.SetOpacity(1.0)?;
-        let slides = ui.motion && before.is_some_and(|b| (b.1 - y).abs() < 0.5 || (b.0 - x).abs() < 0.5);
+        let slides = ui.motion && before.is_some_and(|b| self.upright || (b.1 - y).abs() < 0.5);
         self.body.SetSize(ui.v2(if slides { (w.max(before.unwrap_or_default().2) + 30.0, h + 4.0) } else { (w, h) }))?;
         if slides {
             ui.spring_v3(&self.root, "Offset", ui.v3((x, y)))?;

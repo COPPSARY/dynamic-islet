@@ -31,6 +31,9 @@ fn cover(black: f32, light: f32) -> f32 {
     (mix(0.42, 1.0, black.powf(0.95)) + 0.16 * light * (1.0 - black)).min(1.0)
 }
 
+/// The same on Linux, where nothing blurs what is behind the window.
+const PLAIN: f32 = 0.78;
+
 /// How bright a picture is, as the eye sees it.
 fn light(pixels: &[u8]) -> f32 {
     let all = pixels.as_chunks::<4>().0;
@@ -124,6 +127,11 @@ impl Glass {
 
     /// Without anything to show behind it, it is dark.
     fn see_through(&self, on: bool) -> Result<()> {
+        // What is behind shows through the window itself.
+        if cfg!(target_os = "linux") {
+            self.pane.SetOpacity(0.0)?;
+            return self.tint.SetColor(color(TINT, mix(PLAIN, 1.0, self.black)));
+        }
         self.pane.SetOpacity(if on { 1.0 } else { 0.0 })?;
         #[cfg(windows)]
         self.rim.0.SetOpacity(if on { 1.0 - self.black } else { 0.0 })?;
