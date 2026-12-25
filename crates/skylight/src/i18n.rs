@@ -236,6 +236,7 @@ const ZH: &[(&str, &str)] = &[
     ("Calls", "通话"),
     ("Cancel", "取消"),
     ("Change two settings", "修改两项设置"),
+    ("Changes were not saved", "更改未保存"),
     ("Charged", "已充满电"),
     ("Charging", "充电中"),
     ("Charging and power mode", "充电与电源模式"),
@@ -323,6 +324,7 @@ const ZH: &[(&str, &str)] = &[
     ("Like Windows", "随系统"),
     ("Like macOS", "随系统"),
     ("Like the system", "随系统"),
+    ("Live reload is off", "实时重新加载已关闭"),
     ("Long", "长"),
     ("Looking at your apps…", "正在查看应用…"),
     ("Low battery", "电量不足"),
@@ -373,6 +375,7 @@ const ZH: &[(&str, &str)] = &[
     ("On. Appears after your next message", "已开启。你发送下一条消息后显示"),
     ("On. Appears after your next message in a terminal", "已开启。下次在终端发消息后显示"),
     ("On. Saving battery", "已开启，正在节省电量"),
+    ("On. To answer it here, turn it off and on again", "已开启。要在此回复，请关闭后重新开启"),
     ("On. To answer it here, type /hooks in it and trust Skylight", "已开启。输入 /hooks 并信任 Skylight 后可在此回复"),
     ("On. Windows is saving battery", "已开启，Windows 正在节省电量"),
     ("On. Your Mac is saving battery", "已开启，Mac 正在节省电量"),
@@ -435,6 +438,7 @@ const ZH: &[(&str, &str)] = &[
     ("Serif", "衬线"),
     ("Set a shortcut to call it otherwise", "否则请设置快捷键来唤出"),
     ("Set up", "去设置"),
+    ("Settings were not saved: {error}", "设置未能保存：{error}"),
     ("Settings · Notifications · {CHAT}", "设置 · 通知 · {CHAT}"),
     ("Several", "多张"),
     ("Several goes further with a long or strong swipe", "选择“多张”时，长滑或用力滑动可切换更多卡片"),
@@ -569,6 +573,7 @@ const ZH: &[(&str, &str)] = &[
     ("{} more", "还有 {} 人"),
     ("{} sent a message", "{} 发来一条消息"),
     ("{} was not changed: {e}", "{} 未能更改：{e}"),
+    ("{} was not disconnected: {error}", "{} 未能断开连接：{error}"),
 ];
 // END_ZH
 
