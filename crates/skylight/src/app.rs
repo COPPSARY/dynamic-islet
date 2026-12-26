@@ -246,6 +246,8 @@ pub struct App {
     /// The background picture, what it is, and its height for a width of 1.
     picture: CompositionSurfaceBrush,
     loaded: Option<(crate::theme::Art, f32)>,
+    /// Moves it, if it can.
+    reel: Option<crate::sources::reel::Reel>,
     /// Leads to the settings. Sits in the bubble beside the open island.
     gear: Layer,
     /// The user's own things on the bar, and the battery as last read. The
@@ -615,6 +617,7 @@ impl App {
             trimming: false,
             trimmed: Instant::now(),
             loaded: None,
+            reel: None,
             rested: 0.0,
             drawn: (0.0, 0.0, 0.0),
             area: (0.0, 0.0, 0.0),
@@ -1375,6 +1378,7 @@ impl App {
                 #[cfg(target_os = "linux")]
                 Event::Desktop(news) => self.desktop(news)?,
                 Event::Picture(got) => self.pictured(got.map(|p| *p))?,
+                Event::Reel(frame) => self.reeled(&frame)?,
                 Event::Behind(Pane::Settings, shot) => {
                     if let Some(settings) = &mut self.settings {
                         settings.show_behind(&self.ui, shot)?;

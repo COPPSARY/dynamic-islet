@@ -26,6 +26,7 @@ pub mod notices;
 pub mod picture;
 pub mod plugins;
 pub mod power;
+pub mod reel;
 pub mod run;
 pub mod update;
 pub mod voice;
@@ -97,6 +98,8 @@ pub enum Event {
     Memory(Vec<memory::App>),
     /// A picture for the background was chosen, or why that failed.
     Picture(std::result::Result<Box<picture::Picture>, String>),
+    /// The next picture of a background that moves.
+    Reel(Box<reel::Frame>),
     /// The user's icon for the bar was read, as a square and its side.
     Icon(Option<(Vec<u8>, u32)>),
     /// One was chosen, and where its copy is, or why that failed.

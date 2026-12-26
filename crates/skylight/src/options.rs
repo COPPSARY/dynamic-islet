@@ -11,6 +11,7 @@ use crate::settings::Item;
 use crate::sources::{bluetooth, github};
 use crate::sources::voice::BACK;
 use crate::sources::picture::{self, Picture};
+use crate::sources::reel::{self, Reel};
 use crate::custom::CustomTheme;
 use crate::theme::{set_accent, set_busy, angel, cute, set_angel, set_cute, on_paper, set_paper, from_hsv, Art, Back, Corner, BLUR, COVER, LIGHT, PEN, PRESETS, ROUND, VIVID, ZOOM, Theme};
 use crate::render::text::Text;
@@ -1533,6 +1534,7 @@ impl App {
         }
         if now.motion != before.motion {
             self.ui.motion = moves(&now);
+            self.watch();
         }
         if now.notch != before.notch {
             self.windows.hang(now.notch)?;
@@ -1784,6 +1786,9 @@ impl App {
         if glass && self.behind.is_none() {
             self.behind = Some(behind::Behind::start(Pane::Island));
         }
+        if self.loaded.is_none() {
+            self.reel = None;
+        }
         let loaded = self.loaded.as_ref().map(|l| l.0.clone());
         if let Some(art) = theme.art().filter(|art| loaded.as_ref() != Some(art)) {
             picture::open(art);
@@ -1863,10 +1868,20 @@ impl App {
         self.refresh()
     }
 
-    /// Looks at the screen only while glass is on it.
+    /// Looks at the screen only while glass is on it, and moves the picture only
+    /// while that is.
     pub(super) fn watch(&self) {
+        if self.behind.is_none() && self.reel.is_none() {
+            return;
+        }
+        let theme = self.shown_theme();
+        let shows = self.drawn.2 > 0.0 && !self.unseen();
+        if let Some(reel) = &self.reel {
+            let on = theme.back == Back::Picture && theme.art().as_ref() == self.loaded.as_ref().map(|l| &l.0);
+            reel.play(shows && on && self.ui.motion);
+        }
         let Some(behind) = &self.behind else { return };
-        let seen = self.shown_theme().back == Back::Glass && self.drawn.2 > 0.0 && !self.unseen();
+        let seen = theme.back == Back::Glass && shows;
         // A little more than the island, for springs that overshoot.
         behind.watch(seen.then(|| self.windows.on_screen(0.0, CANVAS.0, self.drawn.2 + 24.0)));
     }
@@ -1961,11 +1976,30 @@ impl App {
         // The theme may be another one by now.
         if self.shown_theme().art().as_ref() == Some(&picture.art) {
             self.picture.SetSurface(&self.ui.gpu.picture(&picture.pixels, picture.size)?)?;
-            let aspect = picture.size.1 as f32 / picture.size.0.max(1) as f32;
-            self.loaded = Some((picture.art, aspect));
+            self.reel = match &picture.art {
+                Art::File(path) => Some(Reel::open(path)),
+                Art::Own(_) => None,
+            };
+            self.loaded = Some((picture.art, aspect(picture.size)));
         }
         self.dress()?;
         self.fill_settings(None, None)
+    }
+
+    /// The next picture of a background that moves.
+    pub(super) fn reeled(&mut self, frame: &reel::Frame) -> Result<()> {
+        if !self.reel.as_ref().is_some_and(|r| r.takes(frame)) {
+            return Ok(());
+        }
+        let Some((_, shape)) = &mut self.loaded else { return Ok(()) };
+        self.picture.SetSurface(&self.ui.gpu.picture(&frame.pixels, frame.size)?)?;
+        // The first one may have been only a part of the whole.
+        let new = aspect(frame.size);
+        if (new / *shape - 1.0).abs() > 0.01 {
+            *shape = new;
+            return self.dress();
+        }
+        Ok(())
     }
 
     pub(super) fn set_keys(&mut self) {
@@ -1981,6 +2015,11 @@ impl App {
             None => Ok(()),
         }
     }
+}
+
+/// The height of a picture for a width of 1.
+fn aspect(size: (u32, u32)) -> f32 {
+    size.1 as f32 / size.0.max(1) as f32
 }
 
 /// Moves one part of a colour. Black and grey have no hue to show, so they get

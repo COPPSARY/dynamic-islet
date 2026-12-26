@@ -1370,6 +1370,7 @@ dependencies = [
  "block2",
  "embed-resource",
  "fontdb",
+ "gif",
  "image",
  "libc",
  "notify",
