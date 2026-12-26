@@ -1,12 +1,12 @@
 //! Called by an AI coding tool. Reads its JSON from stdin, keeps only what the
 //! island shows (the final reply and, when the user is asked something, the
 //! question, command or file; never prompts) and passes that on through a named
-//! pipe. Exits at once when the island is not running.
+//! pipe. Of a step it passes on the kind and the name of a file, no more. Exits at once when the island is not running.
 //!
 //! The first argument says what to do, the second which tool calls.
 
 use serde_json::{json, Value};
-use skylight_hook::{ancestors, open, send};
+use skylight_hook::{ancestors, open, send, step};
 use std::io::{Read, Seek, SeekFrom};
 
 /// Tools in the order the island knows them.
@@ -31,6 +31,15 @@ fn main() {
         }
         "ask" => ask(&input, tool),
         "reply" => reply(&input, tool),
+        "step" => {
+            if let Some(e) = about(&input, tool) {
+                send(&e.to_string());
+            }
+            // Says nothing about whether it may, which is for others to decide.
+            if tool == AGENT {
+                println!("{{}}");
+            }
+        }
         _ => {
             if let Some(mut e) = event(&input, tool) {
                 // A plugin that runs the tool shows the answer itself.
@@ -160,10 +169,23 @@ fn event(input: &Value, tool: usize) -> Option<Value> {
         "session": input["session_id"],
         "folder": folder.rsplit(['/', '\\']).next(),
         "tool": input["tool_name"],
+        // The third tool tells the same several times in one turn.
+        "prompt": name == "UserPromptSubmit" && tool != AGENT,
         "mark": mark(input),
         "pids": ancestors(),
         "reply": input["last_assistant_message"].as_str().map(|r| cut(r, REPLY)),
     }))
+}
+
+/// What a session is about to do. It has a kind of its own, not a phase: it is
+/// told in the background, and may arrive after the question about the same call.
+fn about(input: &Value, tool: usize) -> Option<Value> {
+    // As with everything else, helpers are not told of.
+    if input.get("agent_id").is_some_and(|v| !v.is_null()) {
+        return None;
+    }
+    let (kind, file) = step::step(input["tool_name"].as_str()?, &input["tool_input"])?;
+    Some(json!({ "kind": "step", "from": tool, "session": input["session_id"].as_str()?, "step": kind, "file": file }))
 }
 
 /// Takes a session off the island once its turn ended, and its reply with it.
@@ -406,6 +428,31 @@ mod tests {
         }), 0).unwrap();
         assert!(!e.to_string().contains("secret"));
         assert_eq!((e["phase"].as_str(), e["folder"].as_str()), (Some("waiting"), Some("site")));
+    }
+
+    #[test]
+    fn a_step_tells_its_kind_and_no_more() {
+        let call = |tool: &str, input: Value| json!({
+            "hook_event_name": "PreToolUse", "session_id": "s", "cwd": "/secret", "tool_name": tool, "tool_input": input,
+        });
+        let e = about(&call("Edit", json!({ "file_path": "/secret/Hero.tsx", "old_string": "secret" })), 0).unwrap();
+        assert_eq!(e, json!({ "kind": "step", "from": 0, "session": "s", "step": "edit", "file": "Hero.tsx" }));
+        let e = about(&call("Bash", json!({ "command": "secret && cargo test" })), 0).unwrap();
+        assert_eq!((e["step"].as_str(), e["file"].is_null(), e.to_string().contains("secret")), (Some("test"), true, false));
+        let mut helper = call("Bash", json!({ "command": "ls" }));
+        helper["agent_id"] = json!("a");
+        assert_eq!(about(&helper, 0), None);
+        assert_eq!(about(&json!({}), 0), None);
+        // The third tool has its own words for the same.
+        let e = about(&adapt(&json!({ "hookEventName": "PreToolUse", "conversationId": "c", "toolCall": {
+            "name": "view_file", "args": { "AbsolutePath": "C:\\secret\\a.rs" } } })), AGENT).unwrap();
+        assert_eq!((e["session"].as_str(), e["step"].as_str(), e["file"].as_str()), (Some("c"), Some("read"), Some("a.rs")));
+    }
+
+    #[test]
+    fn only_a_prompt_begins_a_turn() {
+        let begins = |name: &str, tool| event(&json!({ "hook_event_name": name, "session_id": "s" }), tool).unwrap()["prompt"] == true;
+        assert!(begins("UserPromptSubmit", HOOKED) && !begins("PostToolUse", HOOKED) && !begins("UserPromptSubmit", AGENT));
     }
 
     #[test]
