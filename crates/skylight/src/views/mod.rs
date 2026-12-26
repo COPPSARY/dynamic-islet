@@ -7,6 +7,7 @@ pub mod call;
 #[cfg_attr(target_os = "macos", path = "../mac/views/clock.rs")]
 #[cfg_attr(target_os = "linux", path = "../linux/views/clock.rs")]
 mod clock;
+mod command;
 pub mod connect;
 pub mod device;
 pub mod draft;

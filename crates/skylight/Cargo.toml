@@ -11,6 +11,7 @@ description = "A lightweight, native island for the top of the desktop."
 serde_json = { version = "1", features = ["preserve_order"] }
 notify = "8"
 skylight-model = { path = "../skylight-model" }
+unicode-segmentation = "1"
 # Plays an animated background.
 gif = { version = "0.14", default-features = false, features = ["std"] }
 
@@ -109,7 +110,6 @@ ttf-parser = "0.25"
 fontdb = "0.23"
 unicode-bidi = "0.3"
 unicode-linebreak = "0.1"
-unicode-segmentation = "1"
 x11rb = { version = "0.13", features = ["xinput", "shape", "randr"] }
 zbus = "5"
 libc = "0.2"
