@@ -23,6 +23,9 @@ use std::{fs, io, thread};
 #[cfg_attr(unix, path = "../linux/sources/plugins.rs")]
 mod sys;
 use sys::Group;
+#[path = "knobs.rs"]
+pub mod knobs;
+use knobs::{Choice, Field, Kind};
 
 /// A run that takes longer is ended.
 const LIMIT: Duration = Duration::from_secs(10);
@@ -56,6 +59,8 @@ pub struct Card {
     pub name: String,
     pub title: String,
     pub text: String,
+    /// Shown whole, over as many lines as it needs.
+    pub long: String,
     /// For the small pill.
     pub bar: String,
     pub lines: Vec<String>,
@@ -68,6 +73,8 @@ pub struct Card {
     pub live: bool,
     /// Runs, but has nothing to show now.
     pub hidden: bool,
+    /// More options for its settings, by the id of the setting.
+    pub options: BTreeMap<String, Vec<Choice>>,
 }
 
 /// What came of a run.
@@ -124,6 +131,9 @@ pub struct Listed {
     pub on: bool,
     /// None when it cannot be switched on.
     pub command: Option<Vec<String>>,
+    pub settings: Vec<Field>,
+    /// On the page with its settings, so it does not lead there.
+    pub alone: bool,
     /// Its command, or what is wrong.
     pub note: String,
     pub mark: Mark,
@@ -140,6 +150,7 @@ struct Plugin {
     folder: PathBuf,
     every: Duration,
     logo: Option<Logo>,
+    settings: Vec<Field>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -199,13 +210,31 @@ fn agree(file: &Path, all: &Agreed) -> io::Result<()> {
 }
 
 /// The start of `text` on one line, without characters that hide or reorder.
-pub(super) fn plain(text: &str, most: usize) -> String {
+pub fn plain(text: &str, most: usize) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut cut: String = line.chars().take(most).collect();
     if cut.len() < line.len() {
         cut.push('\u{2026}');
     }
     visible(&cut)
+}
+
+/// A text of several lines, each as `plain` as that. As much as the open island scrolls through.
+pub fn whole(text: &str) -> String {
+    const MOST: usize = 4000;
+    let mut all = String::new();
+    for line in text.trim().lines().map(|l| plain(l, MOST)) {
+        // One empty line in a row is enough.
+        if !(line.is_empty() && all.ends_with("\n\n")) {
+            all.push_str(&line);
+            all.push('\n');
+        }
+    }
+    let all = all.trim_end();
+    match all.char_indices().nth(MOST) {
+        Some((end, _)) => format!("{}\u{2026}", &all[..end]),
+        None => all.into(),
+    }
 }
 
 /// The command as one line.
@@ -254,7 +283,7 @@ fn manifest(id: &str, folder: &Path, text: &[u8]) -> (String, Result<Plugin, &'s
         return (name, Err("Its command is too long to show here"));
     }
     let every = Duration::from_secs(v["interval"].as_u64().unwrap_or(EVERY.1).clamp(EVERY.0, EVERY.2));
-    (name.clone(), Ok(Plugin { id: id.into(), name, command, folder: folder.into(), every, logo: None }))
+    (name.clone(), Ok(Plugin { id: id.into(), name, command, folder: folder.into(), every, logo: None, settings: knobs::fields(&v) }))
 }
 
 /// What the manifest tells about the plugin. Whatever is wrong with it is left out.
@@ -317,6 +346,7 @@ fn card(name: &str, text: &str) -> Option<Card> {
     Some(Card {
         name: name.into(),
         text: get("text", 200),
+        long: v["long"].as_str().map(whole).unwrap_or_default(),
         bar: Some(get("bar", 40)).filter(|t| !t.is_empty()).unwrap_or(title.clone()),
         title,
         lines: list("lines").iter().filter_map(|l| Some(plain(l.as_str()?, 200))).filter(|l| !l.is_empty()).take(LINES).collect(),
@@ -330,6 +360,7 @@ fn card(name: &str, text: &str) -> Option<Card> {
         logo: None,
         live: v["live"] == true,
         hidden: v["hidden"] == true,
+        options: v["options"].as_object().into_iter().flatten().map(|(id, all)| (id.clone(), knobs::options(all))).collect(),
     })
 }
 
@@ -384,6 +415,12 @@ fn output(plugin: &Plugin, action: Option<&str>, stop: &Stop, limit: Duration) -
         Some(action) => command.env("SKYLIGHT_ACTION", action),
         None => command.env_remove("SKYLIGHT_ACTION"),
     };
+    // Not in its arguments, which every program could see.
+    if plugin.settings.is_empty() {
+        command.env_remove("SKYLIGHT_SETTINGS");
+    } else {
+        command.env("SKYLIGHT_SETTINGS", Value::Object(knobs::values(&plugin.id, &plugin.settings)).to_string());
+    }
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     sys::prepare(&mut command);
     let start = Instant::now();
@@ -459,6 +496,10 @@ struct Job {
     stop: Option<Arc<Stop>>,
     /// A button that was clicked.
     action: Option<String>,
+    /// A setting changed, so it runs again at once.
+    again: bool,
+    /// What its last card added to its settings.
+    options: BTreeMap<String, Vec<Choice>>,
     fails: u32,
     trouble: Option<Trouble>,
 }
@@ -511,7 +552,7 @@ impl Host {
             if jobs.all.iter().all(|j| j.plugin.id != plugin.id) {
                 jobs.stamps += 1;
                 let stamp = jobs.stamps;
-                jobs.all.push(Job { plugin, stamp, next: Instant::now(), stop: None, action: None, fails: 0, trouble: None });
+                jobs.all.push(Job { plugin, stamp, next: Instant::now(), stop: None, action: None, again: false, options: BTreeMap::new(), fails: 0, trouble: None });
             }
         }
         if !jobs.all.is_empty() && !jobs.awake {
@@ -535,6 +576,7 @@ impl Host {
                 }
                 let stop = Arc::new(Stop::default());
                 job.stop = Some(stop.clone());
+                job.again = false;
                 let (me, plugin, stamp, action) = (self.clone(), job.plugin.clone(), job.stamp, job.action.take());
                 // Its own thread, so a slow one holds up no other.
                 thread::spawn(move || {
@@ -560,6 +602,10 @@ impl Host {
             Ok(card) => {
                 (job.fails, job.trouble) = (0, None);
                 job.next = now + job.plugin.every;
+                let card = card.map(|mut card| {
+                    job.options = std::mem::take(&mut card.options);
+                    card
+                });
                 match card {
                     Some(card) if card.hidden => Some(What::Nothing),
                     Some(card) => Some(What::Card(Box::new(card))),
@@ -577,7 +623,7 @@ impl Host {
                 Some(if job.fails >= PATIENCE { What::Nothing } else { What::Failed })
             }
         };
-        if job.action.is_some() {
+        if job.action.is_some() || job.again {
             job.next = now;
         }
         if let Some(what) = what {
@@ -591,6 +637,14 @@ impl Host {
         if let Some(job) = jobs.all.iter_mut().find(|j| j.plugin.id == id) {
             job.action = Some(action.into());
             job.next = Instant::now();
+            self.changed.notify_all();
+        }
+    }
+
+    /// Runs it now, as what it goes by changed.
+    fn again(&self, id: &str) {
+        if let Some(job) = self.lock().all.iter_mut().find(|j| j.plugin.id == id) {
+            (job.again, job.next) = (true, Instant::now());
             self.changed.notify_all();
         }
     }
@@ -625,11 +679,23 @@ pub fn stop() {
     }
 }
 
-/// A button on the card of `id` was clicked.
+/// A button on the card of `id` was clicked. One called `settings` leads to
+/// those in the window, if it has any there.
 pub fn click(id: &str, action: &str) {
-    if let Some(host) = HOST.get() {
-        host.click(id, action);
+    let Some(host) = HOST.get() else { return };
+    if action == "settings" && host.lock().all.iter().any(|j| j.plugin.id == id && !j.plugin.settings.is_empty()) {
+        return post(Event::PluginSettings(id.into()));
     }
+    host.click(id, action);
+}
+
+/// Changes a setting of `id`. The plugin hears of it once that is `done`.
+pub fn set(id: &str, field: &Field, value: Value, done: bool) -> io::Result<()> {
+    knobs::set(id, field, value, done)?;
+    if let Some(host) = HOST.get().filter(|_| done) {
+        host.again(id);
+    }
+    Ok(())
 }
 
 /// Whether it is switched on.
@@ -649,13 +715,22 @@ pub fn list() -> Vec<Listed> {
     let mut all: Vec<_> = find(&folder()).into_iter().map(|Found { id, name, about, logo, plugin }| match plugin {
         Ok(p) => {
             let on = agreed.get(&id) == Some(&p.command);
+            let mut settings = p.settings;
+            if let Some(job) = HOST.get().map(|h| h.lock()).as_ref().and_then(|jobs| jobs.all.iter().find(|j| j.plugin.id == id)) {
+                for f in &mut settings {
+                    if let (Kind::Choice(all), Some(more)) = (&mut f.kind, job.options.get(&f.id)) {
+                        all.extend(more.iter().filter(|m| !all.iter().any(|o| o.0 == m.0)).cloned().collect::<Vec<_>>());
+                        all.truncate(knobs::OPTIONS);
+                    }
+                }
+            }
             let trouble = HOST.get().filter(|_| on).and_then(|h| {
                 h.lock().all.iter().find(|j| j.plugin.id == id)?.trouble.as_ref().map(Trouble::say)
             });
             let note = trouble.unwrap_or_else(|| fill(tr("Runs {command}"), &[("command", &shown(&p.command))]));
-            Listed { id, name, about, logo, on, command: Some(p.command), note, mark, act: act.clone(), offered }
+            Listed { id, name, about, logo, on, command: Some(p.command), settings, alone: false, note, mark, act: act.clone(), offered }
         }
-        Err(why) => Listed { id, name, about, logo, on: false, command: None, note: tr(why).into(), mark, act: act.clone(), offered },
+        Err(why) => Listed { id, name, about, logo, on: false, command: None, settings: vec![], alone: false, note: tr(why).into(), mark, act: act.clone(), offered },
     }).collect();
     store::judge(&mut all);
     all
@@ -721,7 +796,33 @@ mod tests {
     /// One that prints the file `card.json` in its folder.
     fn prints(folder: &Path, id: &str) -> Plugin {
         let command = command(&["cmd", "/C", "type", "card.json"], &["cat", "card.json"]);
-        Plugin { id: id.into(), name: id.into(), command, folder: folder.into(), every: Duration::from_secs(60), logo: None }
+        Plugin { id: id.into(), name: id.into(), command, folder: folder.into(), every: Duration::from_secs(60), logo: None, settings: vec![] }
+    }
+
+    #[test]
+    fn a_program_gets_its_settings() {
+        let command = command(&["cmd", "/C", "echo %SKYLIGHT_SETTINGS%"], &["sh", "-c", "echo \"$SKYLIGHT_SETTINGS\""]);
+        let settings = knobs::fields(&json!({ "settings": [
+            { "id": "title", "type": "text", "label": "T", "default": "Hello" }, { "id": "live", "type": "switch", "label": "L", "default": true },
+        ] }));
+        let plugin = Plugin { command, settings, ..prints(&temp("settings"), "test-has-none-kept") };
+        let card = run(&plugin, None, &Stop::default(), SOON).unwrap().unwrap();
+        assert_eq!((card.title.as_str(), card.live), ("Hello", true));
+    }
+
+    #[test]
+    fn a_long_text_keeps_its_lines() {
+        assert_eq!(whole(" a  b\r\n\n\n\nc\u{202e}\n"), "a b\n\nc\u{25a1}");
+        assert_eq!(whole(&"y ".repeat(5000)).chars().count(), 4001);
+        assert_eq!(whole(&"y\n".repeat(5000)).chars().count(), 4001);
+        assert_eq!(card("p", r#"{ "long": "a\nb" }"#).unwrap().long, "a\nb");
+    }
+
+    #[test]
+    fn a_card_can_add_options() {
+        let all = card("p", r#"{ "options": { "mic": ["A", { "id": "b", "label": "B" }], "odd": 5 } }"#).unwrap().options;
+        assert_eq!(all["mic"], [("A".into(), "A".into()), ("b".into(), "B".into())]);
+        assert!(all["odd"].is_empty());
     }
 
     /// One that waits half a minute, in a program started by its program.
@@ -944,7 +1045,7 @@ mod tests {
         let (host, news) = host(SOON);
         // Never due, so only the calls below count.
         host.lock().all.push(Job {
-            plugin: prints(Path::new("."), "p"), stamp: 1, next: Instant::now(), stop: None, action: None, fails: 0, trouble: None,
+            plugin: prints(Path::new("."), "p"), stamp: 1, next: Instant::now(), stop: None, action: None, again: false, options: BTreeMap::new(), fails: 0, trouble: None,
         });
         for what in [What::Failed, What::Failed, What::Nothing] {
             host.ran(1, Err(Trouble::Slow));

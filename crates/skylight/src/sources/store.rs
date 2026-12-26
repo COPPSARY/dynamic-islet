@@ -541,6 +541,7 @@ pub fn remove(id: &str) -> io::Result<()> {
     let Some(got) = kept.got.get(id) else { return Ok(()) };
     plugins::allow(id, None)?;
     take(&plugins::folder().join(id), got)?;
+    plugins::knobs::forget(id)?;
     kept.got.remove(id);
     kept.off.remove(id);
     save(&kept_file(), &kept)
@@ -620,7 +621,7 @@ fn offer(e: &Entry, kept: &Kept, plugins: &Path, busy: bool) -> Listed {
         note = [note, needs].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" \u{b7} ");
     }
     Listed {
-        id: e.id.clone(), name: e.name.clone(), about: e.about.clone(), logo: None, on: false, command: None, note,
+        id: e.id.clone(), name: e.name.clone(), about: e.about.clone(), logo: None, on: false, command: None, settings: vec![], alone: false, note,
         mark: Mark::Checked, act, offered: true,
     }
 }

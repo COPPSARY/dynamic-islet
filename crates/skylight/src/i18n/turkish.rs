@@ -635,6 +635,7 @@ pub(super) const TR: &[(&str, &str)] = &[
     ("{level}% left. Plug in soon", "%{level} kaldı, şarja takın"),
     ("{name} Copy", "{name} Kopya"),
     ("{name} failed", "{name} başarısız"),
+    ("{name} gets what you set here. Skylight itself sends it nowhere", "{name} burada ayarladıklarınızı alır. Skylight bunları hiçbir yere göndermez"),
     ("{name} passed", "{name} başarılı"),
     ("{n} left", "{n} kaldı"),
     ("{n} people", "{n} kişi"),

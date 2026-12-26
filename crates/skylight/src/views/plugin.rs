@@ -1,5 +1,6 @@
 //! The cards of plugins, one at a time. Scrolling leads to the others.
 
+use super::ai::{thumb, BODY};
 use super::parts::{self, tinted};
 use super::touch::Bead;
 use super::{left, Activity, Column, Form, Pointer, EXPANDED_WIDTH as W, PILL};
@@ -20,6 +21,8 @@ const TEXT: f32 = PAD + 56.0;
 const FOOT: f32 = 18.0;
 const BUTTON: f32 = 30.0;
 const GAP: f32 = 8.0;
+/// As much of a long text is seen at once. The rest scrolls.
+const READ: f32 = 190.0;
 /// Scrolling this far leads to the next card, and this soon to no further one.
 const TURN: f32 = 40.0;
 const REST: Duration = Duration::from_millis(350);
@@ -35,11 +38,13 @@ struct Plan {
     title: Area,
     text: Option<Area>,
     lines: Vec<Area>,
+    long: Option<Area>,
     buttons: Vec<Area>,
     tall: f32,
 }
 
-fn plan(card: &Card, width: f32) -> Plan {
+/// `long` is how high its long text is.
+fn plan(card: &Card, width: f32, long: f32) -> Plan {
     let wide = width - TEXT - PAD;
     let mut y = 15.0;
     let mut row = |tall: f32| {
@@ -50,6 +55,10 @@ fn plan(card: &Card, width: f32) -> Plan {
     let title = row(24.0);
     let text = (!card.text.is_empty()).then(|| row(21.0));
     let lines = card.lines.iter().map(|_| row(19.0)).collect();
+    let long = (!card.long.is_empty()).then(|| {
+        row(5.0);
+        row(long.min(READ))
+    });
     let mut buttons = vec![];
     if !card.actions.is_empty() {
         y += 9.0;
@@ -62,7 +71,7 @@ fn plan(card: &Card, width: f32) -> Plan {
         }
         y += BUTTON;
     }
-    Plan { name, title, text, lines, buttons, tall: y + FOOT }
+    Plan { name, title, text, lines, long, buttons, tall: y + FOOT }
 }
 
 fn inside(a: Area, x: f32, y: f32) -> bool {
@@ -118,6 +127,9 @@ struct Deck {
     now: String,
     /// The button that is held down: its plugin and id.
     held: Option<(String, String)>,
+    /// How high the long text of the one on show is, and how far down it was scrolled.
+    long: f32,
+    read: f32,
 }
 
 impl Deck {
@@ -134,7 +146,12 @@ impl Deck {
         let old = self.cards.iter().position(|c| c.0 == id);
         match (old, card) {
             (Some(at), Some(card)) if self.cards[at].1 == card => return false,
-            (Some(at), Some(card)) => self.cards[at].1 = card,
+            (Some(at), Some(card)) => {
+                if id == self.now && self.cards[at].1.long != card.long {
+                    self.read = 0.0;
+                }
+                self.cards[at].1 = card;
+            }
             (Some(at), None) => drop(self.cards.remove(at)),
             (None, Some(card)) => {
                 self.cards.push((id.into(), card));
@@ -144,6 +161,7 @@ impl Deck {
         }
         if self.at().is_none() {
             self.now = self.cards.first().map(|c| c.0.clone()).unwrap_or_default();
+            self.read = 0.0;
         }
         true
     }
@@ -154,6 +172,7 @@ impl Deck {
         if !self.card().is_some_and(|c| c.live) {
             if let Some(card) = self.cards.iter().find(|c| c.1.live) {
                 self.now = card.0.clone();
+                self.read = 0.0;
             }
         }
     }
@@ -163,12 +182,19 @@ impl Deck {
         let Some(next) = next else { return false };
         self.now = next.0.clone();
         self.held = None;
+        self.read = 0.0;
         true
+    }
+
+    /// Moves the long text. False when it is at its end, or all of it is seen.
+    fn read(&mut self, by: f32) -> bool {
+        let to = (self.read + by).clamp(0.0, (self.long - READ).max(0.0));
+        std::mem::replace(&mut self.read, to) != to
     }
 
     fn button(&self, width: f32, x: f32, y: f32) -> Option<&Action> {
         let card = self.card()?;
-        let at = plan(card, width).buttons.iter().position(|b| inside(*b, x, y))?;
+        let at = plan(card, width, self.long).buttons.iter().position(|b| inside(*b, x, y))?;
         card.actions.get(at)
     }
 
@@ -265,10 +291,16 @@ impl Plugins {
     }
 
     fn tall(&self) -> f32 {
-        self.deck.card().map_or(PILL, |c| plan(c, self.wide_card).tall)
+        self.deck.card().map_or(PILL, |c| plan(c, self.wide_card, self.deck.long).tall)
     }
 
     fn draw(&mut self, ui: &Ui) -> Result<()> {
+        self.deck.long = match self.deck.card() {
+            Some(c) if !c.long.is_empty() => ui.text.height(&c.long, BODY, self.wide_card - TEXT - PAD)?,
+            _ => 0.0,
+        };
+        // It may have become shorter.
+        self.deck.read(0.0);
         let size = (self.wide_card, self.tall());
         let Some(card) = self.deck.card() else { return Ok(()) };
         let (glyph, tint) = (glyph(&card.icon), tint(card));
@@ -300,7 +332,7 @@ impl Plugins {
                     self.card.resize(ui, size)?;
                     self.card.visual.SetOffset(ui.v3((self.from, 0.0)))?;
                 }
-                let p = plan(card, size.0);
+                let p = plan(card, size.0, self.deck.long);
                 let deep = (tint.0 * 0.25, tint.1 * 0.25, tint.2 * 0.25);
                 for (i, key) in self.keys.iter_mut().enumerate() {
                     let Some((action, area)) = card.actions.get(i).zip(p.buttons.get(i)) else {
@@ -341,6 +373,11 @@ impl Plugins {
                     }
                     for (line, area) in card.lines.iter().zip(&p.lines) {
                         c.text.draw(c.dc, line, style(13.0, 480.0, Align::Left), *area, &c.white(0.62)?)?;
+                    }
+                    if let Some(area) = p.long {
+                        c.text.page(c.dc, &card.long, BODY, area, self.deck.read, &c.white(0.85)?)?;
+                        // Left of the dots.
+                        thumb(c, area.1, area.3, self.deck.long, self.deck.read, size.0 - 6.0)?;
                     }
                     // Dots down the right side tell of the others.
                     if (2..=8).contains(&all.len()) {
@@ -398,7 +435,7 @@ impl Activity for Plugins {
         Ok(match what {
             // Everywhere else it can be dragged.
             Pointer::Down => {
-                let all = self.deck.card().map_or(vec![], |c| plan(c, self.wide_card).buttons);
+                let all = self.deck.card().map_or(vec![], |c| plan(c, self.wide_card, self.deck.long).buttons);
                 if let Some(at) = all.iter().position(|b| inside(*b, x, y)) {
                     self.keys[at].press_on(ui, all[at])?;
                 }
@@ -416,6 +453,12 @@ impl Activity for Plugins {
     }
 
     fn scroll(&mut self, ui: &Ui, by: f32) -> Result<bool> {
+        if self.deck.read(by) {
+            // So that the end of the text does not lead on to the next card at once.
+            self.turned = Some(Instant::now());
+            self.draw(ui)?;
+            return Ok(true);
+        }
         // The rest of a long swipe.
         if self.turned.is_some_and(|at| at.elapsed() < REST) {
             return Ok(true);
@@ -464,10 +507,13 @@ mod tests {
         let long = "a label of 24 characters";
         for width in [W / 2.0 + 80.0, W, 700.0] {
             for (text, lines, buttons) in [("", 0, vec![]), ("x", 0, vec!["a"]), ("", 2, vec![long; 3]), ("x", 2, vec![long, "b", "打开设置"])] {
-                let c = Card { text: text.into(), lines: vec!["l".into(); lines], ..card("t", &buttons) };
-                let p = plan(&c, width);
+                let more = if lines == 2 { "more" } else { "" };
+                let c = Card { text: text.into(), long: more.into(), lines: vec!["l".into(); lines], ..card("t", &buttons) };
+                let p = plan(&c, width, 900.0);
+                // As high as the window that it is drawn in, at most.
+                assert!(p.tall < 390.0 && p.long.is_some() == (lines == 2));
                 assert_eq!((p.lines.len(), p.buttons.len()), (lines, buttons.len()));
-                let rows: Vec<Area> = [p.name, p.title].into_iter().chain(p.text).chain(p.lines).chain(p.buttons.first().copied()).collect();
+                let rows: Vec<Area> = [p.name, p.title].into_iter().chain(p.text).chain(p.lines).chain(p.long).chain(p.buttons.first().copied()).collect();
                 assert!(rows.windows(2).all(|r| r[0].1 + r[0].3 <= r[1].1), "{rows:?}");
                 assert!(p.buttons.windows(2).all(|b| b[0].0 + b[0].2 <= b[1].0));
                 let all = rows.iter().chain(&p.buttons);
@@ -479,7 +525,7 @@ mod tests {
     #[test]
     fn a_button_acts_only_when_pressed_and_let_go_on() {
         let mut d = deck(&[("p", card("t", &["one", "two"]))]);
-        let at: Vec<_> = plan(d.card().unwrap(), W).buttons.into_iter().map(middle).collect();
+        let at: Vec<_> = plan(d.card().unwrap(), W, 0.0).buttons.into_iter().map(middle).collect();
         let (one, two) = (at[0], at[1]);
         assert!(d.press(W, one.0, one.1));
         assert_eq!(d.release(W, one.0, one.1), Some(("p".into(), "one".into())));
@@ -513,6 +559,23 @@ mod tests {
         assert_eq!(d.card().unwrap().title, "B");
         assert!(d.put("b", None) && !d.put("b", None));
         assert_eq!(d.card(), None);
+    }
+
+    #[test]
+    fn a_long_text_scrolls_to_its_end_and_starts_anew() {
+        let long = |text: &str| Card { long: text.into(), ..card("t", &[]) };
+        let mut d = deck(&[("a", long("one")), ("b", card("B", &[]))]);
+        d.long = READ + 50.0;
+        assert!(d.read(30.0) && d.read(30.0) && !d.read(30.0));
+        assert_eq!(d.read, 50.0);
+        // The same text with something else on the card stays where it is.
+        d.put("a", Some(Card { icon: "mic".into(), ..long("one") }));
+        assert_eq!(d.read, 50.0);
+        d.put("a", Some(long("two")));
+        assert_eq!(d.read, 0.0);
+        assert!(d.read(10.0) && d.read(-99.0) && !d.read(-1.0));
+        assert!(d.read(10.0) && d.turn(1));
+        assert_eq!(d.read, 0.0);
     }
 
     #[test]
