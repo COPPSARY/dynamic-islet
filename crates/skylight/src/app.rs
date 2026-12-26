@@ -1400,7 +1400,7 @@ impl App {
                         self.bubble.seen(real)?;
                     }
                 }
-                 {}=>Event::Clip(_) => {}=> {}
+                Event::Clip(_) | Event::Pins(_) => {}
                 Event::Update(news) => self.update_news(news)?,
                 Event::Volume => {
                     if let Some(m) = &self.views.music {

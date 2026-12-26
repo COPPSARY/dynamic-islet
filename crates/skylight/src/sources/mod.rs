@@ -25,6 +25,7 @@ pub mod memory;
 pub mod mixer;
 pub mod notices;
 pub mod picture;
+pub mod pins;
 pub mod plugins;
 pub mod power;
 pub mod reel;
@@ -87,6 +88,8 @@ pub enum Event {
     Notice(Box<notices::Notice>),
     /// Something was copied.
     Clip(Box<clips::Clip>),
+    /// What was saved because it is pinned, or None if it could not be read.
+    Pins(Option<Vec<clips::Clip>>),
     /// About a newer version of this app.
     Update(update::News),
     /// Master volume or output device changed.
