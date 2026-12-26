@@ -726,16 +726,19 @@ impl App {
         CANVAS.0 - music - ai - self.pet_room() - (GAP + ball + GAP) * 2.0
     }
 
-    /// Whether `x`, from the left end of the closed bar, is on the tasks count.
-    fn on_tasks(&mut self, view: View, x: f32) -> bool {
-        if !self.split() {
-            return self.extras.on_tasks(x);
-        }
-        if self.pad(view) == 0.0 {
-            return false;
-        }
-        let right = self.size(view).0 - self.den(view) - self.extras_right.width();
-        self.extras.on_tasks(x) || self.extras_right.on_tasks(x - right)
+    /// The card of the date or the tasks count, when `x`, from the left end of
+    /// the closed bar, is on one of them.
+    fn on_extras(&mut self, view: View, x: f32) -> Option<Kind> {
+        let kind = if !self.split() {
+            self.extras.under(x)
+        } else if self.pad(view) == 0.0 {
+            None
+        } else {
+            let right = self.size(view).0 - self.den(view) - self.extras_right.width();
+            self.extras.under(x).or_else(|| self.extras_right.under(x - right))
+        };
+        // The date can be there without its card.
+        kind.filter(|k| *k != Kind::Calendar || self.config.calendar_card)
     }
 
     /// Widths of the music and AI parts of the wide bar.
@@ -2156,8 +2159,10 @@ impl App {
     fn under(&mut self, x: f32) -> Option<Kind> {
         let view = self.state.view();
         let beyond = x > self.size(view).0 + GAP / 2.0;
-        if matches!(view, View::Bar { .. }) && self.on_tasks(view, x) {
-            return Some(Kind::Todo);
+        if matches!(view, View::Bar { .. }) {
+            if let Some(kind) = self.on_extras(view, x) {
+                return Some(kind);
+            }
         }
         let den = self.den(view);
         match view {
