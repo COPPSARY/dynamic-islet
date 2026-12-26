@@ -108,6 +108,8 @@ pub enum Event {
     /// The screen behind the island changed.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Behind(Pane, Box<behind::Shot>),
+    /// The user wants to see the settings of this plugin.
+    PluginSettings(String),
     /// A plugin ran.
     Plugin(plugins::News),
     /// The list of plugins was read, or one of them installed.

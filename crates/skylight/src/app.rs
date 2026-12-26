@@ -270,6 +270,8 @@ pub struct App {
     studio_draft: Option<crate::custom::CustomTheme>,
     /// The draft as the editor was opened.
     studio_base: Option<crate::custom::CustomTheme>,
+    /// The plugin whose settings are on show.
+    plugin_page: Option<String>,
     studio_shades: [(f32, f32, f32); 2],
     custom_trouble: Option<String>,
     github: Option<github::Worker>,
@@ -636,6 +638,7 @@ impl App {
             custom_store,
             studio_draft: None,
             studio_base: None,
+            plugin_page: None,
             studio_shades: [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0)],
             custom_trouble,
             github: None,
@@ -1359,6 +1362,10 @@ impl App {
                 }
                 Event::GitHub { generation, news } => self.github(generation, news)?,
                 Event::Plugin(news) => self.plugin(news)?,
+                Event::PluginSettings(id) => {
+                    self.plugin_page = Some(id);
+                    self.open_settings(Page::Plugin)?;
+                }
                 Event::Store => self.stored()?,
                 Event::Memory(apps) => {
                     if let Some(view) = &mut self.views.memory {
@@ -1648,6 +1655,7 @@ impl App {
             }
         }
         // It says there what went wrong.
+        self.fill_settings(Some(Page::Plugin), None)?;
         self.fill_settings(Some(Page::Plugins), None)
     }
 

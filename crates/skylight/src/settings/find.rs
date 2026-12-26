@@ -110,7 +110,8 @@ fn nearly(typed: &str, word: &str) -> bool {
 fn says(item: &Item) -> Option<(&str, String)> {
     Some(match item {
         Item::Row(row) if row.pick.is_some() => (&row.label, row.note.clone()),
-        Item::Slide { label, .. } | Item::Key { label, .. } => (label, String::new()),
+        Item::Slide { label, .. } => (label, String::new()),
+        Item::Key { label, .. } => (label, String::new()),
         Item::Choice { label, note, options, .. } => (label, format!("{note} {}", options.join(" "))),
         Item::List { label, options, .. } => (label, options.join(" ")),
         Item::Link { label, note, .. } => (label, note.clone()),

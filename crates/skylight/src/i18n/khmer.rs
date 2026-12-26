@@ -637,6 +637,7 @@ pub(super) const KM: &[(&str, &str)] = &[
     ("{level}% left. Plug in soon", "នៅសល់ {level}%។ សូមសាកថ្មឆាប់ៗ"),
     ("{name} Copy", "{name} ច្បាប់ចម្លង"),
     ("{name} failed", "{name} បរាជ័យ"),
+    ("{name} gets what you set here. Skylight itself sends it nowhere", "{name} ទទួល\u{200b}អ្វី\u{200b}ដែលអ្នក\u{200b}កំណត់\u{200b}នៅទីនេះ។ Skylight ខ្លួនឯង\u{200b}មិនផ្ញើ\u{200b}វា\u{200b}ទៅណាទេ"),
     ("{name} passed", "{name} ជោគជ័យ"),
     ("{n} left", "នៅសល់ {n}"),
     ("{n} people", "{n} នាក់"),

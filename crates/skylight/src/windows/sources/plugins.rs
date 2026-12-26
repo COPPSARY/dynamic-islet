@@ -2,6 +2,7 @@
 
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
+use std::path::Path;
 use std::process::{Child, Command};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -11,6 +12,15 @@ use windows::Win32::System::JobObjects::*;
 pub(super) fn prepare(command: &mut Command) {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     command.creation_flags(CREATE_NO_WINDOW);
+}
+
+/// Writes a file that only this user of this PC can read.
+pub(super) fn keep(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, crate::sources::voice::sealed(data, true)?)
+}
+
+pub(super) fn kept(path: &Path) -> Option<Vec<u8>> {
+    crate::sources::voice::sealed(&std::fs::read(path).ok()?, false).ok()
 }
 
 /// A program and everything it starts. Windows ends them all when this is

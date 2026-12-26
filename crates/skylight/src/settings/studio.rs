@@ -67,7 +67,11 @@ impl Settings {
         let over_back = self.spot().is_some_and(|at| inside(back_area, at));
         let ink = if over_back { 1.0 } else { 0.72 };
         icon(c, &icons::BACK, (back_area.0 + 10.0, back_area.1 + 15.0), 15.0, ink)?;
-        let back_label = if back == Page::Studio { tr("Library") } else { tr("Themes") };
+        let back_label = match back {
+            Page::Studio => tr("Library"),
+            Page::Plugins => tr("Plugins"),
+            _ => tr("Themes"),
+        };
         c.text.draw(c.dc, back_label, style(13.5, 560.0, Align::Left), (back_area.0 + 22.0, back_area.1, 60.0, 30.0), &c.white(ink)?)?;
         if let Some((label, _)) = action {
             let w = wide(label);

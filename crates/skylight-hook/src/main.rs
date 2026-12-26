@@ -32,7 +32,11 @@ fn main() {
         "ask" => ask(&input, tool),
         "reply" => reply(&input, tool),
         _ => {
-            if let Some(e) = event(&input, tool) {
+            if let Some(mut e) = event(&input, tool) {
+                // A plugin that runs the tool shows the answer itself.
+                if std::env::var("SKYLIGHT_ANSWERS").is_ok_and(|v| v == "no") {
+                    leave(&mut e);
+                }
                 send(&e.to_string());
             }
             if tool == AGENT {
@@ -160,6 +164,13 @@ fn event(input: &Value, tool: usize) -> Option<Value> {
         "pids": ancestors(),
         "reply": input["last_assistant_message"].as_str().map(|r| cut(r, REPLY)),
     }))
+}
+
+/// Takes a session off the island once its turn ended, and its reply with it.
+fn leave(e: &mut Value) {
+    if e["phase"] == "done" {
+        (e["phase"], e["reply"]) = (json!("gone"), Value::Null);
+    }
 }
 
 /// Identifies one tool call, so its card can go once the call was made.
@@ -366,6 +377,18 @@ fn cut(text: &str, max: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plugin_can_show_the_answer_itself() {
+        let told = |input: Value| {
+            let mut e = event(&input, 0).unwrap();
+            leave(&mut e);
+            (e["phase"].as_str().unwrap().to_owned(), e["reply"].is_null())
+        };
+        assert_eq!(told(json!({ "hook_event_name": "Stop", "last_assistant_message": "Hi" })), ("gone".into(), true));
+        assert_eq!(told(json!({ "hook_event_name": "PermissionRequest" })).0, "waiting");
+        assert_eq!(told(json!({ "hook_event_name": "PostToolUse" })).0, "working");
+    }
 
     #[test]
     fn limits_survive_missing_windows() {

@@ -17,6 +17,10 @@ use windows::core::Result;
 #[cfg_attr(target_os = "macos", path = "../mac/sources/voice.rs")]
 #[cfg_attr(target_os = "linux", path = "../linux/sources/voice.rs")]
 mod sys;
+#[cfg(windows)]
+pub(super) fn sealed(data: &[u8], lock: bool) -> windows::core::Result<Vec<u8>> {
+    sys::sealed(data, lock)
+}
 use sys::{keep, kept, picture, random, thread_setup, Pipe, Wake};
 pub(super) use sys::sha256;
 

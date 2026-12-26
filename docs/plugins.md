@@ -91,8 +91,9 @@ Turn it on in the settings, and swipe to it on the open island.
 | `author` | Who made it | |
 | `version` | Such as `1.0` | |
 | `website` | An address that starts with `https://`. The arrow in the settings opens it | |
+| `settings` | What the user can set. See below | |
 
-The last four are only shown in the settings. Unless there is a ✓, nobody checked that they are true.
+`description`, `author`, `version` and `website` are only shown in the settings. Unless there is a ✓, nobody checked that they are true.
 
 The program starts in the folder of the plugin. If it has a `/` in it, such as `./run.sh`, it is looked for
 there, and otherwise where your system looks for programs. On macOS that includes the folders of Homebrew.
@@ -110,6 +111,50 @@ Python is often `python` on Windows and `python3` elsewhere, so `command` can al
 On a system that is left out, the plugin cannot be turned on. The command has to fit on its line in the
 settings, about 60 characters. Put more than that in a script.
 
+## Its settings
+
+A plugin needs no window for its settings. It lists them in `plugin.json`, and a click on the plugin in the settings
+of Skylight shows them:
+
+```json
+"settings": [
+  { "id": "city", "type": "text", "label": "City", "hint": "Phnom Penh" },
+  { "id": "unit", "type": "choice", "label": "Unit", "options": [{ "id": "c", "label": "Celsius" }, { "id": "f", "label": "Fahrenheit" }] },
+  { "id": "days", "type": "number", "label": "Days", "min": 1, "max": 7, "unit": " d", "default": 3 },
+  { "id": "rain", "type": "switch", "label": "Warn of rain", "note": "An hour before", "default": true },
+  { "id": "key", "type": "secret", "label": "Key" },
+  { "id": "test", "type": "button", "label": "Try it" }
+]
+```
+
+| `type` | What the user sees | What the program gets |
+|---|---|---|
+| `switch` | A switch | `true` or `false` |
+| `choice` | A list with up to 15 `options`, each a word or an `id` with a `label` | The `id` |
+| `number` | A slider from `min` to `max`, with `unit` behind the number | A whole number |
+| `text` | A field to type in, with `hint` in it while it is empty | The text |
+| `secret` | The same for a key or a token. It is not shown again, and can be removed | The text |
+| `button` | A row to click | A run with `SKYLIGHT_ACTION` set to its `id`, while the plugin is on |
+
+Each needs an `id`, a `type` and a `label`, and no two can have the same `id` or `label`. `default` is what it begins
+with, but not for a secret. All but `choice` and `number` can have a `note`. There can be up to 24.
+
+Each run gets all of them as JSON in `SKYLIGHT_SETTINGS`, and a change runs the program at once:
+
+```python
+import json, os
+settings = json.loads(os.environ.get("SKYLIGHT_SETTINGS", "{}"))
+```
+
+Programs that yours starts get them too, so take `SKYLIGHT_SETTINGS` out first if there is a secret in it.
+
+If only the program knows some options, such as the microphones that are connected, its card can add them by the `id`
+of the setting: `"options": { "mic": ["Headset", "Webcam"] }`. A button on the card with the `id` `settings` opens the
+settings.
+
+Skylight keeps them in `plugin-settings`, beside the plugins folder. Secrets are encrypted on Windows, and on macOS and
+Linux in a file that only the user can read. Removing an installed plugin in the settings removes them too.
+
 ## Its logo
 
 Put a `logo.png` in the folder of the plugin. It is shown in the settings and on the card. Make it square, such
@@ -126,6 +171,7 @@ The program prints one JSON object and ends. All of these can be left out:
 | `title` | The large line |
 | `text` | A line in colour below it |
 | `lines` | Up to 2 smaller lines |
+| `long` | A text of up to 4000 letters that is shown whole. A very long one scrolls |
 | `icon` | `alert`, `bell`, `bolt`, `check`, `cross`, `drop`, `gauge`, `leaf`, `note`, `phone`, `photo`, `repeat`, `star` or `timer` |
 | `color` | Such as `"#30d158"`. Dark ones are made lighter |
 | `actions` | Up to 3 [buttons](#buttons) |
@@ -144,6 +190,11 @@ When one is clicked, the program runs at once, with the button's `id` in the env
 see what changed.
 
 These are always set as well: `SKYLIGHT_PLUGIN_ID`, the name of the folder, and `SKYLIGHT_PLUGIN_DIR`, where it is.
+
+## A plugin that runs Claude Code
+
+Skylight shows by itself what Claude Code answers. If your plugin runs it and shows the answer, set `SKYLIGHT_ANSWERS` to
+`no` for it, so that the island does not show it twice. What it asks the user still comes up there.
 
 ## An app as its own plugin
 
@@ -179,6 +230,7 @@ island. It writes one line of JSON to the pipe `\\.\pipe\skylight`, or on macOS 
 | `from` | The folder of its plugin, which has to be turned on | Needed |
 | `title` | What happened, in a word or two | Needed |
 | `text` | A few more words | |
+| `long` | As on a card. The alert is as high as it needs, and stays long enough to read it | |
 | `about` | What it is about. The next one about the same takes its place | |
 | `icon`, `color` | As on a card. Also `balance`, `battery`, `download`, `keyboard`, `mic`, `mic-off`, `moon`, `plug`, `screen` and `sun` | |
 | `level` | 0 to 100, as a bar | |
