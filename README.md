@@ -201,6 +201,24 @@ security problems privately, as [SECURITY.md](SECURITY.md) describes.
 If Skylight is useful to you, you can [sponsor COPPSARY on GitHub](https://github.com/sponsors/COPPSARY),
 which helps us keep working on it. It is optional, and a star or a good bug report helps too.
 
+## Contributors
+
+Thank you to everyone who has given their time to Skylight. Every fix, theme, idea and translation makes it better.
+
+<a href="https://github.com/COPPSARY/skylight/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=COPPSARY/skylight" alt="Pictures of everyone who has contributed to Skylight">
+</a>
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=coppsary%2Fskylight&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=coppsary/skylight&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=coppsary/skylight&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=coppsary/skylight&type=date&legend=top-left" />
+ </picture>
+</a>
+
 ## License
 
 [MIT](LICENSE). The fonts, Inter and Noto Sans Khmer, are under the SIL Open Font License, whose text is
