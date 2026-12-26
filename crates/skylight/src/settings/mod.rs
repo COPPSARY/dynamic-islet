@@ -831,11 +831,24 @@ impl Settings {
         let tab = tab_areas(self.page).into_iter().position(|a| inside(a, (x, y)));
         let on = self.spot().and_then(|at| {
             self.placed().find(|(_, _, r)| r.contains(&at.1)).and_then(|(n, item, r)| {
-                let mut areas: Vec<Area> = buttons(item, r.start).into_iter().map(|b| b.0).collect();
+                // The Mac draws the whole page on the processor, so it leaves out
+                // the tiles that look the same with the pointer on them.
+                let same = cfg!(target_os = "macos");
+                let mut areas: Vec<Area> = buttons(item, r.start)
+                    .into_iter()
+                    .filter(|b| !(same && matches!(b.1, Pick::Pet(_))))
+                    .map(|b| b.0)
+                    .collect();
                 if let Item::Themes { custom, .. } = item {
-                    for i in 0..PRESETS.len() + custom.len() + 1 {
+                    let last = PRESETS.len() + custom.len();
+                    for i in 0..=last {
                         let tile = theme_tile_area(r.start, i);
-                        areas.extend([delete_icon_area(tile), tile]);
+                        if !same || i == last {
+                            areas.extend([delete_icon_area(tile), tile]);
+                        } else if i >= PRESETS.len() {
+                            // Only the bin on a theme of one's own lights up.
+                            areas.push(delete_icon_area(tile));
+                        }
                     }
                 }
                 if let Item::List { options, .. } = item {
