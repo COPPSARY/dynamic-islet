@@ -260,6 +260,13 @@ pub enum Pick {
     /// Looks for new versions, and installs them without a click.
     PluginNews,
     PluginAuto,
+    /// GitHub pull request notifications and category switches.
+    GitHub,
+    GitHubChecks,
+    GitHubReviewRequests,
+    GitHubReviews,
+    GitHubMerges,
+    GitHubCheck,
 }
 
 #[derive(Clone, Copy, PartialEq)]

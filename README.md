@@ -173,6 +173,12 @@ browser are not sent unless you made the browser your favourite player.
 says nothing about you or your version. A new version is only downloaded and installed when you click
 **Update**. Turn the question off with **Check for updates**, under **General** in the settings.
 
+**GitHub pull requests.** Off by default. When turned on under **Notifications** in the settings, Skylight checks your open and
+recently merged pull requests through the [GitHub CLI](https://cli.github.com/) (`gh`). Install `gh`
+and sign in once with `gh auth login`; Skylight reuses that existing session and never requests,
+reads, prints or stores a GitHub token. Results stay in memory, and clicking an alert opens the pull
+request, review, or check run in your browser.
+
 ## Build
 
 You need [Rust](https://rustup.rs), and:

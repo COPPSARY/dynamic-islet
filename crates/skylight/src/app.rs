@@ -9,7 +9,7 @@ use crate::settings::Settings;
 use crate::shape::Shape;
 use crate::sources::levels::Levels;
 use crate::sources::voice::Trouble;
-use crate::sources::{self, ai, behind, lyrics, media, memory, notices, plugins, power, store, Event, Pane};
+use crate::sources::{self, ai, behind, github, lyrics, media, memory, notices, plugins, power, store, Event, Pane};
 use crate::render::icons;
 use crate::ui::{Layer, Ui};
 use crate::views::parts::icon;
@@ -33,7 +33,9 @@ use crate::views::{left, Activity, Camera, Column, Form, Pointer, EXPANDED_WIDTH
 use crate::window::{self, Windows, CANVAS};
 use crate::{connect, launch};
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::UI::Composition::{CompositionStretch, CompositionSurfaceBrush};
@@ -270,6 +272,15 @@ pub struct App {
     studio_base: Option<crate::custom::CustomTheme>,
     studio_shades: [(f32, f32, f32); 2],
     custom_trouble: Option<String>,
+    github: Option<github::Worker>,
+    github_gate: Arc<github::WorkerGate>,
+    github_gen: u64,
+    github_status: github::GhStatus,
+    github_queue: VecDeque<github::PrAlert>,
+    /// A message that came while the pointer was on a pull request.
+    status_pending: Option<Status>,
+    /// The message in the view still waits to be shown.
+    status_held: bool,
     #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
     host: os::Host,
 }
@@ -439,10 +450,14 @@ pub fn run() -> Result<()> {
     });
     ai::start();
     plugins::sync();
+    with(|a| a.sync_github());
     let done = os::listen();
     plugins::stop();
-    // Stop and join the config watcher before destroying windows or host state.
-    with(|a| a.config_watch = None);
+    // Stop the GitHub worker and config watcher before destroying windows or host state.
+    with(|a| {
+        a.github = None;
+        a.config_watch = None;
+    });
     APP.set(None);
     done
 }
@@ -623,6 +638,13 @@ impl App {
             studio_base: None,
             studio_shades: [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0)],
             custom_trouble,
+            github: None,
+            github_gate: github::WorkerGate::new(),
+            github_gen: 0,
+            github_status: github::GhStatus::Idle,
+            github_queue: VecDeque::new(),
+            status_pending: None,
+            status_held: false,
             host,
         })
     }
@@ -1335,6 +1357,7 @@ impl App {
                     }
                     self.status(Status::App(alert))?;
                 }
+                Event::GitHub { generation, news } => self.github(generation, news)?,
                 Event::Plugin(news) => self.plugin(news)?,
                 Event::Store => self.stored()?,
                 Event::Memory(apps) => {
@@ -1722,8 +1745,38 @@ impl App {
         }
     }
 
-    /// Shows a message about power or a device.
+    fn status_showing_github(&self) -> bool {
+        self.state.view() == View::Expanded(Kind::Status)
+            && self.views.status.as_ref().is_some_and(StatusView::is_github)
+    }
+
+    fn can_show_alert(&self, kind: Kind) -> bool {
+        let asks = self.views.ai.as_ref().is_some_and(|a| a.asking() || a.has_asks());
+        let used = (self.hover || self.typing()) && matches!(self.state.view(), View::Expanded(k) if k != kind);
+        if kind == Kind::Ai { !used || asks } else { !(used || asks) }
+    }
+
+    fn defer_status(&mut self) {
+        if !self.later.contains(&Kind::Status) {
+            self.later.push(Kind::Status);
+        }
+    }
+
+    /// Shows a message about power, a device, or from a plugin. It waits while
+    /// the pointer is on a pull request, which is there to be clicked.
     fn status(&mut self, status: Status) -> Result<()> {
+        if self.hover && self.status_showing_github() {
+            // The levels of a device come after it, and are no message of their own.
+            if !matches!(&status, Status::Device(d) if d.on && d.battery.any()) {
+                self.status_pending = Some(status);
+                self.defer_status();
+            }
+            return Ok(());
+        }
+        self.status_now(status)
+    }
+
+    fn status_now(&mut self, status: Status) -> Result<()> {
         let news = match &mut self.views.status {
             Some(view) => view.replace(&self.ui, status)?,
             None => {
@@ -1732,6 +1785,51 @@ impl App {
             }
         };
         if news { self.alert(Kind::Status) } else { Ok(()) }
+    }
+
+    fn github(&mut self, generation: u64, news: github::News) -> Result<()> {
+        if !github::accept_event(self.github_gen, self.config.github, generation) {
+            return Ok(());
+        }
+        match news {
+            github::News::Status(status) => {
+                self.github_status = status;
+                self.fill_settings(Some(Page::Notices), None)
+            }
+            github::News::Alerts(alerts) => {
+                let cats = self.config.github_categories();
+                for alert in alerts {
+                    push_github_alert(&mut self.github_queue, alert, cats);
+                }
+                self.next_github_alert()
+            }
+        }
+    }
+
+    fn next_github_alert(&mut self) -> Result<()> {
+        let cats = self.config.github_categories();
+        prune_github_queue(&mut self.github_queue, cats);
+        if self.github_queue.is_empty() {
+            return Ok(());
+        }
+        let asks = self.views.ai.as_ref().is_some_and(|a| a.asking() || a.has_asks());
+        if self.gone() && !self.config.alerts && !asks {
+            self.github_queue.clear();
+            return Ok(());
+        }
+        let status_busy = self.state.view() == View::Expanded(Kind::Status)
+            || self.status_pending.is_some()
+            || self.status_held;
+        let can_show = self.can_show_alert(Kind::Status) && !status_busy;
+        if !can_show {
+            self.defer_status();
+            return Ok(());
+        }
+        if let Some(alert) = take_next_github_alert(&mut self.github_queue, cats, true) {
+            self.status_now(Status::GitHub(alert))
+        } else {
+            Ok(())
+        }
     }
 
     /// The charger or the battery may have changed.
@@ -1930,6 +2028,18 @@ impl App {
             return self.status(next);
         }
         while let Some(kind) = self.later.pop() {
+            if kind == Kind::Status {
+                if let Some(pending) = self.status_pending.take() {
+                    return self.status(pending);
+                }
+                if self.status_held {
+                    return self.alert(kind);
+                }
+                if !self.github_queue.is_empty() {
+                    return self.next_github_alert();
+                }
+                continue;
+            }
             let current = match kind {
                 // It comes another time.
                 Kind::Pet => false,
@@ -1943,7 +2053,7 @@ impl App {
                 return self.alert(kind);
             }
         }
-        Ok(())
+        self.next_github_alert()
     }
 
     fn media(
@@ -2491,7 +2601,11 @@ impl App {
         if if kind == Kind::Ai { used && !asks } else { used || asks } {
             self.later.retain(|k| *k != kind);
             self.later.push(kind);
+            self.status_held |= kind == Kind::Status;
             return self.refresh();
+        }
+        if kind == Kind::Status {
+            self.status_held = false;
         }
         if self.gone() && !self.config.alerts && !asks {
             return self.end_alert();
@@ -2503,6 +2617,7 @@ impl App {
         self.mind.stir(Instant::now());
         self.state.alert(kind);
         self.start(Timer::Alert, match kind {
+            Kind::Status if self.views.status.as_ref().is_some_and(StatusView::is_github) => ALERT,
             Kind::Status => self.views.status.as_ref().and_then(StatusView::stays).unwrap_or(BRIEF),
             Kind::Update => {
                 self.mentioned();
@@ -2644,6 +2759,38 @@ fn tool_wanted(config: &Config, tool: usize) -> bool {
 /// `settings.txt` must never grant consent across restarts.
 fn should_renew_tool(configured: bool, available: bool, already_authorized: bool) -> bool {
     configured && available && already_authorized
+}
+
+const GITHUB_QUEUE_CAP: usize = 20;
+
+fn push_github_alert(
+    queue: &mut VecDeque<github::PrAlert>,
+    alert: github::PrAlert,
+    categories: github::Categories,
+) {
+    if !alert.kind.category_enabled(categories) {
+        return;
+    }
+    while queue.len() >= GITHUB_QUEUE_CAP {
+        queue.pop_front();
+    }
+    queue.push_back(alert);
+}
+
+fn prune_github_queue(queue: &mut VecDeque<github::PrAlert>, categories: github::Categories) {
+    queue.retain(|alert| alert.kind.category_enabled(categories));
+}
+
+fn take_next_github_alert(
+    queue: &mut VecDeque<github::PrAlert>,
+    categories: github::Categories,
+    can_show: bool,
+) -> Option<github::PrAlert> {
+    prune_github_queue(queue, categories);
+    if !can_show {
+        return None;
+    }
+    queue.pop_front()
 }
 
 #[cfg(test)]
@@ -2825,5 +2972,51 @@ mod tests {
         // Disabled or unavailable tools are never renewed.
         assert!(!should_renew_tool(false, true, true));
         assert!(!should_renew_tool(true, false, true));
+    }
+
+    #[test]
+    fn github_queue_preserves_deferred_prunes_categories_and_caps() {
+        let make = |id: &str, kind: github::AlertKind| github::PrAlert {
+            dedupe_key: id.into(),
+            pr_id: id.into(),
+            repo: "org/repo".into(),
+            number: 1,
+            title: id.into(),
+            url: "https://github.com/org/repo/pull/1".into(),
+            kind,
+        };
+        let check_kind = github::AlertKind::CheckPassed {
+            name: "ci".into(),
+            outcome: github::CheckOutcome::Success,
+        };
+        let all = github::Categories::default();
+
+        // Deferred while another card is active -> neither alert is popped or overwritten.
+        let mut q = VecDeque::new();
+        push_github_alert(&mut q, make("a1", check_kind.clone()), all);
+        push_github_alert(&mut q, make("a2", github::AlertKind::Merged), all);
+        assert!(take_next_github_alert(&mut q, all, false).is_none());
+        assert_eq!(q.len(), 2);
+        assert_eq!(q[0].pr_id, "a1");
+        assert_eq!(q[1].pr_id, "a2");
+
+        // Disabling checks prunes queued check alerts immediately.
+        let no_checks = github::Categories { checks: false, ..all };
+        prune_github_queue(&mut q, no_checks);
+        assert_eq!(q.len(), 1);
+        assert_eq!(q[0].pr_id, "a2");
+
+        // Revalidating on take drops newly disabled categories even if prune wasn't called yet.
+        let no_merges = github::Categories { merged: false, ..no_checks };
+        assert!(take_next_github_alert(&mut q, no_merges, true).is_none());
+        assert!(q.is_empty());
+
+        // Queue cap of 20 drops the oldest alerts.
+        for i in 0..25 {
+            push_github_alert(&mut q, make(&format!("m{i}"), github::AlertKind::Merged), all);
+        }
+        assert_eq!(q.len(), GITHUB_QUEUE_CAP);
+        assert_eq!(q.front().unwrap().pr_id, "m5");
+        assert_eq!(q.back().unwrap().pr_id, "m24");
     }
 }

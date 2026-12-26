@@ -12,6 +12,7 @@ use crate::render::text::{style, Align};
 use crate::shape::Shape;
 use crate::sources::bluetooth::Device;
 use crate::sources::alert::Alert;
+use crate::sources::github::{self, AlertKind, PrAlert, ReviewState};
 use crate::sources::plugins;
 use crate::sources::power::{Change, TOGETHER};
 use crate::ui::{ms, Layer, Ui};
@@ -25,9 +26,11 @@ pub(super) const GREEN: Rgb = (0.19, 0.82, 0.35);
 const YELLOW: Rgb = (1.0, 0.84, 0.04);
 pub(super) const RED: Rgb = (1.0, 0.27, 0.23);
 const BLUE: Rgb = (0.25, 0.61, 1.0);
+const PURPLE: Rgb = (0.68, 0.44, 0.98);
 const GREY: Rgb = (0.62, 0.62, 0.66);
 
 const WIDE: f32 = 360.0;
+const GH_WIDE: f32 = 420.0;
 const TALL: f32 = 78.0;
 /// The charger only stretches the pill, like on a phone.
 const SLIM: (f32, f32) = (300.0, PILL + 4.0);
@@ -50,6 +53,8 @@ pub enum Status {
     Example(Device),
     /// Told by the app of a plugin.
     App(Alert),
+    /// GitHub pull request notification.
+    GitHub(PrAlert),
 }
 
 /// How a message looks.
@@ -61,6 +66,85 @@ struct Look {
     level: Option<u8>,
     bar: Option<u8>,
     slim: bool,
+}
+
+fn github_note(alert: &PrAlert) -> String {
+    let repo = github::sanitize_text(&alert.repo, 120);
+    let title = github::sanitize_text(&alert.title, 160);
+    let head = match (!repo.is_empty(), alert.number > 0) {
+        (true, true) => format!("{repo} #{}", alert.number),
+        (true, false) => repo,
+        (false, true) => format!("PR #{}", alert.number),
+        (false, false) => String::new(),
+    };
+    match (!head.is_empty(), !title.is_empty()) {
+        (true, true) => format!("{head} \u{b7} {title}"),
+        (true, false) => head,
+        (false, true) => title,
+        (false, false) => tr("Pull request").into(),
+    }
+}
+
+fn github_look(alert: &PrAlert) -> Look {
+    let (title, icon, tint) = match &alert.kind {
+        AlertKind::CheckPassed { name, .. } => {
+            let name = github::sanitize_text(name, 80);
+            let title = if name.is_empty() {
+                tr("Check passed").into()
+            } else {
+                fill(tr("{name} passed"), &[("name", &name.as_str())])
+            };
+            (title, &icons::CHECK, GREEN)
+        }
+        AlertKind::CheckFailed { name, .. } => {
+            let name = github::sanitize_text(name, 80);
+            let title = if name.is_empty() {
+                tr("Check failed").into()
+            } else {
+                fill(tr("{name} failed"), &[("name", &name.as_str())])
+            };
+            (title, &icons::CROSS, RED)
+        }
+        AlertKind::ReviewRequested => (tr("Review requested").into(), &icons::BELL, BLUE),
+        AlertKind::ReviewRequestRemoved => (tr("Review request removed").into(), &icons::BELL, GREY),
+        AlertKind::ReviewSubmitted { reviewer, state } => {
+            let (icon, tint, fallback) = match state {
+                ReviewState::Approved => (&icons::CHECK, GREEN, tr("Approved")),
+                ReviewState::ChangesRequested => (&icons::ALERT, RED, tr("Changes requested")),
+                ReviewState::Commented => (&icons::QUOTE, BLUE, tr("Commented")),
+                ReviewState::Dismissed => (&icons::QUOTE, GREY, tr("Review dismissed")),
+                ReviewState::Pending | ReviewState::Unknown(_) => (&icons::QUOTE, BLUE, tr("Reviewed")),
+            };
+            let title = match reviewer
+                .as_deref()
+                .map(|s| github::sanitize_text(s, 64))
+                .filter(|s| !s.is_empty())
+            {
+                Some(who) => {
+                    let said = match state {
+                        ReviewState::Approved => tr("{who} approved"),
+                        ReviewState::ChangesRequested => tr("{who} requested changes"),
+                        ReviewState::Commented => tr("{who} commented"),
+                        ReviewState::Dismissed => tr("{who} dismissed a review"),
+                        ReviewState::Pending | ReviewState::Unknown(_) => tr("{who} reviewed"),
+                    };
+                    fill(said, &[("who", &who.as_str())])
+                }
+                None => fallback.into(),
+            };
+            (title, icon, tint)
+        }
+        AlertKind::Merged => (tr("Pull request merged").into(), &icons::GO, PURPLE),
+    };
+    Look {
+        title,
+        note: github_note(alert),
+        icon,
+        tint,
+        level: None,
+        bar: None,
+        slim: false,
+    }
 }
 
 impl Status {
@@ -124,6 +208,7 @@ impl Status {
                 let tint = a.tint.map_or(crate::theme::ink(), super::plugin::light);
                 Look { bar: a.level.filter(|_| slim), slim, ..look(&a.title, &a.text, super::plugin::glyph(&a.icon), tint) }
             }
+            Self::GitHub(alert) => github_look(alert),
         }
     }
 }
@@ -170,7 +255,7 @@ impl StatusView {
             data,
             more: String::new(),
             since: Instant::now(),
-            card: ui.layer((WIDE, TALL), |_| Ok(()))?,
+            card: ui.layer((GH_WIDE, TALL), |_| Ok(()))?,
             sign: ui.layer((SIGN, SIGN), |_| Ok(()))?,
             bubble: ui.layer((PILL, PILL), |_| Ok(()))?,
             ring, circle, pen, charge, cell, fill,
@@ -222,6 +307,10 @@ impl StatusView {
             Some(old) => old.remove(&self.content),
             None => Ok(()),
         }
+    }
+
+    pub fn is_github(&self) -> bool {
+        matches!(self.data, Status::GitHub(_))
     }
 
     /// Shows something new. True when it needs an alert of its own, false when
@@ -433,6 +522,9 @@ impl Activity for StatusView {
     }
 
     fn size(&self, _: Form) -> (f32, f32) {
+        if matches!(self.data, Status::GitHub(_)) {
+            return (GH_WIDE, TALL);
+        }
         if let Some(card) = &self.device {
             return (card.wide(), super::device::TALL);
         }
@@ -481,8 +573,12 @@ impl Activity for StatusView {
         Ok(false)
     }
 
-    /// Goes to the page of the system settings this is about.
+    /// Goes to the page of the system settings this is about, or opens the PR.
     fn open(&self) {
+        if let Status::GitHub(alert) = &self.data {
+            let _ = github::open_pr_url(&alert.url);
+            return;
+        }
         crate::launch::settings(match &self.data {
             Status::Power(_) => Place::Power,
             Status::Device(_) | Status::Example(_) => Place::Bluetooth,
@@ -492,6 +588,101 @@ impl Activity for StatusView {
                 }
                 return;
             }
+            Status::GitHub(_) => return,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use github::CheckOutcome;
+
+    fn sample(kind: AlertKind, repo: &str, number: u64, title: &str) -> PrAlert {
+        PrAlert {
+            dedupe_key: "k".into(),
+            pr_id: "PR_1".into(),
+            repo: repo.into(),
+            number,
+            title: title.into(),
+            url: "https://github.com/org/repo/pull/42".into(),
+            kind,
+        }
+    }
+
+    #[test]
+    fn github_alert_variants_have_distinct_titles_and_tints() {
+        let passed = github_look(&sample(
+            AlertKind::CheckPassed { name: "build".into(), outcome: CheckOutcome::Success },
+            "org/repo", 42, "Fix bug",
+        ));
+        assert_eq!(passed.title, "build passed");
+        assert_eq!(passed.note, "org/repo #42 \u{b7} Fix bug");
+        assert_eq!(passed.tint, GREEN);
+        assert!(!passed.slim);
+
+        let failed = github_look(&sample(
+            AlertKind::CheckFailed { name: "lint".into(), outcome: CheckOutcome::Failure },
+            "org/repo", 42, "Fix bug",
+        ));
+        assert_eq!(failed.title, "lint failed");
+        assert_eq!(failed.tint, RED);
+
+        let req = github_look(&sample(AlertKind::ReviewRequested, "org/repo", 42, "Fix bug"));
+        assert_eq!(req.title, "Review requested");
+        assert_eq!(req.tint, BLUE);
+
+        let approved = github_look(&sample(
+            AlertKind::ReviewSubmitted { reviewer: Some("alice".into()), state: ReviewState::Approved },
+            "org/repo", 42, "Fix bug",
+        ));
+        assert_eq!(approved.title, "alice approved");
+        assert_eq!(approved.tint, GREEN);
+
+        let changes = github_look(&sample(
+            AlertKind::ReviewSubmitted { reviewer: None, state: ReviewState::ChangesRequested },
+            "org/repo", 42, "Fix bug",
+        ));
+        assert_eq!(changes.title, "Changes requested");
+        assert_eq!(changes.tint, RED);
+
+        let merged = github_look(&sample(AlertKind::Merged, "org/repo", 42, "Fix bug"));
+        assert_eq!(merged.title, "Pull request merged");
+        assert_eq!(merged.tint, PURPLE);
+    }
+
+    #[test]
+    fn github_alert_handles_missing_metadata_gracefully() {
+        let empty = github_look(&sample(
+            AlertKind::CheckFailed { name: "  ".into(), outcome: CheckOutcome::Failure },
+            "", 0, "  ",
+        ));
+        assert_eq!(empty.title, "Check failed");
+        assert_eq!(empty.note, "Pull request");
+
+        let only_num = github_look(&sample(AlertKind::Merged, "", 7, ""));
+        assert_eq!(only_num.note, "PR #7");
+
+        let only_repo = github_look(&sample(AlertKind::Merged, "org/repo", 0, ""));
+        assert_eq!(only_repo.note, "org/repo");
+
+        let only_title = github_look(&sample(AlertKind::Merged, "", 0, "Ship it"));
+        assert_eq!(only_title.note, "Ship it");
+    }
+
+    #[test]
+    fn github_alert_sanitizes_newlines_control_chars_and_bidi() {
+        let look = github_look(&sample(
+            AlertKind::CheckFailed {
+                name: "ci\n\u{0007}\u{202e}job".into(),
+                outcome: CheckOutcome::Failure,
+            },
+            "org/\nrepo\u{202e}",
+            42,
+            "fix\r\nbug\u{001b}[31m\u{2066}title",
+        ));
+        assert!(!look.title.contains('\n') && !look.title.contains('\u{0007}') && !look.title.contains('\u{202e}'));
+        assert!(look.title.contains('\u{25a1}'));
+        assert!(!look.note.contains('\n') && !look.note.contains('\r') && !look.note.contains('\u{001b}') && !look.note.contains('\u{202e}') && !look.note.contains('\u{2066}'));
     }
 }

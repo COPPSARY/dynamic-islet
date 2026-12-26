@@ -13,6 +13,7 @@ pub mod bluetooth;
 pub mod calls;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod fastpair;
+pub mod github;
 pub mod levels;
 pub mod lyrics;
 pub mod media;
@@ -113,6 +114,8 @@ pub enum Event {
     Store,
     /// The app of a plugin tells something at once.
     Alert(alert::Alert),
+    /// GitHub pull request alerts or status updates from the background worker.
+    GitHub { generation: u64, news: github::News },
     /// What Windows sends to a window arrives this way.
     #[cfg(target_os = "linux")]
     Desktop(Desktop),

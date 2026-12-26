@@ -20,6 +20,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Bluetooth devices", "airpods earphones headset mouse controller gamepad speaker connect"),
     ("Low battery at", "power charge percent"),
     ("Charging and power mode", "battery plug energy"),
+    ("GitHub pull requests", "pr merge review checks ci"),
     ("Show calls", "meeting microphone mute phone voice"),
     ("Synced lyrics", "song words karaoke"),
     ("Work", "pomodoro timer minutes focus"),
