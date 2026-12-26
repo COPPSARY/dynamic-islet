@@ -548,8 +548,10 @@ fn older(dir: &Path, now: i64) -> Vec<PathBuf> {
 }
 
 /// Asks the file itself. What Windows lists for a folder stays as it was for as
-/// long as the tool keeps the file open.
+/// long as the tool keeps the file open. Chats that rest are packed into files
+/// of another kind, which are left out.
 fn measure(path: PathBuf) -> Option<Log> {
+    path.extension().filter(|e| *e == "jsonl")?;
     let m = fs::metadata(&path).ok()?;
     Some((path, m.len(), seconds(&m)?))
 }
@@ -857,6 +859,17 @@ mod tests {
         }
         // The newest is read all the same, for its limits.
         assert_eq!(phases(&mut Watcher::default(), &logs, 30), [None]);
+    }
+
+    #[test]
+    fn packed_logs_are_left_out() {
+        let logs = Logs::new("packed");
+        for day in ["01", "18", "19", "20"] {
+            let (_, mut file) = logs.open(day, "a.jsonl.zst");
+            write(&mut file, 0, "task_started");
+            date(&file, NOON);
+        }
+        assert_eq!(phases(&mut Watcher::default(), &logs, 1), []);
     }
 
     #[test]
