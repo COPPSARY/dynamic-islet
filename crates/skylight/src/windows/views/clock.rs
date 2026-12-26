@@ -36,6 +36,11 @@ pub(super) fn day(at: i64) -> String {
     local(at).map_or(String::new(), |d| format!("{:04}-{:02}-{:02}", d.wYear, d.wMonth, d.wDay))
 }
 
+/// The local date and time, such as 2026-12-31 09:05.
+pub(super) fn stamp(at: i64) -> String {
+    local(at).map_or(String::new(), |d| format!("{:04}-{:02}-{:02} {:02}:{:02}", d.wYear, d.wMonth, d.wDay, d.wHour, d.wMinute))
+}
+
 /// The weekday and the day of the month.
 pub(super) fn date(at: i64) -> String {
     use windows::Win32::Globalization::*;

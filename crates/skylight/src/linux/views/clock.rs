@@ -67,6 +67,11 @@ pub(super) fn day(at: i64) -> String {
     format(at, "%Y-%m-%d")
 }
 
+/// The local date and time, such as 2026-12-31 09:05.
+pub(super) fn stamp(at: i64) -> String {
+    format(at, "%Y-%m-%d %H:%M")
+}
+
 /// The weekday and the day of the month.
 pub(super) fn date(at: i64) -> String {
     let lang = crate::i18n::current();
