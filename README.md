@@ -6,7 +6,7 @@
 
 **A lightweight, native island for the top of your Windows 11, macOS or Linux desktop.**
 
-[![Discord](https://img.shields.io/badge/Discord-Join%20our%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/DUW79VUNT)
+[![Discord](https://img.shields.io/badge/Discord-Join%20our%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/DPw3gTY59w)
 [![Latest release](https://img.shields.io/github/v/release/COPPSARY/skylight?label=release)](https://github.com/COPPSARY/skylight/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Systems](https://img.shields.io/badge/runs%20on-Windows%20%7C%20macOS%20%7C%20Linux-informational)
