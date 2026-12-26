@@ -140,7 +140,8 @@ pub struct Calendar {
 
 impl Calendar {
     pub fn new(ui: &Ui, main: &Shape, bubble: &Shape) -> Result<Self> {
-        let card = ui.layer((W, TALL), |_| Ok(()))?;
+        // It gets its size, and the memory for that, when it is first opened.
+        let card = ui.layer((1.0, 1.0), |_| Ok(()))?;
         let today = (Month::new(1970, 1), 1);
         let me = Self {
             wide_card: W,
@@ -188,6 +189,7 @@ impl Calendar {
             return Ok(());
         }
         let (width, shown, today, first) = (self.wide_card, self.shown, self.today, self.first);
+        self.card.resize(ui, (width, TALL))?;
         let arrows = arrows(width);
         self.back_at = None;
         if shown == today.0 {
@@ -278,7 +280,6 @@ impl Activity for Calendar {
             return Ok(());
         }
         (self.from, self.wide_card) = (col.from, col.width);
-        self.card.resize(ui, (col.width, TALL))?;
         self.card.visual.SetOffset(ui.v3((col.from, 0.0)))?;
         self.draw(ui)
     }
