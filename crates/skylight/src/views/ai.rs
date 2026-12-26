@@ -75,7 +75,7 @@ const NEWS_X: f32 = PAD + 56.0;
 /// The line about a step: where it starts, the longest it gets, and the room for
 /// the ring behind it.
 const LINE_X: f32 = 35.0;
-const LINE: f32 = 340.0;
+const LINE: f32 = 360.0;
 const RING: f32 = 38.0;
 const WORDS: Style = style(13.5, 500.0, Align::Left);
 const NAME: Style = style(13.5, 650.0, Align::Left);
@@ -573,17 +573,19 @@ impl Ai {
         if new == self.told && !afresh {
             return Ok(());
         }
-        // Where each part is, until there is no more room.
-        let (mut places, mut x) = (vec![], 0.0);
+        let how = |part: &telling::Part| if part.bold { NAME } else { WORDS };
+        let gap = |i: usize| if i > 0 && new.1[i].apart { SPACE } else { 0.0 };
+        let mut widths = vec![];
         for part in &new.1 {
-            let how = if part.bold { NAME } else { WORDS };
-            x += if part.apart && x > 0.0 { SPACE } else { 0.0 };
-            let wide = (ui.text.width(&part.text, how)?.ceil() + 1.0).min(LINE - x);
-            if wide <= 0.0 {
-                break;
-            }
-            places.push((part, how, x, wide));
-            x += wide;
+            widths.push(ui.text.width(&part.text, how(part))?.ceil() + 1.0);
+        }
+        let all = widths.iter().sum::<f32>() + (0..widths.len()).map(gap).sum::<f32>();
+        telling::fit(&mut widths, all - LINE);
+        let (mut places, mut x) = (vec![], 0.0);
+        for (i, part) in new.1.iter().enumerate() {
+            x += gap(i);
+            places.push((part, how(part), x, widths[i]));
+            x += widths[i];
         }
         self.line_width = x;
         self.line.resize(ui, (x.max(1.0), PILL))?;

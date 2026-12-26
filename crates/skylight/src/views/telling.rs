@@ -121,6 +121,8 @@ impl Teller {
 /// Longest names of files and folders, in characters.
 const FILE: usize = 28;
 const FOLDER: usize = 22;
+/// The same where both are on one line.
+const BOTH: (usize, usize) = (15, 12);
 
 /// A part of the line. The name of the tool stands out.
 #[derive(Clone, Debug, PartialEq)]
@@ -134,7 +136,9 @@ pub struct Part {
 /// The line about a step of the tool called `tool`. `among` is for when it has
 /// other sessions too, and says which one it is with the folder.
 pub fn line(tool: &str, step: Option<&Step>, folder: &str, among: bool) -> Vec<Part> {
-    let folder = short(folder, FOLDER);
+    let both = among && step.is_some();
+    let (most, least) = if both { BOTH } else { (FILE, FOLDER) };
+    let folder = short(folder, least);
     let (words, file) = match step {
         None if folder.is_empty() => (tr("{tool} is working"), None),
         None => (tr("{tool} is working on {folder}"), None),
@@ -149,7 +153,7 @@ pub fn line(tool: &str, step: Option<&Step>, folder: &str, among: bool) -> Vec<P
         Some(Step::Page) => (tr("{tool} reading a web page"), None),
         Some(Step::Helper) => (tr("{tool} working with a helper"), None),
     };
-    let file = short(file.map_or("", String::as_str), FILE);
+    let file = short(file.map_or("", String::as_str), most);
     // Split first, or a folder with that name would be taken for the tool.
     let (before, after) = words.split_once("{tool}").unwrap_or(("", words));
     let mut parts: Vec<Part> = vec![];
@@ -162,10 +166,18 @@ pub fn line(tool: &str, step: Option<&Step>, folder: &str, among: bool) -> Vec<P
     add(&filled(before), false, false);
     add(tool, true, before.ends_with(' '));
     add(&filled(after), false, after.starts_with(' '));
-    if among && step.is_some() && !folder.is_empty() {
+    if both && !folder.is_empty() {
         add(&format!("\u{b7} {folder}"), false, true);
     }
     parts
+}
+
+/// Takes what is too much from the longest part, so that no part is lost.
+pub fn fit(widths: &mut [f32], over: f32) {
+    let longest = widths.iter_mut().max_by(|a, b| a.total_cmp(b));
+    if let Some(longest) = longest.filter(|_| over > 0.0) {
+        *longest = (*longest - over).max(0.0);
+    }
 }
 
 /// Cuts a long name in its middle, so that its beginning and its kind stay.
@@ -296,6 +308,19 @@ mod tests {
         assert_eq!(text(&line("Claude", Some(&Step::Test), "my-site", true)), "Claude running tests \u{b7} my-site");
         // Names that look like something else are only names.
         assert_eq!(text(&line("Claude", None, "{tool} {file}", false)), "Claude is working on {tool} {file}");
+    }
+
+    #[test]
+    fn a_long_name_leaves_room_for_the_folder() {
+        let edit = Step::Edit(Some("AVeryLongComponentNameThatGoesOn.test.tsx".into()));
+        let parts = line("Claude", Some(&edit), "a-rather-long-folder-name", true);
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[2].text, format!("\u{b7} {}", short("a-rather-long-folder-name", BOTH.1)));
+        let mut widths = [46.0, 260.0, 90.0];
+        fit(&mut widths, 56.0);
+        assert_eq!(widths, [46.0, 204.0, 90.0]);
+        fit(&mut widths, -10.0);
+        assert_eq!(widths, [46.0, 204.0, 90.0]);
     }
 
     #[test]
