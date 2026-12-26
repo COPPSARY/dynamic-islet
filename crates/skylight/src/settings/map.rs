@@ -50,14 +50,18 @@ pub fn names() -> impl std::iter::Iterator<Item = &'static str> {
 
 /// The section that a page is in. The studio is reached from the themes.
 pub(super) fn section(page: Page) -> usize {
-    let page = if matches!(page, Page::Studio | Page::Editor) { Page::Look } else { page };
+    let page = match page {
+        Page::Studio | Page::Editor => Page::Look,
+        Page::Plugin => Page::Plugins,
+        _ => page,
+    };
     SECTIONS.iter().position(|s| s.tabs.iter().any(|t| t.0 == page)).unwrap_or(0)
 }
 
 /// The tabs above a page. The studio, the search and a page that is alone have none.
 pub(super) fn tabs(page: Page) -> &'static [(Page, &'static str)] {
     let all = SECTIONS[section(page)].tabs;
-    if all.len() < 2 || matches!(page, Page::Studio | Page::Editor | Page::Search) { &[] } else { all }
+    if all.len() < 2 || matches!(page, Page::Studio | Page::Editor | Page::Plugin | Page::Search) { &[] } else { all }
 }
 
 /// Where each tab is. They end beside the button to close.

@@ -50,7 +50,7 @@ const MAX_LIST: usize = 4;
 /// Reply page: a bar on top, then at most this much text.
 const HEAD: f32 = 54.0;
 const PAGE: f32 = 256.0;
-const BODY: Style = style(14.0, 450.0, Align::Left);
+pub(super) const BODY: Style = style(14.0, 450.0, Align::Left);
 const ASK_TOP: f32 = 64.0;
 const ASK_PAGE: f32 = 108.0;
 const BUTTON: f32 = 36.0;
@@ -1415,7 +1415,7 @@ fn draw_options(c: &Canvas, card: &Card, q: &Question, typing: bool, width: f32)
 }
 
 /// Scroll position of a text `long` DIPs tall in a box of height `h`.
-fn thumb(c: &Canvas, top: f32, h: f32, long: f32, from: f32, width: f32) -> Result<()> {
+pub(super) fn thumb(c: &Canvas, top: f32, h: f32, long: f32, from: f32, width: f32) -> Result<()> {
     if long <= h {
         return Ok(());
     }

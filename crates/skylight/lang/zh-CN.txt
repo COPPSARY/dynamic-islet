@@ -673,6 +673,7 @@ wants to access your account = 想要访问你的账户
 {level}% left. Plug in soon = 剩余 {level}%，请尽快充电
 {name} Copy = {name} 副本
 {name} failed = {name} 未通过
+{name} gets what you set here. Skylight itself sends it nowhere = {name} 会收到此处的设置。Skylight 本身不会将其发送到任何地方
 {name} passed = {name} 已通过
 {n} left = 剩余 {n} 项
 {n} people = {n} 人

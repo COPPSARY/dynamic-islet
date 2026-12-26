@@ -204,7 +204,7 @@ impl Settings {
                 let lit = self.spot().is_some_and(|p| inside(button, p)) || self.open_list().is_some();
                 c.card(button, 14.0, &c.white(if lit { 0.16 } else { 0.09 })?);
                 let text = (button.0 + 14.0, button.1, button.2 - 42.0, button.3);
-                c.text.draw(c.dc, at.map_or("", |n| options[n]), style(13.0, 560.0, Align::Left), text, &c.white(1.0)?)?;
+                c.text.draw(c.dc, at.map_or("", |n| &*options[n]), style(13.0, 560.0, Align::Left), text, &c.white(1.0)?)?;
                 icon(c, &icons::DOWN, (button.0 + button.2 - 17.0, middle), 13.0, 0.6)
             }
             Item::Themes { active_preset, active_custom, custom } => {
@@ -243,6 +243,28 @@ impl Settings {
             Item::CustomRow { theme, active } => self.draw_custom_row(ui, c, theme, *active, y),
             Item::Preview(theme) => self.draw_preview(ui, c, theme, y),
             Item::RenameField { target, name } => self.draw_rename_field(c, target, name, y),
+            Item::Input { label, note, value, hint, secret, target } => {
+                let all = buttons(item, y);
+                let field = all[0].0;
+                self.label(c, label, note, y, h, field.0 - X - INSET * 2.0, white, 1.0)?;
+                let typed = self.rename_edit.as_ref().filter(|(t, _)| t == target).map(|(_, s)| s.as_str());
+                let text = match (typed, *secret) {
+                    (Some(typed), true) => "\u{2022}".repeat(typed.chars().count().min(26)),
+                    (None, true) if !value.is_empty() => "\u{2022}".repeat(10),
+                    // The end of a long one is what is being typed.
+                    (Some(typed), false) => typed.chars().skip(typed.chars().count().saturating_sub(26)).collect(),
+                    _ => value.clone(),
+                };
+                self.draw_input(c, field, &text, typed.is_some())?;
+                if text.is_empty() && typed.is_none() {
+                    c.text.draw(c.dc, hint, style(13.0, 480.0, Align::Left), (field.0 + 10.0, field.1, field.2 - 20.0, field.3), &c.white(0.45)?)?;
+                }
+                if let Some((area, _)) = all.get(1) {
+                    let over = self.spot().is_some_and(|at| inside(*area, at));
+                    icon(c, &icons::TRASH, (area.0 + area.2 / 2.0, area.1 + area.3 / 2.0), 17.0, if over { 1.0 } else { 0.5 })?;
+                }
+                Ok(())
+            }
             Item::Pets { now, names } => {
                 self.draw_stage(c, *now, names, y)?;
                 draw_pets(ui, c, *now, names, self.presented().and_then(|p| p.0), y)
@@ -320,9 +342,10 @@ impl Settings {
             }
             room -= area.2 + 6.0;
         }
-        if let Some(area) = site {
+        let gear = buttons.iter().find(|b| b.0.2 < W && matches!(b.1, Pick::PluginSettings(_))).map(|b| b.0);
+        for (area, shape) in [(gear, &icons::GEAR), (site, &icons::GO)].into_iter().filter_map(|(a, i)| Some((a?, i))) {
             let over = self.spot().is_some_and(|at| inside(area, at));
-            icon(c, &icons::GO, (area.0 + area.2 / 2.0, area.1 + area.3 / 2.0), 20.0, if over { 1.0 } else { 0.5 })?;
+            icon(c, shape, (area.0 + area.2 / 2.0, area.1 + area.3 / 2.0), 20.0, if over { 1.0 } else { 0.5 })?;
             room -= area.2 + 6.0;
         }
         let name = style(14.5, 560.0, Align::Left);

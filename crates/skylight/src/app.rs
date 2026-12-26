@@ -246,6 +246,8 @@ pub struct App {
     /// The background picture, what it is, and its height for a width of 1.
     picture: CompositionSurfaceBrush,
     loaded: Option<(crate::theme::Art, f32)>,
+    /// Moves it, if it can.
+    reel: Option<crate::sources::reel::Reel>,
     /// Leads to the settings. Sits in the bubble beside the open island.
     gear: Layer,
     /// The user's own things on the bar, and the battery as last read. The
@@ -270,6 +272,8 @@ pub struct App {
     studio_draft: Option<crate::custom::CustomTheme>,
     /// The draft as the editor was opened.
     studio_base: Option<crate::custom::CustomTheme>,
+    /// The plugin whose settings are on show.
+    plugin_page: Option<String>,
     studio_shades: [(f32, f32, f32); 2],
     custom_trouble: Option<String>,
     github: Option<github::Worker>,
@@ -615,6 +619,7 @@ impl App {
             trimming: false,
             trimmed: Instant::now(),
             loaded: None,
+            reel: None,
             rested: 0.0,
             drawn: (0.0, 0.0, 0.0),
             area: (0.0, 0.0, 0.0),
@@ -636,6 +641,7 @@ impl App {
             custom_store,
             studio_draft: None,
             studio_base: None,
+            plugin_page: None,
             studio_shades: [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0)],
             custom_trouble,
             github: None,
@@ -1359,6 +1365,10 @@ impl App {
                 }
                 Event::GitHub { generation, news } => self.github(generation, news)?,
                 Event::Plugin(news) => self.plugin(news)?,
+                Event::PluginSettings(id) => {
+                    self.plugin_page = Some(id);
+                    self.open_settings(Page::Plugin)?;
+                }
                 Event::Store => self.stored()?,
                 Event::Memory(apps) => {
                     if let Some(view) = &mut self.views.memory {
@@ -1375,6 +1385,7 @@ impl App {
                 #[cfg(target_os = "linux")]
                 Event::Desktop(news) => self.desktop(news)?,
                 Event::Picture(got) => self.pictured(got.map(|p| *p))?,
+                Event::Reel(frame) => self.reeled(&frame)?,
                 Event::Behind(Pane::Settings, shot) => {
                     if let Some(settings) = &mut self.settings {
                         settings.show_behind(&self.ui, shot)?;
@@ -1648,6 +1659,7 @@ impl App {
             }
         }
         // It says there what went wrong.
+        self.fill_settings(Some(Page::Plugin), None)?;
         self.fill_settings(Some(Page::Plugins), None)
     }
 

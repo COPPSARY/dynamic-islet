@@ -34,6 +34,25 @@ These are optional. The installer names the missing ones, and the rest works wit
 
 ## Install
 
+### Arch Linux (not published yet)
+
+The `skylight-bin` package is not on the AUR yet. Once it is, install it with a helper such as `yay`,
+then open Skylight from your apps:
+
+```sh
+yay -S skylight-bin
+```
+
+It does not open at sign-in until you turn on **Start when you sign in** in its settings. On GNOME,
+sign out and in, then run `gnome-extensions enable skylight@coppsary.github.io`. Update it with your
+other packages: the island's update button only opens the download page. If you used `install.sh`
+before, run `uninstall.sh` first.
+
+Removing it with `sudo pacman -R skylight-bin` also takes its entries out of each user's AI tools.
+Your settings are kept in `~/.config/Skylight`.
+
+### Other systems
+
 Download [skylight-linux-x86_64.tar.gz](https://github.com/COPPSARY/skylight/releases/latest/download/skylight-linux-x86_64.tar.gz),
 then run this where you saved it. It installs for your user only, so no root is needed:
 

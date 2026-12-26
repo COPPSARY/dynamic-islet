@@ -171,6 +171,8 @@ unsafe extern "C" {
     pub fn CGContextFillPath(c: CGContextRef);
     pub fn CGContextStrokePath(c: CGContextRef);
     pub fn CGContextClip(c: CGContextRef);
+    pub fn CGContextConvertRectToDeviceSpace(c: CGContextRef, r: CGRect) -> CGRect;
+    pub fn CGContextConvertRectToUserSpace(c: CGContextRef, r: CGRect) -> CGRect;
     pub fn CGContextClipToRect(c: CGContextRef, r: CGRect);
     pub fn CGContextReplacePathWithStrokedPath(c: CGContextRef);
     pub fn CGContextDrawImage(c: CGContextRef, r: CGRect, image: CGImageRef);
@@ -198,6 +200,7 @@ unsafe extern "C" {
     pub fn CGPathAddEllipseInRect(p: CGPathRef, m: *const CGAffineTransform, r: CGRect);
     pub fn CGPathAddPath(p: CGPathRef, m: *const CGAffineTransform, other: CGPathRef);
     pub fn CGPathCloseSubpath(p: CGPathRef);
+    pub fn CGPathCreateCopyByIntersectingPath(p: CGPathRef, other: CGPathRef, even_odd: bool) -> CGPathRef;
 
     pub fn CGWindowListCopyWindowInfo(options: u32, window: u32) -> CFArrayRef;
     pub fn CGRectMakeWithDictionaryRepresentation(d: CFDictionaryRef, r: *mut CGRect) -> bool;
@@ -351,13 +354,66 @@ pub fn image_from_bgra(pixels: &[u8], width: u32, height: u32) -> CGImageRef {
     }
     unsafe {
         let data = CFDataCreate(std::ptr::null(), pixels.as_ptr(), (row * height as usize) as isize);
+        let image = image_of(data, width, height);
+        CFRelease(data);
+        image
+    }
+}
+
+/// The same from pixels already held, which the picture then shares.
+unsafe fn image_of(data: CFDataRef, width: u32, height: u32) -> CGImageRef {
+    unsafe {
         let provider = CGDataProviderCreateWithCFData(data);
+        let row = width as usize * 4;
         let image = CGImageCreate(
             width as usize, height as usize, 8, 32, row, srgb(), BGRA, provider, std::ptr::null(), true, 0,
         );
         CGDataProviderRelease(provider);
-        CFRelease(data);
         image
+    }
+}
+
+/// A square picture that is kept to be drawn again, and knows what it was made
+/// from. Core Graphics holds on to what it scaled to size for as long as the
+/// picture lasts, which saves most of the time it takes to draw one.
+pub struct Picture {
+    pub image: CGImageRef,
+    data: CFDataRef,
+    side: u32,
+}
+
+impl Picture {
+    pub fn square(pixels: &[u8], side: u32) -> Option<Self> {
+        let bytes = side as usize * side as usize * 4;
+        if side == 0 || pixels.len() < bytes {
+            return None;
+        }
+        unsafe {
+            let data = CFDataCreate(std::ptr::null(), pixels.as_ptr(), bytes as isize);
+            let made = Self { image: image_of(data, side, side), data, side };
+            (!made.image.is_null()).then_some(made)
+        }
+    }
+
+    /// Bytes the pixels take.
+    pub fn bytes(&self) -> usize {
+        self.side as usize * self.side as usize * 4
+    }
+
+    /// Whether it was made from these.
+    pub fn shows(&self, pixels: &[u8], side: u32) -> bool {
+        side == self.side
+            && pixels.len() >= self.bytes()
+            && unsafe { std::slice::from_raw_parts(CFDataGetBytePtr(self.data), self.bytes()) } == &pixels[..self.bytes()]
+    }
+}
+
+impl Drop for Picture {
+    fn drop(&mut self) {
+        unsafe {
+            CGImageRelease(self.image);
+            CFRelease(self.data);
+        }
     }
 }
 
@@ -430,5 +486,14 @@ mod tests {
     fn nothing_is_not_released() {
         assert!(super::Owned::new(std::ptr::null()).is_none());
         drop(super::Owned(std::ptr::null()));
+    }
+
+    #[test]
+    fn a_kept_picture_is_only_taken_for_its_own_pixels() {
+        let pixels = [7u8; 16];
+        let kept = super::Picture::square(&pixels, 2).unwrap();
+        assert!(kept.shows(&pixels, 2));
+        assert!(!kept.shows(&[8; 16], 2) && !kept.shows(&pixels, 1) && !kept.shows(&pixels[..12], 2));
+        assert!(super::Picture::square(&pixels, 3).is_none());
     }
 }

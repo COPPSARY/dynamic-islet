@@ -67,11 +67,17 @@ macOS and Linux need [a little](docs/macos.md#what-is-different) [more](docs/lin
 Open [SkylightSetup.exe][exe]. No administrator rights needed. Windows may warn you, because the
 programs are not signed.
 
+Not published yet: `winget install COPPSARY.Skylight`.
+
 [Full Windows guide](docs/windows.md): scripts, updating, removing, problems
 
 ### macOS
 
-Open [skylight-macos.dmg][dmg], drag Skylight onto Applications and open it there. macOS stops it the
+```sh
+brew install --cask coppsary/tap/skylight
+```
+
+Or open [skylight-macos.dmg][dmg], drag Skylight onto Applications and open it there. macOS stops it the
 first time: allow it in System Settings, under Privacy & Security, with **Open Anyway**.
 
 [Full macOS guide](docs/macos.md): permissions, the notch, what is different, removing, problems
@@ -87,6 +93,8 @@ tar -xzf skylight-linux-x86_64.tar.gz
 
 On GNOME 45 or newer it also adds [a small extension](docs/linux.md#the-gnome-extension), so the island can hide
 over any window, blur what is behind its glass, and bring your player to the front. Sign out and in once to load it.
+
+Not published yet: the `skylight-bin` package for Arch Linux, on the AUR.
 
 [Full Linux guide](docs/linux.md): what it needs, what is different, updating, removing, problems
 

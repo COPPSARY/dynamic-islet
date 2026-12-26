@@ -9,8 +9,10 @@ use crate::i18n::{Lang, fill, tr, tr_ctx};
 use crate::lens;
 use crate::settings::Item;
 use crate::sources::{bluetooth, github};
+use crate::sources::plugins::knobs::{Field, Kind as Knob};
 use crate::sources::voice::BACK;
 use crate::sources::picture::{self, Picture};
+use crate::sources::reel::{self, Reel};
 use crate::custom::CustomTheme;
 use crate::theme::{set_accent, set_busy, angel, cute, set_angel, set_cute, on_paper, set_paper, from_hsv, Art, Back, Corner, BLUR, COVER, LIGHT, PEN, PRESETS, ROUND, VIVID, ZOOM, Theme};
 use crate::render::text::Text;
@@ -317,7 +319,7 @@ impl App {
     fn items(&self, page: Page, trouble: Option<String>) -> Vec<Item> {
         let c = &self.config;
         let t = &c.theme;
-        let slide = |label, unit, range, at, what| Item::Slide { label, unit, range, at, what };
+        let slide = |label: &'static str, unit: &'static str, range, at, what| Item::Slide { label: label.into(), unit: unit.into(), range, at, what };
         let on = |label: &str, on, pick, note: &str| Item::Row(switch(label, on, pick).note(note.into()));
         let mut items = vec![Item::Head("")];
         match page {
@@ -633,6 +635,21 @@ impl App {
                 }
                 items.push(Item::Hint(tr("Plugins are made by others and can do all that you can. Only turn on those you trust").into()));
             }
+            Page::Plugin => {
+                items.push(Item::StudioBar { back: Page::Plugins, action: None });
+                let Some(mut p) = self.plugin_page.as_ref().and_then(|id| plugins::list().into_iter().find(|p| p.id == *id)) else { return items };
+                let (id, name, on) = (p.id.clone(), p.name.clone(), p.on);
+                let fields = std::mem::take(&mut p.settings);
+                p.alone = true;
+                items.push(Item::Plugin(Box::new(p)));
+                items.push(Item::Head(""));
+                if let Some(trouble) = &trouble {
+                    items.push(Item::Row(Row { label: tr("Changes were not saved").into(), note: trouble.clone(), end: End::Nothing, pick: None }));
+                }
+                let values = plugins::knobs::values(&id, &fields);
+                items.extend(fields.into_iter().enumerate().map(|(n, f)| setting(&id, n, f, &values, on)));
+                items.push(Item::Hint(fill(tr("{name} gets what you set here. Skylight itself sends it nowhere"), &[("name", &name)])));
+            }
             Page::Store => {
                 let plain = |label: &str, note: &str| Item::Row(Row { label: label.into(), note: note.into(), end: End::Nothing, pick: None });
                 if let Some(trouble) = &trouble {
@@ -704,8 +721,8 @@ impl App {
                 items.push(on(tr("Hide from screenshots and sharing"), c.private, Pick::Private, glass));
                 let langs = Lang::all();
                 items.push(Item::List {
-                    label: tr("Language"),
-                    options: langs.iter().map(|l| l.label()).collect(),
+                    label: tr("Language").into(),
+                    options: langs.iter().map(|l| l.label().into()).collect(),
                     at: langs.iter().position(|l| *l == c.lang), what: Which::Language,
                 });
                 items.push(Item::Choice {
@@ -1019,6 +1036,11 @@ impl App {
             }
             Pick::SetName(target, name) => match target {
                 Named::Pet(pet) => c.name_pet(pet, &name),
+                // Clicking into a secret and out again does not remove it.
+                Named::Plugin(id, field) => {
+                    let text = name.trim();
+                    trouble = set_plugin(&id, |f| f.id == field, |f| (!text.is_empty() || f.kind != Knob::Secret).then(|| text.into()), true);
+                }
                 Named::Theme(id) => match self.custom_store.rename(&id, &name) {
                     Ok(()) => self.custom_trouble = None,
                     Err(e) => {
@@ -1212,6 +1234,11 @@ impl App {
                     apply_custom_slide(draft, &mut self.studio_shades, what, to);
                 }
             }
+            Pick::Slide(Slide::Plugin(n), to, done) => {
+                if let Some(id) = &self.plugin_page {
+                    trouble = set_plugin(id, place(n), |_| Some(to.into()), done);
+                }
+            }
             Pick::Slide(what, to, _) => {
                 let part = to as f32 / 100.0;
                 let slot = c.theme.slot();
@@ -1230,6 +1257,7 @@ impl App {
                     Slide::Visits => c.visit_minutes = to,
                     Slide::Work => c.focus = to,
                     Slide::Rest => c.rest = to,
+                    Slide::Plugin(_) => {}
                     Slide::Black => {
                         c.settings_black = to;
                         if let Some(s) = &mut self.settings {
@@ -1272,6 +1300,12 @@ impl App {
                     let look = (c.look_of(d).0, Tone::ALL[i]);
                     c.looks.retain(|l| l.0 != d.name);
                     c.looks.push((d.name.clone(), look));
+                }
+            }
+            Pick::Choose(Which::Plugin(n), i) => {
+                if let Some(id) = &self.plugin_page {
+                    let chosen = |f: &Field| if let Knob::Choice(all) = &f.kind { Some(all.get(i)?.0.clone().into()) } else { None };
+                    trouble = set_plugin(id, place(n), chosen, true);
                 }
             }
             Pick::Choose(Which::Memory, i) => c.memory = MEMORY[i],
@@ -1379,6 +1413,22 @@ impl App {
                 self.notices.allow(c.notify.clone());
             }
             Pick::Plugin(id, command) => trouble = plugins::switch(&id, command).err().map(|e| e.to_string()),
+            Pick::PluginSettings(id) => {
+                self.plugin_page = Some(id);
+                page = Page::Plugin;
+            }
+            Pick::PluginSet(id, field, value) => trouble = set_plugin(&id, |f| f.id == field, |_| Some(value), true),
+            Pick::PluginType(id, field) => {
+                // What is secret is not shown again, so that starts anew.
+                let now = plugins::list().into_iter().find(|p| p.id == id).and_then(|p| {
+                    let f = p.settings.iter().find(|f| f.id == field && f.kind != Knob::Secret)?;
+                    Some(plugins::knobs::values(&id, std::slice::from_ref(f)).get(&field)?.as_str()?.to_owned())
+                });
+                if let Some(s) = &mut self.settings {
+                    s.start_rename(&self.ui, Named::Plugin(id, field), now.unwrap_or_default())?;
+                }
+            }
+            Pick::PluginDo(id, action) => plugins::click(&id, &action),
             Pick::PluginSite(address) => launch::web(&address),
             Pick::StoreAgain => store::read(false, true),
             Pick::Install(id, command) => store::install(&id, &command),
@@ -1534,6 +1584,7 @@ impl App {
         }
         if now.motion != before.motion {
             self.ui.motion = moves(&now);
+            self.watch();
         }
         if now.notch != before.notch {
             self.windows.hang(now.notch)?;
@@ -1785,6 +1836,9 @@ impl App {
         if glass && self.behind.is_none() {
             self.behind = Some(behind::Behind::start(Pane::Island));
         }
+        if self.loaded.is_none() {
+            self.reel = None;
+        }
         let loaded = self.loaded.as_ref().map(|l| l.0.clone());
         if let Some(art) = theme.art().filter(|art| loaded.as_ref() != Some(art)) {
             picture::open(art);
@@ -1864,10 +1918,20 @@ impl App {
         self.refresh()
     }
 
-    /// Looks at the screen only while glass is on it.
+    /// Looks at the screen only while glass is on it, and moves the picture only
+    /// while that is.
     pub(super) fn watch(&self) {
+        if self.behind.is_none() && self.reel.is_none() {
+            return;
+        }
+        let theme = self.shown_theme();
+        let shows = self.drawn.2 > 0.0 && !self.unseen();
+        if let Some(reel) = &self.reel {
+            let on = theme.back == Back::Picture && theme.art().as_ref() == self.loaded.as_ref().map(|l| &l.0);
+            reel.play(shows && on && self.ui.motion);
+        }
         let Some(behind) = &self.behind else { return };
-        let seen = self.shown_theme().back == Back::Glass && self.drawn.2 > 0.0 && !self.unseen();
+        let seen = theme.back == Back::Glass && shows;
         // A little more than the island, for springs that overshoot.
         behind.watch(seen.then(|| self.windows.on_screen(0.0, CANVAS.0, self.drawn.2 + 24.0)));
     }
@@ -1962,11 +2026,30 @@ impl App {
         // The theme may be another one by now.
         if self.shown_theme().art().as_ref() == Some(&picture.art) {
             self.picture.SetSurface(&self.ui.gpu.picture(&picture.pixels, picture.size)?)?;
-            let aspect = picture.size.1 as f32 / picture.size.0.max(1) as f32;
-            self.loaded = Some((picture.art, aspect));
+            self.reel = match &picture.art {
+                Art::File(path) => Some(Reel::open(path)),
+                Art::Own(_) => None,
+            };
+            self.loaded = Some((picture.art, aspect(picture.size)));
         }
         self.dress()?;
         self.fill_settings(None, None)
+    }
+
+    /// The next picture of a background that moves.
+    pub(super) fn reeled(&mut self, frame: &reel::Frame) -> Result<()> {
+        if !self.reel.as_ref().is_some_and(|r| r.takes(frame)) {
+            return Ok(());
+        }
+        let Some((_, shape)) = &mut self.loaded else { return Ok(()) };
+        self.picture.SetSurface(&self.ui.gpu.picture(&frame.pixels, frame.size)?)?;
+        // The first one may have been only a part of the whole.
+        let new = aspect(frame.size);
+        if (new / *shape - 1.0).abs() > 0.01 {
+            *shape = new;
+            return self.dress();
+        }
+        Ok(())
     }
 
     pub(super) fn set_keys(&mut self) {
@@ -1982,6 +2065,11 @@ impl App {
             None => Ok(()),
         }
     }
+}
+
+/// The height of a picture for a width of 1.
+fn aspect(size: (u32, u32)) -> f32 {
+    size.1 as f32 / size.0.max(1) as f32
 }
 
 /// Moves one part of a colour. Black and grey have no hue to show, so they get
@@ -2026,7 +2114,7 @@ fn apply_custom_slide(draft: &mut CustomTheme, shades: &mut [(f32, f32, f32); 2]
             };
             draft.line = from_hsv(shade.0, shade.1, shade.2);
         }
-        Slide::Low | Slide::Work | Slide::Rest | Slide::Visits | Slide::Black => {}
+        Slide::Low | Slide::Work | Slide::Rest | Slide::Visits | Slide::Black | Slide::Plugin(_) => {}
     }
 }
 
@@ -2108,6 +2196,51 @@ fn github_status_note_at(enabled: bool, status: &github::GhStatus, now_epoch: u6
         }
         github::GhStatus::Ok { .. } => tr("Watching PRs via gh. Skylight never requests or stores a token").into(),
     }
+}
+
+/// A setting of the plugin `id`, the `n`th, as a row of the window.
+fn setting(id: &str, n: usize, f: Field, values: &serde_json::Map<String, serde_json::Value>, on: bool) -> Item {
+    let value = values.get(&f.id);
+    let text = value.and_then(|v| v.as_str()).unwrap_or_default().to_owned();
+    match f.kind {
+        Knob::Switch => {
+            let now = value.is_some_and(|v| *v == true);
+            Item::Row(switch(&f.label, now, Pick::PluginSet(id.into(), f.id, (!now).into())).note(f.note))
+        }
+        Knob::Choice(mut all) => {
+            let at = all.iter().position(|o| o.0 == text).or_else(|| {
+                // Such as a device that is not connected now.
+                let label = plugins::plain(&text, 36);
+                (!label.is_empty()).then(|| { all.push((text, label)); all.len() - 1 })
+            });
+            Item::List { label: f.label.into(), options: all.into_iter().map(|o| o.1.into()).collect(), at, what: Which::Plugin(n as u8) }
+        }
+        Knob::Number(from, to, unit) => {
+            let now = value.and_then(|v| v.as_u64()).map_or(from, |v| v as u32);
+            Item::Slide { label: f.label.into(), unit: unit.into(), range: (from, to), at: now, what: Slide::Plugin(n as u8) }
+        }
+        Knob::Text | Knob::Secret => {
+            let secret = f.kind == Knob::Secret;
+            // Only that there is one.
+            let value = if secret && !text.is_empty() { "x".into() } else { text };
+            Item::Input { label: f.label, note: f.note, value, hint: f.hint, secret, target: Named::Plugin(id.into(), f.id) }
+        }
+        Knob::Button => Item::Row(Row { label: f.label, note: f.note, end: End::More, pick: on.then(|| Pick::PluginDo(id.into(), f.id)) }),
+    }
+}
+
+/// The setting at this place.
+fn place(n: u8) -> impl FnMut(&Field) -> bool {
+    let mut left = n as i32;
+    move |_| { left -= 1; left < 0 }
+}
+
+/// Changes the first setting of a plugin that `which` picks. Gives what went wrong.
+fn set_plugin(id: &str, which: impl FnMut(&Field) -> bool, to: impl FnOnce(&Field) -> Option<serde_json::Value>, done: bool) -> Option<String> {
+    let mut which = which;
+    let p = plugins::list().into_iter().find(|p| p.id == id)?;
+    let f = p.settings.iter().find(|f| which(f))?;
+    plugins::set(id, f, to(f)?, done).err().map(|e| e.to_string())
 }
 
 #[cfg(test)]

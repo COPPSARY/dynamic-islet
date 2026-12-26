@@ -70,6 +70,7 @@ impl Language {
         }
     }
 
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn has_custom_date(&self) -> bool {
         !self.effective_date_format().is_empty()
     }
@@ -911,7 +912,9 @@ mod tests {
         assert_eq!(km.text_locale, "km-kh");
         assert!(tr_lang.meridiem_first && tr_lang.meridiem_space);
         assert!(zh.meridiem_first && !zh.meridiem_space);
-        assert!(known("Language") && !khmer_words().is_empty());
+        assert!(known("Language"));
+        #[cfg(target_os = "linux")]
+        assert!(!khmer_words().is_empty());
     }
 
     #[test]

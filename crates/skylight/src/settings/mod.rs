@@ -23,6 +23,7 @@ use crate::views::menu::{End, Named, Page, Pick, Row, Slide, Which};
 use crate::views::pet::dot;
 use crate::views::parts::{self, icon, tinted};
 use crate::views::touch::{run1, run3, Bead, Thumb};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -127,10 +128,10 @@ pub enum Item {
     /// Starts a new group, with a small title above it.
     Head(&'static str),
     Row(Row),
-    Slide { label: &'static str, unit: &'static str, range: (u32, u32), at: u32, what: Slide },
+    Slide { label: Cow<'static, str>, unit: Cow<'static, str>, range: (u32, u32), at: u32, what: Slide },
     Choice { label: &'static str, note: String, options: Vec<&'static str>, at: Option<usize>, what: Which },
     /// One of several, from a list that opens on a click.
-    List { label: &'static str, options: Vec<&'static str>, at: Option<usize>, what: Which },
+    List { label: Cow<'static, str>, options: Vec<Cow<'static, str>>, at: Option<usize>, what: Which },
     /// Built-in themes, followed by user-created custom themes, followed by the
     /// special `Custom` tile (always last).
     Themes {
@@ -157,6 +158,8 @@ pub enum Item {
         target: Named,
         name: String,
     },
+    /// A text of a plugin to type, or a secret. That shows only that it is there.
+    Input { label: String, note: String, value: String, hint: String, secret: bool, target: Named },
     /// All pets, the one on the bar, and their nicknames.
     Pets { now: Option<Animal>, names: Vec<(Animal, String)> },
     /// All kinds of devices, to click on one and see how it comes in.
@@ -185,6 +188,7 @@ impl Item {
             Self::Link { .. } => LINK,
             Self::Plugin(p) => if p.about.text.is_empty() { 66.0 } else { 85.0 },
             Self::Hint(_) => 34.0,
+            Self::Input { note, .. } => if note.is_empty() { 50.0 } else { 58.0 },
             Self::Path(_) => 44.0,
             Self::Guide(_) => GUIDE,
             Self::Themes { custom, .. } => {
@@ -224,7 +228,7 @@ fn still(thing: Thing, side: u32) -> Vec<u8> {
 fn presses(item: &Item) -> bool {
     match item {
         Item::Row(row) => row.pick.is_some(),
-        Item::Plugin(p) => p.command.is_some(),
+        Item::Plugin(p) => p.command.is_some() && !p.alone,
         _ => false,
     }
 }
@@ -293,9 +297,27 @@ fn buttons(item: &Item, y: f32) -> Vec<(Area, Pick)> {
             let act = act.and_then(|(area, act)| if let Act::Do { pick, .. } = act { Some((area, pick.clone())) } else { None });
             // A button that leads to the website needs no arrow beside it.
             let there = matches!(act, Some((_, Pick::PluginSite(_))));
+            let set = (!p.settings.is_empty() && !p.alone).then(|| Pick::PluginSettings(p.id.clone()));
+            let gear = set.clone().map(|s| ((right - 28.0, y + 10.0, 28.0, 28.0), s));
+            let right = right - if gear.is_some() { 30.0 } else { 0.0 };
             let site = p.about.website.clone().filter(|_| !there).map(|w| ((right - 28.0, y + 10.0, 28.0, 28.0), Pick::PluginSite(w)));
-            let turn = p.command.clone().map(|c| ((X, y, W, item.height()), Pick::Plugin(p.id.clone(), c)));
-            act.into_iter().chain(site).chain(turn).collect()
+            // The whole row switches it, or opens its settings if it has any.
+            let whole = (X, y, W, item.height());
+            let end = X + W - INSET - SWITCH.0;
+            let switch = if set.is_some() || p.alone { (end - 8.0, y, SWITCH.0 + INSET + 8.0, 48.0) } else { whole };
+            let turn = p.command.clone().map(|c| (switch, Pick::Plugin(p.id.clone(), c)));
+            act.into_iter().chain(gear).chain(site).chain(turn).chain(set.map(|s| (whole, s))).collect()
+        }
+        Item::Input { value, secret, target, .. } => {
+            let Named::Plugin(id, field) = target else { return vec![] };
+            let bin = *secret && !value.is_empty();
+            let right = X + W - INSET - if bin { 34.0 } else { 0.0 };
+            let top = y + (item.height() - 34.0) / 2.0;
+            let mut all = vec![((right - 236.0, top, 236.0, 34.0), Pick::PluginType(id.clone(), field.clone()))];
+            if bin {
+                all.push(((right + 6.0, top + 3.0, 28.0, 28.0), Pick::PluginSet(id.clone(), field.clone(), "".into())));
+            }
+            all
         }
         Item::Guide(s) => {
             let back = s.step.before().map_or(Pick::Unguide, Pick::Guide);
@@ -831,11 +853,24 @@ impl Settings {
         let tab = tab_areas(self.page).into_iter().position(|a| inside(a, (x, y)));
         let on = self.spot().and_then(|at| {
             self.placed().find(|(_, _, r)| r.contains(&at.1)).and_then(|(n, item, r)| {
-                let mut areas: Vec<Area> = buttons(item, r.start).into_iter().map(|b| b.0).collect();
+                // The Mac draws the whole page on the processor, so it leaves out
+                // the tiles that look the same with the pointer on them.
+                let same = cfg!(target_os = "macos");
+                let mut areas: Vec<Area> = buttons(item, r.start)
+                    .into_iter()
+                    .filter(|b| !(same && matches!(b.1, Pick::Pet(_))))
+                    .map(|b| b.0)
+                    .collect();
                 if let Item::Themes { custom, .. } = item {
-                    for i in 0..PRESETS.len() + custom.len() + 1 {
+                    let last = PRESETS.len() + custom.len();
+                    for i in 0..=last {
                         let tile = theme_tile_area(r.start, i);
-                        areas.extend([delete_icon_area(tile), tile]);
+                        if !same || i == last {
+                            areas.extend([delete_icon_area(tile), tile]);
+                        } else if i >= PRESETS.len() {
+                            // Only the bin on a theme of one's own lights up.
+                            areas.push(delete_icon_area(tile));
+                        }
                     }
                 }
                 if let Item::List { options, .. } = item {
@@ -888,7 +923,7 @@ impl Settings {
         let Some((_, item, r)) = self.placed().find(|(_, _, r)| r.contains(&at.1)) else { return Ok(()) };
         // A plugin is a button as a whole, below those on it.
         // The glass that slides to a chosen pet is enough.
-        let button = buttons(item, r.start).into_iter().filter(|b| !matches!(b.1, Pick::Pet(_))).map(|b| b.0).find(|a| inside(*a, at));
+        let button = buttons(item, r.start).into_iter().filter(|b| !matches!(b.1, Pick::Pet(_) | Pick::Plugin(..))).map(|b| b.0).find(|a| inside(*a, at));
         let row = presses(item).then_some((X + 5.0, r.start + 3.0, W - 10.0, r.end - r.start - 6.0));
         match button.filter(|a| a.2 < W).or(row) {
             Some(area) => self.bead.press_on(ui, area),
@@ -967,7 +1002,7 @@ impl Settings {
         let (i, from) = self.placed().find(|(_, _, r)| r.contains(&y)).map(|(i, _, r)| (i, r.start))?;
         match &self.items[i] {
             Item::Row(row) => row.pick.clone(),
-            item @ (Item::Path(_) | Item::Link { .. } | Item::Plugin(_) | Item::Guide(_) | Item::StudioBar { .. } | Item::CustomRow { .. } | Item::RenameField { .. } | Item::Shapes { .. } | Item::Pets { .. }) => {
+            item @ (Item::Path(_) | Item::Link { .. } | Item::Plugin(_) | Item::Input { .. } | Item::Guide(_) | Item::StudioBar { .. } | Item::CustomRow { .. } | Item::RenameField { .. } | Item::Shapes { .. } | Item::Pets { .. }) => {
                 buttons(item, from).into_iter().find(|b| inside(b.0, (x, y))).map(|b| b.1)
             }
             Item::Slide { .. } if x >= X + W - INSET - SLIDER - 12.0 => {
@@ -1076,7 +1111,11 @@ impl Settings {
         if std::mem::take(&mut self.rename_all_selected) {
             name.clear();
         }
-        let most: usize = if matches!(what, Named::Pet(_)) { NICKNAME } else { 48 };
+        let most = match what {
+            Named::Pet(_) => NICKNAME,
+            Named::Plugin(..) => crate::sources::plugins::knobs::LONG,
+            _ => 48,
+        };
         let room = most.saturating_sub(name.chars().count());
         name.extend(new.take(room));
     }
@@ -1295,7 +1334,7 @@ mod tests {
     fn a_plugin_that_cannot_run_has_no_switch() {
         use crate::sources::plugins::About;
         let item = |command: Option<&str>, website: Option<&str>| Item::Plugin(Box::new(Listed {
-            id: "p".into(), name: "P".into(), on: false, note: String::new(), logo: None, command: command.map(|c| vec![c.into()]),
+            id: "p".into(), name: "P".into(), on: false, note: String::new(), logo: None, command: command.map(|c| vec![c.into()]), settings: vec![], alone: false,
             about: About { website: website.map(Into::into), ..Default::default() }, mark: Mark::None, act: None, offered: false,
         }));
         let site = Pick::PluginSite("https://a".into());
@@ -1310,6 +1349,37 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_with_settings_opens_them_beside_its_switch() {
+        use crate::sources::plugins::About;
+        let settings = crate::sources::plugins::knobs::fields(&serde_json::json!({ "settings": [{ "id": "a", "type": "text", "label": "A" }] }));
+        let item = |alone| Item::Plugin(Box::new(Listed {
+            id: "p".into(), name: "P".into(), on: true, note: String::new(), logo: None, command: Some(vec!["c".into()]), settings: settings.clone(), alone,
+            about: About { website: Some("https://a".into()), ..Default::default() }, mark: Mark::None, act: None, offered: false,
+        }));
+        let all = buttons(&item(false), 0.0);
+        let at = |x: f32, y: f32| all.iter().find(|b| inside(b.0, (x, y))).map(|b| b.1.clone());
+        let (open, turn) = (Pick::PluginSettings("p".into()), Pick::Plugin("p".into(), vec!["c".into()]));
+        assert!(at(X + 20.0, 30.0) == Some(open.clone()));
+        assert!(at(X + W - INSET - SWITCH.0 / 2.0, 24.0) == Some(turn));
+        let (gear, site) = (all[0].0, all[1].0);
+        assert!(all[0].1 == open && all[1].1 == Pick::PluginSite("https://a".into()));
+        assert!(site.0 + site.2 <= gear.0 && gear.0 + gear.2 <= X + W - INSET - SWITCH.0 - 8.0);
+        // On their page only the switch does something.
+        let there = buttons(&item(true), 0.0);
+        assert!(there.iter().all(|b| b.1 != open) && !there.iter().any(|b| inside(b.0, (X + 20.0, 30.0))));
+    }
+
+    #[test]
+    fn only_a_secret_that_is_there_can_be_removed() {
+        let item = |value: &str, secret| Item::Input {
+            label: "Key".into(), note: String::new(), value: value.into(), hint: String::new(), secret, target: Named::Plugin("p".into(), "k".into()),
+        };
+        assert_eq!([item("", true), item("x", false), item("x", true)].map(|i| buttons(&i, 0.0).len()), [1, 1, 2]);
+        let all = buttons(&item("x", true), 0.0);
+        assert!(all[0].0.0 + all[0].0.2 <= all[1].0.0 && all[1].0.0 + all[1].0.2 <= X + W - INSET + 0.1);
+    }
+
+    #[test]
     fn the_buttons_of_a_plugin_do_not_overlap() {
         use crate::sources::plugins::About;
         let install = Pick::Install("p".into(), vec!["c".into()]);
@@ -1317,7 +1387,7 @@ mod tests {
         for command in [None, Some(vec!["c".to_string()])] {
             let act = Act::Do { text: "Install again".into(), main: true, pick: install.clone() };
             let item = |act| Item::Plugin(Box::new(Listed {
-                id: "p".into(), name: "P".into(), on: false, note: String::new(), logo: None, command: command.clone(),
+                id: "p".into(), name: "P".into(), on: false, note: String::new(), logo: None, command: command.clone(), settings: vec![], alone: false,
                 about: About { website: Some("https://a".into()), ..Default::default() }, mark: Mark::Checked, act: Some(act), offered: command.is_none(),
             }));
             let all = buttons(&item(act), 0.0);

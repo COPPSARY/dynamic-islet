@@ -1,6 +1,7 @@
 //! Charger, battery, power mode, Bluetooth devices and what the apps of
 //! plugins tell, each with a short animation. The compositor runs all of them.
 
+use super::ai::{thumb, BODY};
 use super::device::{ring, Card};
 use super::parts::{color, tinted};
 use super::touch::pop;
@@ -42,6 +43,9 @@ const SHORT: usize = 34;
 const BAR: (f32, f32) = (76.0, 5.0);
 const PAD: f32 = 20.0;
 const SIGN: f32 = 44.0;
+/// Where a long text starts, and how much of it is seen at once.
+const TOP: f32 = 72.0;
+const READ: f32 = 230.0;
 /// Inside of the drawn battery.
 const CELL: (f32, f32) = (21.0, 9.0);
 
@@ -204,9 +208,9 @@ impl Status {
             // Has a card of its own.
             Self::Device(d) | Self::Example(d) => look(&d.name, "", &icons::BLUETOOTH, BLUE),
             Self::App(a) => {
-                let slim = a.title.chars().count() + a.text.chars().count() <= SHORT;
+                let slim = a.long.is_empty() && a.title.chars().count() + a.text.chars().count() <= SHORT;
                 let tint = a.tint.map_or(crate::theme::ink(), super::plugin::light);
-                Look { bar: a.level.filter(|_| slim), slim, ..look(&a.title, &a.text, super::plugin::glyph(&a.icon), tint) }
+                Look { bar: a.level.filter(|_| slim || !a.long.is_empty()), slim, ..look(&a.title, &a.text, super::plugin::glyph(&a.icon), tint) }
             }
             Self::GitHub(alert) => github_look(alert),
         }
@@ -234,6 +238,9 @@ pub struct StatusView {
     next: Vec<Status>,
     content: ContainerVisual,
     open: bool,
+    /// How high its long text is, and how far down it was scrolled.
+    long: f32,
+    read: f32,
 }
 
 impl StatusView {
@@ -263,6 +270,8 @@ impl StatusView {
             next: vec![],
             content: main.content.clone(),
             open: false,
+            long: 0.0,
+            read: 0.0,
         };
         let put = main.content.Children()?;
         put.InsertAtTop(&me.card.visual)?;
@@ -270,8 +279,21 @@ impl StatusView {
         put.InsertAtTop(&me.sign.visual)?;
         put.InsertAtTop(&me.charge)?;
         me.seat(ui)?;
+        me.measure(ui)?;
         me.draw(ui)?;
         Ok(me)
+    }
+
+    fn text(&self) -> Option<&str> {
+        if let Status::App(a) = &self.data { Some(a.long.as_str()).filter(|t| !t.is_empty()) } else { None }
+    }
+
+    /// Makes room for a long text, or for none.
+    fn measure(&mut self, ui: &Ui) -> Result<()> {
+        self.long = self.text().map_or(Ok(0.0), |t| ui.text.height(t, BODY, GH_WIDE - PAD * 2.0))?;
+        self.read = self.read.min((self.long - READ).max(0.0));
+        let tall = if self.long > 0.0 { self.size(Form::Expanded).1 } else { TALL };
+        self.card.resize(ui, (GH_WIDE, tall))
     }
 
     /// Gives a device its card, and takes the old one away.
@@ -293,7 +315,9 @@ impl StatusView {
 
     /// How long it stays open, if not as long as most.
     pub fn stays(&self) -> Option<Duration> {
-        self.device.as_ref().map(Card::stays)
+        // Long enough to read it. With the pointer on it, it stays anyway.
+        let read = self.text().map(|t| Duration::from_millis(4000 + 55 * t.chars().count() as u64).min(Duration::from_secs(60)));
+        self.device.as_ref().map(Card::stays).or(read)
     }
 
     /// A device that came while another one was shown.
@@ -363,14 +387,16 @@ impl StatusView {
         }
         if let (Status::App(a), Status::App(b)) = (&self.data, &data) {
             // A key held down moves the bar, and does not start over.
-            if self.open && (&a.from, &a.about) == (&b.from, &b.about) && self.data.look().slim == data.look().slim {
+            if self.open && (&a.from, &a.about) == (&b.from, &b.about) && self.data.look().slim == data.look().slim && a.long == b.long {
                 self.data = data;
                 self.draw(ui)?;
                 return Ok(true);
             }
         }
         self.data = data;
+        self.read = 0.0;
         self.seat(ui)?;
+        self.measure(ui)?;
         self.draw(ui)?;
         self.open = false;
         Ok(true)
@@ -417,6 +443,22 @@ impl StatusView {
                 return c.text.draw(c.dc, note, style(14.0, 500.0, Align::Left), (x, middle - 12.0, room - x, 24.0), &c.white(0.55)?);
             }
             let x = PAD + SIGN + 14.0;
+            if let Some(text) = self.text() {
+                let middle = 16.0 + SIGN / 2.0;
+                let mut room = right;
+                if let Some(bar) = look.bar {
+                    let (x, y) = (right - BAR.0, middle - BAR.1 / 2.0);
+                    c.pill((x, y, BAR.0, BAR.1), &c.white(0.2)?);
+                    c.pill((x, y, (BAR.0 * bar as f32 / 100.0).max(BAR.1), BAR.1), &c.white(1.0)?);
+                    room = x - 10.0;
+                }
+                let up = if look.note.is_empty() { 11.5 } else { 21.0 };
+                c.text.draw(c.dc, &look.title, style(16.0, 640.0, Align::Left), (x, middle - up, room - x, 23.0), &c.white(1.0)?)?;
+                c.text.draw(c.dc, &look.note, style(13.5, 520.0, Align::Left), (x, middle + 1.0, room - x, 20.0), &c.white(0.55)?)?;
+                let h = self.long.min(READ);
+                c.text.page(c.dc, text, BODY, (PAD, TOP, w - PAD * 2.0, h), self.read, &c.white(0.9)?)?;
+                return thumb(c, TOP, h, self.long, self.read, w);
+            }
             let plain = look.tint == GREY || look.tint == crate::theme::ink();
             let under = c.color(if plain { crate::theme::ink() } else { look.tint }, if plain { 0.55 } else { 1.0 })?;
             let small = style(13.5, 520.0, Align::Left);
@@ -442,7 +484,7 @@ impl StatusView {
         let (w, h) = self.size(Form::Expanded);
         let x = left(w);
         self.card.visual.SetOffset(ui.v3((x, 0.0)))?;
-        let sign = ui.v3((x + PAD, (h - SIGN) / 2.0));
+        let sign = ui.v3((x + PAD, if self.long > 0.0 { 16.0 } else { (h - SIGN) / 2.0 }));
         self.sign.visual.SetOffset(sign)?;
         self.ring.SetOffset(sign)?;
         self.charge.SetOffset(ui.v3((x + w - PAD - CELL.0 - 5.0, (h - CELL.1) / 2.0)))
@@ -518,12 +560,16 @@ pub(super) fn soft(ui: &Ui) -> Result<CubicBezierEasingFunction> {
 
 impl Activity for StatusView {
     fn repaint(&mut self, ui: &Ui) -> Result<()> {
+        self.measure(ui)?;
         self.draw(ui)
     }
 
     fn size(&self, _: Form) -> (f32, f32) {
         if matches!(self.data, Status::GitHub(_)) {
             return (GH_WIDE, TALL);
+        }
+        if self.long > 0.0 {
+            return (GH_WIDE, TOP + self.long.min(READ) + 18.0);
         }
         if let Some(card) = &self.device {
             return (card.wide(), super::device::TALL);
@@ -571,6 +617,15 @@ impl Activity for StatusView {
 
     fn pointer(&mut self, _: &Ui, _: Pointer, _: f32, _: f32) -> Result<bool> {
         Ok(false)
+    }
+
+    fn scroll(&mut self, ui: &Ui, by: f32) -> Result<bool> {
+        let to = (self.read + by).clamp(0.0, (self.long - READ).max(0.0));
+        if std::mem::replace(&mut self.read, to) == to {
+            return Ok(false);
+        }
+        self.draw(ui)?;
+        Ok(true)
     }
 
     /// Goes to the page of the system settings this is about, or opens the PR.

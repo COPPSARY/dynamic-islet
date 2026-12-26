@@ -40,6 +40,8 @@ pub enum Page {
     Focus,
     Todo,
     Plugins,
+    /// The settings of one of them.
+    Plugin,
     /// The plugins others made, reached from the page above.
     Store,
     Bar,
@@ -85,6 +87,8 @@ pub enum Slide {
     Rest,
     /// The glass of the settings window.
     Black,
+    /// A setting of the plugin on show, by its place in the list.
+    Plugin(u8),
 }
 
 /// Settings with a few values.
@@ -104,6 +108,8 @@ pub enum Which {
     /// Shape and colour of what is worn, by its place in the list.
     Shape(u8),
     Tone(u8),
+    /// As with `Slide`.
+    Plugin(u8),
 }
 
 /// What the name being typed is for.
@@ -114,6 +120,8 @@ pub enum Named {
     /// A theme in the library, by its ID.
     Theme(String),
     Pet(Animal),
+    /// A setting of a plugin, by both their IDs.
+    Plugin(String, String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -249,6 +257,12 @@ pub enum Pick {
     App(String),
     /// Switches a plugin on or off: its id, and the command the row shows.
     Plugin(String, Vec<String>),
+    /// Opens the settings of a plugin.
+    PluginSettings(String),
+    /// Changes one of them, starts typing one, or runs the plugin with an action.
+    PluginSet(String, String, serde_json::Value),
+    PluginType(String, String),
+    PluginDo(String, String),
     PluginFolder,
     /// The website a plugin names.
     PluginSite(String),
