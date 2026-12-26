@@ -443,6 +443,8 @@ impl Todo {
         // One being crossed out would leave the places wrong.
         self.finish(ui)?;
         let Some(at) = self.list.find(id) else { return Ok(()) };
+        // Its page would show the time from before.
+        self.edit = self.edit.take().filter(|e| e.id != id);
         let task = &mut self.list.tasks[at];
         if !done {
             if let Some(due) = &mut task.due {
@@ -555,7 +557,7 @@ impl Todo {
     fn cross_out(&mut self, ui: &Ui, at: usize) -> Result<()> {
         self.going = Some(at);
         let Some(task) = self.list.tasks.get(at) else { return Ok(()) };
-        let when = task.due.as_ref().map_or(String::new(), |d| label(d.at, Stamp::at(now())));
+        let when = task.due.as_ref().map_or(String::new(), |d| label(d.again.unwrap_or(d.at), Stamp::at(now())));
         let room = rooms(&ui.text, &when, self.wide_card)?.0;
         let wide = ui.text.width(&task.text, style(13.5, 520.0, Align::Left))?.min(room);
         self.line.resize(ui, (wide, STRIKE))?;
