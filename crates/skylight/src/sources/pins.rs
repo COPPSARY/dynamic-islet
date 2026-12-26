@@ -34,15 +34,23 @@ fn load(folder: &Path) -> io::Result<Vec<What>> {
         Err(e) => return Err(e),
     };
     let all: Vec<Value> = serde_json::from_str(&text)?;
-    let read = |item: &Value| {
+    let mut found = vec![];
+    for item in &all {
         if let Some(text) = item["text"].as_str() {
-            return Some(What::Text(text.into()));
+            found.push(What::Text(text.into()));
+            continue;
         }
         // Only ever a file of ours, whatever the list says.
-        let name = item["picture"].as_str().filter(|n| ours(n))?;
-        Some(What::Picture(fs::read(folder.join(name)).ok()?.into()))
-    };
-    Ok(all.iter().filter_map(read).collect())
+        let Some(name) = item["picture"].as_str().filter(|n| ours(n)) else { continue };
+        match fs::read(folder.join(name)) {
+            Ok(png) => found.push(What::Picture(png.into())),
+            // Deleted by the user. One that is only held by another program
+            // for now would be lost if it was left out.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(found)
 }
 
 /// Whether we could have named a picture this.
@@ -166,6 +174,13 @@ mod tests {
         assert_eq!(load(&folder).unwrap(), [What::Text("a".into())]);
         forget(&folder).unwrap();
         assert_eq!(names(&folder), ["holiday.png"]);
+        // A picture that is gone is left out, and one that cannot be read is not.
+        let name = "0123456789abcdef.png";
+        fs::write(folder.join(LIST), format!(r#"[{{"picture": "{name}"}}, {{"text": "a"}}]"#)).unwrap();
+        assert_eq!(load(&folder).unwrap(), [What::Text("a".into())]);
+        fs::create_dir(folder.join(name)).unwrap();
+        assert!(load(&folder).is_err());
+        fs::remove_dir(folder.join(name)).unwrap();
         // A list that makes no sense is an error, and not an empty one.
         fs::write(folder.join(LIST), "[{").unwrap();
         assert!(load(&folder).is_err());

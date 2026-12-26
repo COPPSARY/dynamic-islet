@@ -136,7 +136,7 @@ impl Open {
             return None;
         }
         let png = self.get(named(w!("PNG")), super::PNG).filter(|png| picture::png(png).is_some());
-        png.map(Found::Png).or_else(|| self.get(DIB, RAW).map(Found::Dib))
+        png.map(|png| Found::Png(cut(png))).or_else(|| self.get(DIB, RAW).map(Found::Dib))
     }
 }
 
@@ -150,6 +150,16 @@ enum Found {
     Text(String),
     Png(Vec<u8>),
     Dib(Vec<u8>),
+}
+
+/// A PNG without what comes after its end, as memory may be a little larger than
+/// what is in it. The same picture would look like another one.
+fn cut(mut png: Vec<u8>) -> Vec<u8> {
+    const END: &[u8] = b"IEND\xaeB`\x82";
+    if let Some(at) = png.windows(END.len()).rposition(|w| w == END) {
+        png.truncate(at + END.len());
+    }
+    png
 }
 
 /// UTF-16 up to the zero that ends it, which may be missing.
@@ -319,6 +329,14 @@ pub fn put(owner: HWND, what: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_png_ends_where_it_says() {
+        let logo = include_bytes!("../../../../../examples/plugins/hello/logo.png");
+        assert_eq!(cut([&logo[..], &[0; 9]].concat()), logo);
+        assert_eq!(cut(logo.to_vec()), logo);
+        assert_eq!(cut(vec![1, 2]), [1, 2]);
+    }
 
     /// Two by two dots: red and green over blue and white.
     fn dib(head: &[u32]) -> Vec<u8> {
