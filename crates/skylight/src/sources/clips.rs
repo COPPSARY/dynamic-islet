@@ -1,8 +1,17 @@
 //! What the user copies. Nothing is looked at before that is switched on, and
 //! nothing here is written to a file or sent anywhere.
 
-use super::picture;
+use super::{picture, post, Event};
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::Arc;
+
+#[cfg_attr(windows, path = "../windows/sources/clips.rs")]
+#[cfg_attr(target_os = "macos", path = "../mac/sources/clips.rs")]
+#[cfg_attr(target_os = "linux", path = "../linux/sources/clips.rs")]
+pub mod os;
+/// `put` places something on the clipboard. `LOOKS` is how often `look` has to
+/// be called, on a system that does not say when something was copied.
+pub use os::{look, put, LOOKS};
 
 /// Longest text that is kept, in bytes.
 const TEXT: usize = 1024 * 1024;
@@ -65,6 +74,32 @@ impl Clip {
 
     pub fn bytes(&self) -> usize {
         self.what.bytes() + self.thumb.as_ref().map_or(0, |t| t.0.len())
+    }
+}
+
+/// Counts how often this was switched on or off, so that whoever still listens
+/// for an earlier time knows to stop.
+static TURN: AtomicU32 = AtomicU32::new(0);
+
+/// Whether what began with this turn is still wanted.
+fn wanted(turn: u32) -> bool {
+    TURN.load(SeqCst) == turn
+}
+
+/// Posts whatever is copied from now on. What was copied before is left alone.
+pub fn watch() {
+    os::watch(TURN.fetch_add(1, SeqCst) + 1);
+}
+
+pub fn unwatch() {
+    TURN.fetch_add(1, SeqCst);
+    os::unwatch();
+}
+
+/// Posts what was copied, unless that was switched off by now.
+fn tell(turn: u32, what: What) {
+    if let Some(clip) = Clip::new(what).filter(|_| wanted(turn)) {
+        post(Event::Clip(Box::new(clip)));
     }
 }
 

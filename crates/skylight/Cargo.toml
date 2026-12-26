@@ -110,7 +110,7 @@ fontdb = "0.23"
 unicode-bidi = "0.3"
 unicode-linebreak = "0.1"
 unicode-segmentation = "1"
-x11rb = { version = "0.13", features = ["xinput", "shape", "randr"] }
+x11rb = { version = "0.13", features = ["xinput", "shape", "randr", "xfixes"] }
 zbus = "5"
 libc = "0.2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "ico"] }

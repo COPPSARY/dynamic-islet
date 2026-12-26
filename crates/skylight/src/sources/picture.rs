@@ -18,7 +18,7 @@ const SIDE: u32 = 1100;
 const HEAVY: u64 = 40 * 1024 * 1024;
 
 /// Premultiplied BGRA, and its size.
-type Pixels = (Vec<u8>, (u32, u32));
+pub type Pixels = (Vec<u8>, (u32, u32));
 
 pub struct Picture {
     pub art: Art,
@@ -174,6 +174,12 @@ pub fn custom_crop(src: &[u8], (sw, sh): (u32, u32), spot: crate::theme::Spot) -
 /// Windows reads pictures only on a thread that was prepared for it.
 pub fn prepare() {
     os::ready(false);
+}
+
+/// All of a picture, in its full size.
+#[cfg(windows)]
+pub fn whole(bytes: &[u8]) -> Option<Pixels> {
+    decode(bytes, u32::MAX).ok()
 }
 
 /// The square in the middle of something copied, small enough for a list.

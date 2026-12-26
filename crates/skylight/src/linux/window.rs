@@ -1,6 +1,7 @@
 //! One transparent window through XWayland that the desktop does not manage.
 //! It covers the canvas, and only the island itself takes the mouse.
 
+use crate::sources::clips;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::Arc;
@@ -481,50 +482,9 @@ pub fn clipboard(_: u32) -> Option<String> {
     None
 }
 
-/// Puts text on the clipboard. X keeps none itself: whoever offers text answers
-/// each program that asks for it, until another one offers something.
-pub fn copy(_: u32, text: &str) {
-    let text = text.to_string();
-    std::thread::spawn(move || serve(&text));
-}
-
-fn serve(text: &str) -> Option<()> {
-    let (conn, number) = x11rb::connect(None).ok()?;
-    let screen = &conn.setup().roots[number];
-    let atoms = Atoms::new(&conn).ok()?.reply().ok()?;
-    let window = conn.generate_id().ok()?;
-    conn.create_window(0, window, screen.root, 0, 0, 1, 1, 0, WindowClass::INPUT_ONLY, 0, &CreateWindowAux::new()).ok()?;
-    conn.set_selection_owner(window, atoms.CLIPBOARD, x11rb::CURRENT_TIME).ok()?;
-    conn.flush().ok()?;
-    loop {
-        match conn.wait_for_event().ok()? {
-            x11rb::protocol::Event::SelectionRequest(e) => {
-                // Old programs leave the place to put it unsaid.
-                let place = if e.property == x11rb::NONE { e.target } else { e.property };
-                let done = if e.target == atoms.UTF8_STRING {
-                    conn.change_property8(PropMode::REPLACE, e.requestor, place, atoms.UTF8_STRING, text.as_bytes()).is_ok()
-                } else if e.target == atoms.TARGETS {
-                    let kinds = [atoms.TARGETS, atoms.UTF8_STRING];
-                    conn.change_property32(PropMode::REPLACE, e.requestor, place, AtomEnum::ATOM, &kinds).is_ok()
-                } else {
-                    false
-                };
-                let told = SelectionNotifyEvent {
-                    response_type: SELECTION_NOTIFY_EVENT,
-                    sequence: 0,
-                    time: e.time,
-                    requestor: e.requestor,
-                    selection: e.selection,
-                    target: e.target,
-                    property: if done { place } else { x11rb::NONE },
-                };
-                conn.send_event(false, e.requestor, EventMask::NO_EVENT, told).ok()?;
-                conn.flush().ok()?;
-            }
-            x11rb::protocol::Event::SelectionClear(_) => return None,
-            _ => {}
-        }
-    }
+/// Puts text on the clipboard.
+pub fn copy(owner: u32, text: &str) {
+    clips::put(owner, &clips::What::Text(text.into()));
 }
 
 #[cfg(test)]

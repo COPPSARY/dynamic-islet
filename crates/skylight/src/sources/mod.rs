@@ -85,6 +85,8 @@ pub enum Event {
     /// Connecting to the voice chat app ended, with what went wrong.
     Linked(Option<voice::Trouble>),
     Notice(Box<notices::Notice>),
+    /// Something was copied.
+    Clip(Box<clips::Clip>),
     /// About a newer version of this app.
     Update(update::News),
     /// Master volume or output device changed.
