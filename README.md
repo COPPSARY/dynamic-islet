@@ -31,6 +31,7 @@ when you point at it, and gets out of the way of your windows.
 - **Alerts:** battery, low memory, Bluetooth devices that move as they connect, with the battery of each earbud and the case, and notifications from the apps you pick.
 - **Focus timer:** work and break rounds, which can pause your music.
 - **To-do:** a short list for today, with tasks that come back every day.
+- **Calendar:** the month at a glance, one click from the date on the bar.
 - **Plugins:** browse cards that others made, or [make your own](docs/plugins.md) in any language.
 - **Your bar:** add the time, date, battery, tasks left and your own emoji or picture.
 - **Your look:** sixteen themes, among them Ribbon, Angel, Christmas, a snow globe with a tree and lights, and Edgerunners, Spider-Man and

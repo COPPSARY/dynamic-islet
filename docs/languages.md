@@ -58,7 +58,7 @@ System = Système
 | `locales` | no | Comma-separated system locale prefixes matched by **System**. Matching is case-insensitive, treats `_` and `-` as equivalent, ignores `.UTF-8` / `@modifier` suffixes, and picks the longest matching prefix. Duplicate normalized prefixes across files are rejected. |
 | `text_locale` | no | ASCII BCP-47-style locale tag (alphanumeric subtags separated by `-` or `_`) used by DirectWrite and Windows/macOS date formatting. Defaults to `code`. |
 | `time_locale` | no | Optional ASCII BCP-47-style locale tag used by Windows `GetTimeFormatEx` (for example Khmer sets `en-us` so AM/PM stay in English). Defaults to `text_locale`. |
-| `weekdays` | no | Empty, or 7 comma-separated names starting with Sunday. Required if `date_format`, `moment_format`, or `date_order` uses `{weekday}` (`weekday-day` / `day-weekday`). |
+| `weekdays` | no | Empty, or 7 comma-separated names starting with Sunday. Also shown above the days of the calendar, in English if empty. Required if `date_format`, `moment_format`, or `date_order` uses `{weekday}` (`weekday-day` / `day-weekday`). |
 | `date_format` | no | Date template using `{weekday}`, `{day}`, and `{month}`. Empty falls back to `date_order` or the OS format. |
 | `date_order` | no | `system`, `weekday-day`, `day-weekday`, `month-day`, or `day-month`. `month-day` and `day-month` work without `weekdays`; `weekday-day` and `day-weekday` require 7 `weekdays`. |
 | `moment_format` | no | Template for times ≥ 20 hours away using `{weekday}` and `{time}`. |
