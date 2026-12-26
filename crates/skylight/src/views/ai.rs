@@ -152,6 +152,13 @@ impl Model {
                 self.tools[tool].limits = Some(l);
                 return None;
             }
+            // A sign of life, and no more than that here.
+            Update::Step(id, _) => {
+                if let Some(s) = self.tools[tool].sessions.iter_mut().find(|s| s.id == id) {
+                    s.at = now;
+                }
+                return None;
+            }
             Update::Activity(a) => a,
         };
         let sessions = &mut self.tools[tool].sessions;
@@ -1493,7 +1500,7 @@ mod tests {
     use super::*;
 
     fn act(session: &str, phase: Phase) -> Update {
-        Update::Activity(ai::Activity { session: session.into(), phase, folder: "site".into(), pids: vec![], owner: None, mark: None,
+        Update::Activity(ai::Activity { session: session.into(), phase, folder: "site".into(), pids: vec![], owner: None, mark: None, prompt: false,
             reply: (phase == Phase::Done).then(|| "ok".into()),
         })
     }

@@ -6,6 +6,7 @@
 use super::apps::{exe, stem};
 use super::{post, Event};
 use serde_json::{json, Value};
+use skylight_hook::step as kinds;
 use std::sync::{atomic::{AtomicBool, Ordering::Relaxed}, OnceLock};
 use std::thread::Thread;
 use std::collections::HashMap;
@@ -72,6 +73,51 @@ pub struct Activity {
     pub reply: Option<String>,
     /// The tool call this is about.
     pub mark: Option<String>,
+    /// The user just sent a prompt, which begins a turn.
+    pub prompt: bool,
+}
+
+/// What a tool is doing right now. Kept in memory only, and of a file only its
+/// name is known here.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    Edit(Option<String>),
+    Read(Option<String>),
+    Test,
+    Command,
+    Search,
+    Web,
+    Page,
+    Helper,
+}
+
+impl Step {
+    fn new(kind: &str, file: Option<String>) -> Option<Self> {
+        let file = file.map(|f| one_line(&f)).filter(|f| !f.is_empty());
+        Some(match kind {
+            kinds::EDIT => Self::Edit(file),
+            kinds::READ => Self::Read(file),
+            kinds::TEST => Self::Test,
+            kinds::COMMAND => Self::Command,
+            kinds::SEARCH => Self::Search,
+            kinds::WEB => Self::Web,
+            kinds::PAGE => Self::Page,
+            kinds::HELPER => Self::Helper,
+            _ => return None,
+        })
+    }
+
+    /// Forgets which file it is.
+    pub fn hide_file(&mut self) {
+        if let Self::Edit(file) | Self::Read(file) = self {
+            *file = None;
+        }
+    }
+}
+
+/// A name that is safe to put in a line of text.
+pub fn one_line(name: &str) -> String {
+    visible(&name.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 /// Something a tool wants to know. Dropping it leaves the decision to the
@@ -181,6 +227,8 @@ pub fn queue(program: String, session: String, text: String) {
 pub enum Update {
     Limits(Limits),
     Activity(Activity),
+    /// What a session is doing now.
+    Step(String, Step),
 }
 
 /// Name of a tool, from its home folder.
@@ -330,6 +378,10 @@ fn message(v: &Value, now: i64) -> Option<Update> {
         let limits = Limits { short: get("short"), week: get("week"), at: now };
         return (limits.short.is_some() || limits.week.is_some()).then_some(Update::Limits(limits));
     }
+    if v["kind"] == "step" {
+        let step = Step::new(v["step"].as_str()?, v["file"].as_str().map(Into::into))?;
+        return Some(Update::Step(v["session"].as_str()?.into(), step));
+    }
     let pids = v["pids"].as_array()?.iter().filter_map(|p| Some(p.as_u64()? as u32)).collect();
     let (pids, owner) = lineage(pids, TOOLS[v["from"].as_u64().map_or(0, |f| f as usize).min(TOOLS.len() - 1)]);
     Some(Update::Activity(Activity {
@@ -345,6 +397,7 @@ fn message(v: &Value, now: i64) -> Option<Update> {
         pids, owner,
         reply: v["reply"].as_str().map(plain).filter(|r| !r.is_empty()),
         mark: v["mark"].as_str().map(Into::into),
+        prompt: v["prompt"] == true,
     }))
 }
 
@@ -406,6 +459,8 @@ const TAIL: u64 = 192 * 1024;
 const PEEK: u64 = 16 * 1024;
 /// A log untouched for this long belongs to a session that is not running.
 const STALE: i64 = 600;
+/// A turn that began longer ago than this is not a new one.
+const FRESH: i64 = 30;
 /// Every look goes through this many of the newest days.
 const DAYS: usize = 3;
 /// Seconds between looks at older days, for chats that are taken up again.
@@ -436,7 +491,11 @@ fn watch(root: &Path) {
                 pids, owner,
                 reply: found.reply,
                 mark: None,
+                prompt: found.begins,
             })));
+            if let Some((_, step)) = found.step.filter(|_| phase == Phase::Working) {
+                post(Event::Ai(1, Update::Step(thread(&path), step)));
+            }
         }
         std::thread::park_timeout(if watcher.busy() { LOOK_BUSY } else { LOOK });
     }
@@ -451,6 +510,9 @@ struct Watcher {
     seen: HashMap<PathBuf, u64>,
     /// Last known phase of the sessions that did something.
     phases: HashMap<PathBuf, Phase>,
+    /// When the last turn of each began, and the call it was last seen at.
+    turns: HashMap<PathBuf, i64>,
+    calls: HashMap<PathBuf, String>,
     /// Logs from older days that are in use.
     older: Vec<PathBuf>,
     /// When the older days were last looked at.
@@ -493,6 +555,13 @@ impl Watcher {
             if let Some(phase) = found.phase {
                 self.phases.insert(path.clone(), phase);
             }
+            if let Some(turn) = found.turn.filter(|_| found.phase == Some(Phase::Working)) {
+                let new = self.turns.insert(path.clone(), turn) != Some(turn);
+                // One that has gone on for a while was there before we were.
+                found.begins = new && now - turn < FRESH;
+            }
+            // Each step is told once, however often the log grows meanwhile.
+            found.step = found.step.filter(|(call, _)| self.calls.insert(path.clone(), call.clone()).as_ref() != Some(call));
             // What finished before we started, or long ago, is not news.
             if found.phase == Some(Phase::Done) && (first || found.turn.is_some_and(|t| now - t >= STALE)) {
                 found.phase = Some(Phase::Idle);
@@ -606,17 +675,122 @@ struct Found {
     /// When that phase began.
     turn: Option<i64>,
     reply: Option<String>,
+    /// That turn was not there at the last look.
+    begins: bool,
+    /// The last tool call of a turn that still goes on, and its id.
+    step: Option<(String, Step)>,
 }
 
-/// Latest limits, phase and reply in a piece of log. Unknown lines are
+/// The step in a line that calls a tool, and the id of the call.
+fn call(p: &Value) -> Option<(String, Step)> {
+    let id = p["call_id"].as_str().or(p["id"].as_str())?.to_string();
+    let step = match p["type"].as_str()? {
+        "web_search_call" => Step::Web,
+        "local_shell_call" => shell(&p["action"]["command"])?,
+        // What it is given is either text or an object written as text.
+        kind => {
+            let given = p[if kind == "function_call" { "arguments" } else { "input" }].as_str()?;
+            let input: Value = serde_json::from_str(given).unwrap_or_default();
+            match p["name"].as_str()? {
+                "apply_patch" => patch(input["input"].as_str().unwrap_or(given)),
+                "shell" | "shell_command" | "exec_command" | "container.exec" => {
+                    shell(["command", "cmd"].iter().map(|k| &input[*k]).find(|v| !v.is_null())?)?
+                }
+                "exec" => script(given)?,
+                _ => return None,
+            }
+        }
+    };
+    Some((id, step))
+}
+
+/// A command, as one line or as a list of words. Patches come this way too.
+fn shell(command: &Value) -> Option<Step> {
+    let line = match command {
+        Value::Array(words) => {
+            let words: Vec<&str> = words.iter().filter_map(Value::as_str).collect();
+            // `bash -lc "..."` is about what is in the quotes.
+            match words[..] {
+                [_, flag, line] if flag.starts_with('-') && flag.ends_with('c') || flag.eq_ignore_ascii_case("-command") => line.to_string(),
+                _ => words.join(" "),
+            }
+        }
+        line => line.as_str()?.to_string(),
+    };
+    if line.contains(PATCH) {
+        return Some(patch(&line));
+    }
+    Step::new(kinds::command(&line), None)
+}
+
+const PATCH: &str = "*** Begin Patch";
+
+/// The first file a patch is about.
+fn patch(text: &str) -> Step {
+    let file = text.lines().find_map(|l| ["Update", "Add", "Delete"].iter().find_map(|w| l.trim().strip_prefix(&format!("*** {w} File: "))));
+    Step::Edit(file.and_then(kinds::name).map(|f| one_line(&f)))
+}
+
+/// Newer versions write a small script that calls the tools. The last call in
+/// it that says anything is what it is about.
+fn script(text: &str) -> Option<Step> {
+    let calls: Vec<(usize, &str)> = text.match_indices("tools.").map(|(at, dot)| (at, &text[at + dot.len()..])).collect();
+    calls.iter().rev().find_map(|(_, rest)| {
+        let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_')?;
+        let (name, given) = rest.split_at(end);
+        match name {
+            "apply_patch" => Some(match written_in(text, PATCH) {
+                Some(text) => patch(&text),
+                None => Step::Edit(None),
+            }),
+            "exec_command" | "shell" | "shell_command" => {
+                let from = ["cmd", "command"].iter().find_map(|k| {
+                    let after = given.split_once(k)?.1.trim_start_matches(['"', '\'']).trim_start();
+                    after.strip_prefix(':').map(str::trim_start)
+                });
+                Step::new(from.and_then(quoted).map_or(kinds::COMMAND, |line| kinds::command(&line)), None)
+            }
+            "web__run" | "web_search" => Some(Step::Web),
+            _ => None,
+        }
+    })
+}
+
+/// The text from `mark` on, with the line ends that are written as `\n`.
+fn written_in(text: &str, mark: &str) -> Option<String> {
+    Some(text[text.find(mark)?..].replace("\\r", "").replace("\\n", "\n"))
+}
+
+/// What is in the quotes that `text` begins with.
+fn quoted(text: &str) -> Option<String> {
+    let quote = text.chars().next().filter(|c| matches!(c, '"' | '\'' | '`'))?;
+    let (mut out, mut escaped) = (String::new(), false);
+    for c in text.chars().skip(1) {
+        match (escaped, c) {
+            (true, 'n') => out.push('\n'),
+            (true, c) => out.push(c),
+            (false, '\\') => {}
+            (false, c) if c == quote => return Some(out),
+            (false, c) => out.push(c),
+        }
+        escaped = !escaped && c == '\\';
+    }
+    // The end was cut off.
+    Some(out)
+}
+
+/// Latest limits, phase, reply and step in a piece of log. Unknown lines are
 /// skipped.
 fn scan(text: &str, at: i64) -> Found {
-    let (mut limits, mut phase, mut turn, mut reply) = (None, None, None, None);
+    let (mut limits, mut phase, mut turn, mut reply, mut step) = (None, None, None, None, None);
+    const CALLS: [&str; 4] = ["\"function_call\"", "\"custom_tool_call\"", "\"local_shell_call\"", "\"web_search_call\""];
     const TURNS: [&str; 3] = ["\"task_started\"", "\"task_complete\"", "\"turn_aborted\""];
     for line in text.lines().rev() {
         // Cheap test first: most lines are long and irrelevant.
         let wanted = (limits.is_none() && line.contains("\"rate_limits\""))
-            || (phase.is_none() && TURNS.iter().any(|t| line.contains(t)));
+            || (phase.is_none() && TURNS.iter().any(|t| line.contains(t)))
+            // Only what came after the turn began.
+            || (phase.is_none() && step.is_none() && CALLS.iter().any(|t| line.contains(t)));
         if !wanted {
             continue;
         }
@@ -645,6 +819,9 @@ fn scan(text: &str, at: i64) -> Found {
                 }
                 limits = (found.short.is_some() || found.week.is_some()).then_some(found);
             }
+            Some("function_call" | "custom_tool_call" | "local_shell_call" | "web_search_call") if phase.is_none() && step.is_none() => {
+                step = call(p);
+            }
             _ => {}
         }
         if turn.is_none() && phase.is_some() {
@@ -654,7 +831,7 @@ fn scan(text: &str, at: i64) -> Found {
             break;
         }
     }
-    Found { at, limits, phase, turn, reply }
+    Found { at, limits, phase, turn, reply, begins: false, step }
 }
 
 /// The session's own id, which ends the name of its log.
@@ -735,6 +912,76 @@ mod tests {
         let v = serde_json::json!({ "kind": "phase", "phase": "waiting", "session": "s", "folder": "site", "pids": [4, 5] });
         let Some(Update::Activity(a)) = message(&v, 0) else { panic!() };
         assert_eq!((a.phase, a.folder.as_str(), a.pids), (Phase::Waiting, "site", vec![4, 5]));
+    }
+
+    #[test]
+    fn steps_parse() {
+        let step = |v: Value| message(&v, 0);
+        let told = |step| Some(Update::Step("s".into(), step));
+        assert_eq!(step(json!({ "kind": "step", "session": "s", "step": "edit", "file": "a\n\u{202e}b.rs" })), told(Step::Edit(Some("a \u{25a1}b.rs".into()))));
+        assert_eq!(step(json!({ "kind": "step", "session": "s", "step": "test", "file": null })), told(Step::Test));
+        for odd in [json!({ "kind": "step", "session": "s", "step": "dance" }), json!({ "kind": "step", "step": "test" }), json!({ "kind": "step" })] {
+            assert_eq!(step(odd), None);
+        }
+        let mut read = Step::Read(Some("a.rs".into()));
+        read.hide_file();
+        assert_eq!(read, Step::Read(None));
+    }
+
+    #[test]
+    fn log_gives_the_step_of_a_turn_that_goes_on() {
+        let line = |p: Value| json!({ "type": "response_item", "payload": p }).to_string();
+        let start = line(json!({ "type": "task_started" }));
+        let step = |p: Value| scan(&format!("{start}\n{}", line(p)), 0).step.map(|s| s.1);
+        let function = |name: &str, given: Value| step(json!({ "type": "function_call", "call_id": "1", "name": name, "arguments": given.to_string() }));
+        let custom = |name: &str, given: &str| step(json!({ "type": "custom_tool_call", "call_id": "1", "name": name, "input": given }));
+        let edit = |name: &str| Some(Step::Edit(Some(name.into())));
+
+        assert_eq!(function("shell", json!({ "command": ["bash", "-lc", "cd /secret && cargo test"] })), Some(Step::Test));
+        assert_eq!(function("shell", json!({ "command": ["powershell.exe", "-Command", "ls"] })), Some(Step::Command));
+        assert_eq!(function("exec_command", json!({ "cmd": "npm test" })), Some(Step::Test));
+        assert_eq!(function("shell_command", json!({ "command": "ls" })), Some(Step::Command));
+        assert_eq!(function("shell", json!({ "command": ["apply_patch", "*** Begin Patch\n*** Add File: /secret/new.rs\n+x"] })), edit("new.rs"));
+        assert_eq!(custom("apply_patch", "*** Begin Patch\n*** Update File: secret/a.rs\n@@"), edit("a.rs"));
+        assert_eq!(custom("exec", r#"const r = await tools.exec_command({ cmd: "echo \"x\"; pytest -q", workdir: "/secret" }); text(r)"#), Some(Step::Test));
+        assert_eq!(custom("exec", "text((await tools.exec_command({\"cmd\":`ls`})).output)"), Some(Step::Command));
+        assert_eq!(custom("exec", r#"await tools.apply_patch("*** Begin Patch\n*** Update File: secret/b.rs\n@@")"#), edit("b.rs"));
+        assert_eq!(custom("exec", "await tools.apply_patch(p)"), Some(Step::Edit(None)));
+        assert_eq!(custom("exec", "text(await tools.web__run({ query: 'x' }))"), Some(Step::Web));
+        assert_eq!(step(json!({ "type": "local_shell_call", "call_id": "1", "action": { "command": ["ls"] } })), Some(Step::Command));
+        assert_eq!(step(json!({ "type": "web_search_call", "id": "1" })), Some(Step::Web));
+        // Calls that say nothing, and odd ones.
+        assert_eq!((custom("exec", "text(ALL_TOOLS)"), function("wait", json!({})), function("shell", json!({}))), (None, None, None));
+        // What came before the turn, or before it ended, is over.
+        let old = line(json!({ "type": "web_search_call", "id": "1" }));
+        assert_eq!(scan(&format!("{old}\n{start}"), 0).step, None);
+        assert_eq!(scan(&format!("{start}\n{old}\n{}", line(json!({ "type": "task_complete" }))), 0).step, None);
+    }
+
+    #[test]
+    fn a_turn_begins_once_and_each_step_is_told_once() {
+        let logs = Logs::new("steps");
+        let (_, mut file) = logs.open("20", "a.jsonl");
+        write(&mut file, 0, "task_complete");
+        date(&file, NOON);
+        let mut watcher = Watcher::default();
+        let mut look = |second: i64| {
+            let all = watcher.look(&logs.0, NOON + second);
+            all.into_iter().map(|(_, f)| (f.begins, f.step.map(|s| s.1))).collect::<Vec<_>>()
+        };
+        look(0);
+        write(&mut file, 1, "task_started");
+        assert_eq!(look(62), [(true, None)]);
+        write(&mut file, 1, "token_count");
+        assert_eq!(look(64), [(false, None)]);
+        let search = "{\"timestamp\":\"2026-12-20T12:01:05.000Z\",\"payload\":{\"type\":\"web_search_call\",\"id\":\"w\"}}\n";
+        std::io::Write::write_all(&mut file, search.as_bytes()).unwrap();
+        assert_eq!(look(66), [(false, Some(Step::Web))]);
+        write(&mut file, 1, "token_count");
+        assert_eq!(look(68), [(false, None)]);
+        // It was at work long before the island came.
+        let mut late = Watcher::default();
+        assert_eq!(late.look(&logs.0, NOON + 300).into_iter().map(|(_, f)| f.begins).collect::<Vec<_>>(), [false]);
     }
 
     #[test]

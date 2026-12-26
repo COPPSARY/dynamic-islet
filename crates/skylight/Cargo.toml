@@ -11,6 +11,8 @@ description = "A lightweight, native island for the top of the desktop."
 serde_json = { version = "1", features = ["preserve_order"] }
 notify = "8"
 skylight-model = { path = "../skylight-model" }
+# Both read what a tool is doing, and have to call it the same.
+skylight-hook = { path = "../skylight-hook" }
 # Plays an animated background.
 gif = { version = "0.14", default-features = false, features = ["std"] }
 
@@ -102,7 +104,6 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 [target.'cfg(target_os = "linux")'.dependencies]
 # The part of the Windows drawing API the views use, done in software.
 skylight-compose = { path = "../skylight-compose" }
-skylight-hook = { path = "../skylight-hook" }
 tiny-skia = "0.11"
 rustybuzz = "0.20"
 ttf-parser = "0.25"
