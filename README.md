@@ -30,7 +30,8 @@ when you point at it, and gets out of the way of your windows.
 - **Calls:** time, volume and mute while your microphone is in use, and who is talking.
 - **Alerts:** battery, low memory, Bluetooth devices that move as they connect, with the battery of each earbud and the case, and notifications from the apps you pick.
 - **Focus timer:** work and break rounds, which can pause your music.
-- **To-do:** a short list for today, with tasks that come back every day.
+- **To-do:** a short list for today, with tasks that come back every day, and reminders at a time you choose.
+- **Calendar:** the month at a glance, one click from the date on the bar.
 - **Clipboard:** the last texts, links and pictures you copied, to copy again, pin, search or drag into another app.
 - **Plugins:** browse cards that others made, or [make your own](docs/plugins.md) in any language.
 - **Your bar:** add the time, date, battery, tasks left and your own emoji or picture.

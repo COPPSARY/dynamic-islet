@@ -4,6 +4,7 @@
 
 use super::parts::tinted;
 use super::PILL;
+use crate::island::state::Kind;
 use crate::render::icons;
 use crate::render::text::{style, Align, Style};
 use crate::shape::Shape;
@@ -43,6 +44,15 @@ pub fn wide(ui: &Ui, part: &Part) -> Result<f32> {
     })
 }
 
+/// The card a part opens, if it has one.
+fn leads(part: &Part) -> Option<Kind> {
+    match part {
+        Part::Date(_) => Some(Kind::Calendar),
+        Part::Tasks(_) => Some(Kind::Todo),
+        _ => None,
+    }
+}
+
 /// Room parts of these widths take side by side, with the air around them.
 fn span(sizes: &[f32]) -> f32 {
     if sizes.is_empty() {
@@ -71,15 +81,15 @@ pub struct Extras {
     picture: Option<(Vec<u8>, u32)>,
     pictures: u64,
     width: f32,
-    /// From where to where the tasks count is, to be clicked.
-    tasks: Option<(f32, f32)>,
+    /// The parts that open a card when clicked, each from where to where.
+    links: Vec<(f32, f32, Kind)>,
 }
 
 impl Extras {
     pub fn new(ui: &Ui, main: &Shape) -> Result<Self> {
         let layer = ui.layer((PILL, PILL), |_| Ok(()))?;
         main.content.Children()?.InsertAtTop(&layer.visual)?;
-        Ok(Self { layer, parts: vec![], picture: None, pictures: 0, width: 0.0, tasks: None })
+        Ok(Self { layer, parts: vec![], picture: None, pictures: 0, width: 0.0, links: vec![] })
     }
 
     pub fn set_picture(&mut self, picture: Option<(Vec<u8>, u32)>) {
@@ -97,9 +107,9 @@ impl Extras {
         self.width
     }
 
-    /// Whether `x`, from its left edge, is on the number of tasks left.
-    pub fn on_tasks(&self, x: f32) -> bool {
-        self.tasks.is_some_and(|(from, to)| (from..to).contains(&x))
+    /// The card that belongs to the part at `x`, from its left edge.
+    pub fn under(&self, x: f32) -> Option<Kind> {
+        self.links.iter().find(|(from, to, _)| (*from..*to).contains(&x)).map(|l| l.2)
     }
 
     /// Makes the next `set` draw, though nothing on it changed.
@@ -119,11 +129,11 @@ impl Extras {
         self.parts = parts;
         self.width = span(&sizes);
         let mut x = EDGE;
-        self.tasks = None;
+        self.links.clear();
         for (part, wide) in self.parts.iter().zip(&sizes) {
-            if matches!(part, Part::Tasks(_)) {
+            if let Some(kind) = leads(part) {
                 // Half the gap on each side counts too.
-                self.tasks = Some((x - BETWEEN / 2.0, x + wide + BETWEEN / 2.0));
+                self.links.push((x - BETWEEN / 2.0, x + wide + BETWEEN / 2.0, kind));
             }
             x += wide + BETWEEN;
         }
@@ -196,6 +206,13 @@ mod tests {
         assert_eq!(fit(&sizes, span(&sizes) - 1.0), 4);
         assert_eq!(fit(&sizes, span(&sizes[..2])), 2);
         assert_eq!((fit(&sizes, 10.0), fit(&sizes, -50.0), fit(&[], -50.0)), (0, 0, 0));
+    }
+
+    #[test]
+    fn the_date_and_the_tasks_lead_to_their_cards() {
+        assert_eq!(leads(&Part::Date("Sat 26".into())), Some(Kind::Calendar));
+        assert_eq!(leads(&Part::Tasks(3)), Some(Kind::Todo));
+        assert_eq!(leads(&Part::Time("9:41".into())), None);
     }
 
     #[test]

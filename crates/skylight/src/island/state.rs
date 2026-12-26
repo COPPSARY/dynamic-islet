@@ -18,6 +18,8 @@ pub enum Kind {
     Focus,
     /// Tasks for today.
     Todo,
+    /// The month.
+    Calendar,
     /// What was copied lately.
     Clips,
     /// Memory in use.
@@ -28,6 +30,8 @@ pub enum Kind {
     Update,
     /// The pet comes by. Only as an alert.
     Pet,
+    /// A task that is due. Only as an alert.
+    Reminder,
     /// Settings.
     Menu,
 }
