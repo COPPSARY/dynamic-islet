@@ -1,7 +1,7 @@
 //! Core Graphics bitmaps that become the contents of layers.
 
 use skylight_mac::{cf, host};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use windows::core::Result;
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 use windows::UI::Composition::*;
@@ -14,13 +14,18 @@ pub struct Gpu {
     /// Pixels in a point of the main screen.
     backing: f32,
     drew: Cell<bool>,
+    /// Pictures drawn into surfaces before, the latest used last.
+    kept: RefCell<Vec<cf::Picture>>,
 }
+
+/// How much of them is kept at most.
+const KEPT: usize = 8 * 1024 * 1024;
 
 impl Gpu {
     /// We only draw when content changes, and Core Animation moves it on the
     /// graphics chip.
     pub fn new(_: &Compositor) -> Result<Self> {
-        Ok(Self { backing: host::screen().scale as f32, drew: Cell::new(false) })
+        Ok(Self { backing: host::screen().scale as f32, drew: Cell::new(false), kept: RefCell::default() })
     }
 
     /// Draws once into a new surface. `size` and `scale` as on Windows, and
@@ -100,15 +105,29 @@ impl Gpu {
     pub fn rounded(
         &self, dc: &ID2D1DeviceContext, pixels: &[u8], side: u32, (x, y): (f32, f32), size: f32, radius: f32,
     ) -> Result<()> {
-        let image = cf::image_from_bgra(pixels, side, side);
-        if image.is_null() {
-            return Ok(());
-        }
+        let mut kept = self.kept.borrow_mut();
+        let picture = match kept.iter().position(|p| p.shows(pixels, side)) {
+            Some(i) => kept.remove(i),
+            None => match cf::Picture::square(pixels, side) {
+                Some(picture) => picture,
+                None => return Ok(()),
+            },
+        };
+        let image = picture.image;
         let c = dc.context();
         let (size, x, y) = (size as f64, x as f64, y as f64);
-        let radius = (radius as f64).clamp(0.0, size / 2.0);
-        let area = cf::rect(x - size / 2.0, y - size / 2.0, size, size);
+        let mut area = cf::rect(x - size / 2.0, y - size / 2.0, size, size);
         unsafe {
+            // A picture about as large as its place goes onto whole pixels, one
+            // for one. Scaling it between them takes thirty times as long.
+            let on = cf::CGContextConvertRectToDeviceSpace(c, area);
+            let extra = side as f64 - on.size.width;
+            if extra.abs() <= 2.0 {
+                let (left, low) = ((on.origin.x - extra / 2.0).round(), (on.origin.y - extra / 2.0).round());
+                area = cf::CGContextConvertRectToUserSpace(c, cf::rect(left, low, side as f64, side as f64));
+            }
+            let size = area.size.width;
+            let radius = (radius as f64).clamp(0.0, size / 2.0);
             cf::CGContextSaveGState(c);
             let outline = cf::CGPathCreateMutable();
             cf::CGPathAddRoundedRect(outline, std::ptr::null(), area, radius, radius);
@@ -120,8 +139,11 @@ impl Gpu {
             cf::CGContextScaleCTM(c, 1.0, -1.0);
             cf::CGContextDrawImage(c, cf::rect(0.0, 0.0, size, size), image);
             cf::CGContextRestoreGState(c);
-            cf::CGImageRelease(image);
         }
+        while !kept.is_empty() && kept.iter().map(cf::Picture::bytes).sum::<usize>() + picture.bytes() > KEPT {
+            kept.remove(0);
+        }
+        kept.push(picture);
         Ok(())
     }
 
@@ -135,6 +157,8 @@ impl Gpu {
         self.drew.replace(false)
     }
 
-    /// Nothing is cached that could be handed back.
-    pub fn trim(&self) {}
+    /// Hands back the pictures kept for drawing.
+    pub fn trim(&self) {
+        self.kept.borrow_mut().clear();
+    }
 }
