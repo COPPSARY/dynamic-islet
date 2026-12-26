@@ -29,7 +29,7 @@ pub struct Picture {
 }
 
 /// The file that comes with a theme.
-fn packed(kit: Kit) -> &'static [u8] {
+pub fn packed(kit: Kit) -> &'static [u8] {
     match kit {
         Kit::Edgerunners => include_bytes!("../../assets/themes/edgerunners.jpg"),
         Kit::Spider => include_bytes!("../../assets/themes/spider.jpg"),
@@ -65,7 +65,7 @@ pub fn open(art: Art) {
 pub fn choose(slot: usize) {
     std::thread::spawn(move || {
         os::ready(true);
-        let Ok(file) = ask() else { return };
+        let Ok(file) = ask(false) else { return };
         // Reads it first, so a broken file never replaces a good one.
         let done = load(&Art::File(file.to_string_lossy().into_owned())).and_then(|(pixels, size)| {
             let art = Art::File(keep(&file, slot)?);
@@ -90,13 +90,91 @@ pub fn open_icon(path: String) {
 pub fn choose_icon() {
     std::thread::spawn(move || {
         os::ready(true);
-        let Ok(file) = ask() else { return };
+        let Ok(file) = ask(false) else { return };
         let kept = match load_icon(&file) {
             Some(_) => keep_in(&icons(), &file),
             None => Err(tr("This picture could not be opened").into()),
         };
         post(Event::IconChosen(kept));
     });
+}
+
+/// Lets the user choose a background image for a custom theme, validates it
+/// through the existing decoder, copies it into `custom-themes/images/`, and
+/// posts the bare managed filename.
+pub fn choose_custom_image(store_dir: PathBuf) {
+    std::thread::spawn(move || {
+        os::ready(true);
+        let Ok(file) = ask(false) else { return };
+        let done = load(&Art::File(file.to_string_lossy().into_owned())).and_then(|_| {
+            let store = crate::custom::CustomStore::load_from(store_dir);
+            store.import_image(&file)
+        });
+        post(Event::CustomImage(done));
+    });
+}
+
+/// Lets the user choose a shared theme, and reads it in the background.
+pub fn choose_custom_theme(store_dir: PathBuf) {
+    std::thread::spawn(move || {
+        os::ready(true);
+        let Ok(file) = os::ask(true) else { return };
+        post(Event::CustomImported(crate::custom::CustomStore::load_from(store_dir).read_shared(&file)));
+    });
+}
+
+/// Decodes a custom theme's image into a square BGRA buffer with aspect-preserving
+/// cover framing, zoom, and pan applied for the requested viewport `tall` (h/w).
+pub fn custom_sample(path: &Path, spot: crate::theme::Spot) -> Option<(Vec<u8>, u32)> {
+    custom_source(path).map(|(src, size)| custom_crop(&src, size, spot))
+}
+
+/// The picture of a custom theme, small enough to crop again and again.
+pub fn custom_source(path: &Path) -> Option<(Vec<u8>, (u32, u32))> {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > HEAVY) {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let (src, (sw, sh)) = decode(&bytes, 640).ok()?;
+    (sw > 0 && sh > 0).then_some((src, (sw, sh)))
+}
+
+pub fn custom_crop(src: &[u8], (sw, sh): (u32, u32), spot: crate::theme::Spot) -> (Vec<u8>, u32) {
+    let out_side = 240u32;
+    let zoom = (spot.zoom.clamp(100, 400) as f32) / 100.0;
+    let src_aspect = sw as f32 / sh as f32;
+    // Cover-fit the image into the square buffer, then apply zoom.
+    let (fit_w, fit_h) = if src_aspect >= 1.0 {
+        (sw as f32 / src_aspect, sh as f32)
+    } else {
+        (sw as f32, sh as f32 * src_aspect)
+    };
+    let crop_w = (fit_w / zoom).clamp(1.0, sw as f32);
+    let crop_h = (fit_h / zoom).clamp(1.0, sh as f32);
+    let max_x = (sw as f32 - crop_w).max(0.0);
+    let max_y = (sh as f32 - crop_h).max(0.0);
+    let start_x = max_x * (spot.across.min(100) as f32 / 100.0);
+    let start_y = max_y * (spot.down.min(100) as f32 / 100.0);
+
+    let mut out = vec![0u8; (out_side * out_side * 4) as usize];
+    for oy in 0..out_side {
+        let sy = (start_y + (oy as f32 + 0.5) / out_side as f32 * crop_h)
+            .clamp(0.0, (sh - 1) as f32) as usize;
+        for ox in 0..out_side {
+            let sx = (start_x + (ox as f32 + 0.5) / out_side as f32 * crop_w)
+                .clamp(0.0, (sw - 1) as f32) as usize;
+            let si = (sy * sw as usize + sx) * 4;
+            let di = (oy as usize * out_side as usize + ox as usize) * 4;
+            out[di..di + 4].copy_from_slice(&src[si..si + 4]);
+        }
+    }
+    (out, out_side)
+}
+
+/// Windows reads pictures only on a thread that was prepared for it.
+#[cfg(test)]
+pub fn prepare() {
+    os::ready(false);
 }
 
 /// Deletes the copy of an icon that is not used any more.
@@ -120,13 +198,16 @@ fn load_icon(path: &Path) -> Option<(Vec<u8>, u32)> {
 /// The logo of a plugin. Nobody agreed to anything yet when it is read, so only
 /// a PNG that cannot take much time or memory is.
 pub fn logo(path: &Path) -> Option<(Vec<u8>, u32)> {
-    const SIDE: u32 = 128;
     if std::fs::metadata(path).ok()?.len() > 1024 * 1024 {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
-    let (w, h) = png(&bytes)?;
-    ((1..=1024).contains(&w) && (1..=1024).contains(&h) && w.max(h) <= w.min(h) * 4).then(|| shrink(&bytes, SIDE))?
+    logo_in(&std::fs::read(path).ok()?)
+}
+
+pub fn logo_in(bytes: &[u8]) -> Option<(Vec<u8>, u32)> {
+    const SIDE: u32 = 128;
+    let (w, h) = png(bytes)?;
+    ((1..=1024).contains(&w) && (1..=1024).contains(&h) && w.max(h) <= w.min(h) * 4).then(|| shrink(bytes, SIDE))?
 }
 
 /// The size of a PNG, from its start.
@@ -159,6 +240,9 @@ fn crop(pixels: &[u8], (w, h): (u32, u32)) -> (Vec<u8>, u32) {
 /// replace each other's.
 fn folder(slot: usize) -> PathBuf {
     let all = Config::path().with_file_name("backgrounds");
+    if slot == crate::theme::LENT {
+        return all.join("custom");
+    }
     match Kit::ALL.get(slot.wrapping_sub(1)) {
         Some(Kit::Edgerunners) => all.join("edgerunners"),
         Some(Kit::Spider) => all.join("spider"),
@@ -192,16 +276,16 @@ pub fn forget(path: &str, slot: usize) {
 }
 
 /// A square piece of the picture of a theme, to show the theme with: its pixels
-/// and how many are on each side.
-pub fn sample(kit: Kit) -> Option<(Vec<u8>, u32)> {
-    const SIDE: u32 = 420;
+/// and how many are on each side. `side` is how many it needs at least, if the
+/// picture has them.
+pub fn sample(kit: Kit, side: u32) -> Option<(Vec<u8>, u32)> {
     // From the left and from the top, in percent of what is left over.
     let at = match kit {
         Kit::Edgerunners => (30, 40),
         Kit::Spider => (52, 0),
         Kit::Hunter => (55, 0),
     };
-    let (pixels, size) = decode(packed(kit), SIDE).ok()?;
+    let (pixels, size) = decode(packed(kit), side * 2).ok()?;
     Some(square(&pixels, size, at))
 }
 
@@ -213,8 +297,8 @@ fn square(pixels: &[u8], (w, h): (u32, u32), at: (u32, u32)) -> (Vec<u8>, u32) {
 }
 
 /// A piece of sky to show the other themes on, so glass can be told from colour.
-pub fn sky() -> Option<(Vec<u8>, u32)> {
-    let (pixels, size) = decode(include_bytes!("../../assets/sky.jpg"), SIDE).ok()?;
+pub fn sky(side: u32) -> Option<(Vec<u8>, u32)> {
+    let (pixels, size) = decode(include_bytes!("../../assets/sky.jpg"), side * 2).ok()?;
     Some(square(&pixels, size, (50, 50)))
 }
 
@@ -239,7 +323,7 @@ mod tests {
     #[test]
     fn the_sky_is_cut_to_a_box_with_round_corners() {
         os::ready(false);
-        let (pixels, side) = cut(sky().unwrap(), 0.7, 0.1);
+        let (pixels, side) = cut(sky(300).unwrap(), 0.7, 0.1);
         assert_eq!(pixels.len(), (side * side * 4) as usize);
         let at = |v: f32| (v * side as f32) as usize;
         let seen = |x: f32, y: f32| pixels[(at(y) * side as usize + at(x)) * 4 + 3];
@@ -277,7 +361,7 @@ mod tests {
             let (pixels, (w, h)) = load(&Art::Own(kit)).unwrap();
             assert!(w.max(h) <= SIDE && w.min(h) > 300 && pixels.len() == (w * h * 4) as usize);
             assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
-            let (pixels, side) = sample(kit).unwrap();
+            let (pixels, side) = sample(kit, 210).unwrap();
             assert!(side > 200 && pixels.len() == (side * side * 4) as usize);
         }
     }

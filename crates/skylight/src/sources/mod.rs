@@ -2,6 +2,8 @@
 
 pub mod ai;
 pub mod alert;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod apple;
 pub mod apps;
 #[cfg_attr(windows, path = "../windows/sources/behind.rs")]
 #[cfg_attr(target_os = "macos", path = "../mac/sources/behind.rs")]
@@ -9,6 +11,9 @@ pub mod apps;
 pub mod behind;
 pub mod bluetooth;
 pub mod calls;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub mod fastpair;
+pub mod github;
 pub mod levels;
 pub mod lyrics;
 pub mod media;
@@ -22,6 +27,7 @@ pub mod picture;
 pub mod plugins;
 pub mod power;
 pub mod run;
+pub mod update;
 pub mod voice;
 #[cfg_attr(windows, path = "../windows/sources/volume.rs")]
 #[cfg_attr(target_os = "macos", path = "../mac/sources/volume.rs")]
@@ -36,6 +42,7 @@ mod pipewire;
 #[cfg(target_os = "linux")]
 #[path = "../linux/sources/bus.rs"]
 pub mod bus;
+pub mod store;
 
 /// The Core Audio calls that several Mac sources share.
 #[cfg(target_os = "macos")]
@@ -44,6 +51,13 @@ mod audio;
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::OnceLock;
+
+/// Which glass a picture of the screen is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pane {
+    Island,
+    Settings,
+}
 
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub enum Event {
@@ -69,10 +83,14 @@ pub enum Event {
     /// Connecting to the voice chat app ended, with what went wrong.
     Linked(Option<voice::Trouble>),
     Notice(Box<notices::Notice>),
+    /// About a newer version of this app.
+    Update(update::News),
     /// Master volume or output device changed.
     Volume,
     /// A Bluetooth device came or went, or told its battery level.
     Device(bluetooth::Device),
+    /// The next picture of a device that moves on its card.
+    Frame(crate::views::device::Frame),
     /// The system's number for the power mode now in effect.
     PowerMode(i32),
     /// Apps that use most memory.
@@ -83,13 +101,21 @@ pub enum Event {
     Icon(Option<(Vec<u8>, u32)>),
     /// One was chosen, and where its copy is, or why that failed.
     IconChosen(std::result::Result<String, String>),
+    /// A custom theme background image was validated and copied, or why that failed.
+    CustomImage(std::result::Result<String, String>),
+    /// A shared theme file was read, or why that failed.
+    CustomImported(std::result::Result<crate::custom::CustomTheme, String>),
     /// The screen behind the island changed.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
-    Behind(Box<behind::Shot>),
+    Behind(Pane, Box<behind::Shot>),
     /// A plugin ran.
     Plugin(plugins::News),
+    /// The list of plugins was read, or one of them installed.
+    Store,
     /// The app of a plugin tells something at once.
     Alert(alert::Alert),
+    /// GitHub pull request alerts or status updates from the background worker.
+    GitHub { generation: u64, news: github::News },
     /// What Windows sends to a window arrives this way.
     #[cfg(target_os = "linux")]
     Desktop(Desktop),

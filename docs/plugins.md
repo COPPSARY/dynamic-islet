@@ -13,15 +13,24 @@ Skylight runs the program now and then, reads the card it prints, and draws it i
 - [The card](#the-card)
 - [Buttons](#buttons)
 - [An app as its own plugin](#an-app-as-its-own-plugin)
+- [Share yours](#share-yours)
 - [Limits](#limits)
 - [Problems](#problems)
 
 ## Use one
 
-1. In the settings, under **Plugins**, click **Open the plugins folder**.
-2. Put the folder of the plugin in it.
-3. Come back to that page and turn the plugin on.
-4. Open the island and swipe sideways to find its card. With several plugins, scroll up or down on it for the others.
+1. In the settings, under **Plugins**, click **Browse plugins**.
+2. Click **Install** beside one. That turns it on as well. The line below its name says what it runs and what it needs,
+   such as [Python](https://www.python.org). **Get it** opens the website of an app that adds itself.
+3. Open the island and swipe sideways to find its card. With several plugins, scroll up or down on it for the others.
+
+The list has a new version when an **Update** button shows. Once you installed something from it, Skylight looks for new
+versions once a day. Both this and installing them by themselves are switches below your plugins. **Remove** is in the
+list, and leaves the files that the plugin wrote itself.
+
+### By hand
+
+Click **Open the plugins folder**, put the folder of the plugin in it, then come back to that page and turn it on.
 
 | System | Plugins folder |
 |---|---|
@@ -29,16 +38,28 @@ Skylight runs the program now and then, reads the card it prints, and draws it i
 | macOS | `~/Library/Application Support/Skylight/plugins` |
 | Linux | `~/.config/Skylight/plugins` |
 
-Two to try are in [examples/plugins](../examples/plugins). Both need [Python](https://www.python.org).
+Two to start from are in [examples/plugins](../examples/plugins). Both need Python.
 
 ## Is it safe?
 
 A plugin is a program made by someone else, and **can do all that you can**: read your files, and use the
-internet. Skylight does not check or limit it. Read it, or trust who made it, before you turn it on.
+internet. Skylight does not limit it. Read it, or trust who made it, before you turn it on.
 
-- Every plugin is off until you turn it on. The switch shows the command it runs.
-- If that command changes, the plugin is off again until you agree to the new one. Skylight does **not** notice
-  when the files of the plugin change.
+**The ✓** means that someone from Skylight looked at this version before it came into the list. It does not mean that it
+is safe, as people miss things.
+
+- A plugin from the list has it while its files are exactly the ones that were looked at.
+- An app that adds itself, such as Skylight Control, has it while its command is the one in the list. Only that was
+  looked at, not the app.
+- **Not checked** stands beside one that calls itself Skylight's and is not known to be.
+
+What else to know:
+
+- Every plugin is off until you turn it on, or click **Install**. You see the command it runs before.
+- If that command changes, the plugin is off again until you agree to the new one. For a plugin you added by hand,
+  Skylight does **not** notice when its files change.
+- If a plugin turns out to be harmful, it is taken out of the list. Skylight then turns it off and says why, the next
+  time it reads the list.
 - Its card always says "Plugin" and the plugin's name at the top. One that asks for a password or for
   permission does not speak for Skylight.
 
@@ -71,7 +92,7 @@ Turn it on in the settings, and swipe to it on the open island.
 | `version` | Such as `1.0` | |
 | `website` | An address that starts with `https://`. The arrow in the settings opens it | |
 
-The last four are only shown in the settings. Nobody checks that they are true.
+The last four are only shown in the settings. Unless there is a ✓, nobody checked that they are true.
 
 The program starts in the folder of the plugin. If it has a `/` in it, such as `./run.sh`, it is looked for
 there, and otherwise where your system looks for programs. On macOS that includes the folders of Homebrew.
@@ -166,6 +187,14 @@ island. It writes one line of JSON to the pipe `\\.\pipe\skylight`, or on macOS 
 Skylight answers `shown`. With no answer the plugin is off, or Skylight is not there or too old, so the app shows it
 by itself. With `power` as `about`, its `text` joins the alert of the charger. With `mode`, Skylight does not tell of the
 power mode as well.
+
+## Share yours
+
+The list is the public repo [skylight-plugins](https://github.com/COPPSARY/skylight-plugins). To add your plugin, copy
+its template, run its check and open a pull request.
+[All about it](https://github.com/COPPSARY/skylight-plugins/blob/main/CONTRIBUTING.md)
+
+There you also choose who updates it: Skylight, with an **Update** button for each version you send, or you yourself.
 
 ## Limits
 

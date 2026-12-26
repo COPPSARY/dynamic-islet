@@ -3,6 +3,7 @@
 use super::parts::icon;
 use super::{left, Activity, Column, Form, Pointer, EXPANDED_WIDTH as W, PILL};
 use crate::guide::Step;
+use crate::pets::Animal;
 use crate::render::icons;
 use crate::render::text::{style, Align};
 use crate::shape::Shape;
@@ -14,7 +15,8 @@ const HEAD: f32 = 50.0;
 const ROW: f32 = 42.0;
 const FOOT: f32 = 14.0;
 /// More rows than this scroll.
-const SHOWN: usize = 9;
+/// Room for the first page with an update on top of it.
+const SHOWN: usize = 10;
 const GREEN: (f32, f32, f32) = (0.19, 0.82, 0.35);
 const RED: (f32, f32, f32) = (1.0, 0.27, 0.23);
 
@@ -24,18 +26,38 @@ pub enum Page {
     Main,
     /// Themes. In the window also colours, glass and the picture.
     Look,
+    /// Custom theme library and editor in the settings window.
+    Studio,
+    Editor,
     /// Only in the window, like the ones below it.
+    Search,
+    Colours,
+    Extras,
     Island,
+    Showing,
+    Movement,
+    System,
     Focus,
     Todo,
     Plugins,
+    /// The plugins others made, reached from the page above.
+    Store,
     Bar,
+    Pet,
     Keys,
     Music,
     Ai,
     Notices,
     Talk,
     General,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CustomFlag {
+    Snow,
+    Tree,
+    Ribbon,
+    Angel,
 }
 
 /// Settings that are a number.
@@ -58,8 +80,11 @@ pub enum Slide {
     LineHue,
     LineRich,
     Low,
+    Visits,
     Work,
     Rest,
+    /// The glass of the settings window.
+    Black,
 }
 
 /// Settings with a few values.
@@ -76,11 +101,54 @@ pub enum Which {
     Language,
     NotchLayout,
     SplitLength,
+    /// Shape and colour of what is worn, by its place in the list.
+    Shape(u8),
+    Tone(u8),
+}
+
+/// What the name being typed is for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Named {
+    /// The theme in the editor.
+    Draft,
+    /// A theme in the library, by its ID.
+    Theme(String),
+    Pet(Animal),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick {
+    /// Shows how a device of this kind comes in.
+    Example(skylight_model::Thing),
     Theme(usize),
+    /// Applies a user-created custom theme by stable unique ID.
+    CustomTheme(String),
+    /// Opens the Custom Theme Studio library.
+    OpenStudio,
+    NewCustom,
+    EditCustom(String),
+    RenameCustom(String),
+    RenameDraft,
+    /// Puts the clipboard into the name being typed.
+    PasteName,
+    SetName(Named, String),
+    /// Starts typing a nickname for this pet.
+    NamePet(Animal),
+    DuplicateCustom(String),
+    AskDeleteCustom(String, String),
+    CancelDeleteCustom,
+    ConfirmDeleteCustom(String),
+    SaveCustom,
+    /// Back to what the editor was opened with.
+    ResetCustom,
+    ExportCustom,
+    ImportCustom,
+    ChooseCustomImage,
+    RemoveCustomImage,
+    CustomBack(crate::theme::Back),
+    CustomCorner(crate::theme::Corner),
+    CustomToggle(CustomFlag),
+    CustomSlide(Slide, u32),
     /// New value, and whether it was let go.
     Slide(Slide, u32, bool),
     Choose(Which, usize),
@@ -93,12 +161,18 @@ pub enum Pick {
     /// Waits for keys, or stops waiting.
     Listen,
     Quiet,
-    /// Opens the settings window.
+    /// Opens the settings window, or closes it.
     Window,
+    Close,
     Fullscreen,
     Edge,
     Alerts,
     Stretchy,
+    /// Another pet, or none.
+    Pet(Option<Animal>),
+    Visits,
+    VisitDone,
+    VisitNotice,
     Power,
     Devices,
     Page(Page),
@@ -157,6 +231,14 @@ pub enum Pick {
     Site,
     AppPage,
     Start,
+    /// Get the newer version, or look for one.
+    Update,
+    /// Show what fits to what was typed in the window.
+    Search,
+    /// Not now.
+    Later,
+    /// Look for newer versions at all.
+    Updates,
     /// Opens the page where people can sponsor the project.
     Sponsor,
     Quit,
@@ -170,6 +252,21 @@ pub enum Pick {
     PluginFolder,
     /// The website a plugin names.
     PluginSite(String),
+    /// Reads the list of plugins again.
+    StoreAgain,
+    /// Installs or updates one: its id, and the command the row shows.
+    Install(String, Vec<String>),
+    Uninstall(String),
+    /// Looks for new versions, and installs them without a click.
+    PluginNews,
+    PluginAuto,
+    /// GitHub pull request notifications and category switches.
+    GitHub,
+    GitHubChecks,
+    GitHubReviewRequests,
+    GitHubReviews,
+    GitHubMerges,
+    GitHubCheck,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -309,6 +406,10 @@ impl Menu {
 }
 
 impl Activity for Menu {
+    fn repaint(&mut self, ui: &Ui) -> Result<()> {
+        self.draw(ui)
+    }
+
     fn size(&self, _: Form) -> (f32, f32) {
         (self.wide_card, HEAD + ROW * self.rows.len().clamp(1, SHOWN) as f32 + FOOT)
     }

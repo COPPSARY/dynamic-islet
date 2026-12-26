@@ -1,7 +1,10 @@
 //! Settings: a plain `key = value` file the user can also edit by hand.
 
 use crate::i18n::Lang;
-use crate::theme::{hex, unhex, Back, Corner, Kit, Spot, Theme};
+use crate::pets::{Animal, NICKNAME};
+use crate::sources::bluetooth::Device;
+use skylight_model::{Buds, Thing, Tone};
+use crate::theme::{hex, unhex, Back, Corner, Kit, Spot, Theme, LENT};
 use notify::{event::{ModifyKind, RenameMode}, EventKind, RecursiveMode, Watcher};
 use std::{
     ffi::OsStr,
@@ -115,6 +118,8 @@ pub enum Memory {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub theme: Theme,
+    /// Stable ID of the active custom theme, or None when using a built-in preset.
+    pub active_custom: Option<String>,
     /// Hangs from the edge of the screen instead of floating below it.
     pub notch: bool,
     /// In the notch style on a Mac with a camera housing, the closed bar has a
@@ -122,6 +127,8 @@ pub struct Config {
     pub notch_split: bool,
     /// Split, names and titles on the bar in place of the small pill's signs.
     pub split_long: bool,
+    /// How black the glass of the settings window is, in percent.
+    pub settings_black: u32,
     /// Stay visible over fullscreen apps.
     pub fullscreen: bool,
     pub hide: Hide,
@@ -141,6 +148,17 @@ pub struct Config {
     /// Battery level to warn at.
     pub low: u32,
     pub memory: Memory,
+    /// The animal that lives on the closed bar, if one does.
+    pub pet: Option<Animal>,
+    /// The nicknames, in the order of the animals.
+    pub pet_names: Vec<(Animal, String)>,
+    /// It comes by in a card of its own now and then.
+    pub visits: bool,
+    /// About how many minutes until it does so again.
+    pub visit_minutes: u32,
+    /// It also comes when an AI tool is done, and after a notification.
+    pub visit_done: bool,
+    pub visit_notice: bool,
     /// Slide away when nothing is active instead of leaving an empty pill.
     pub hide_when_idle: bool,
     /// Wide bar instead of the small pill.
@@ -153,11 +171,13 @@ pub struct Config {
     pub replies: bool,
     /// Keep the island out of screenshots and screen sharing.
     pub private: bool,
-    /// Connect to the AI tool that needs it when the island opens.
+    /// Look for newer versions of this app.
+    pub updates: bool,
+    /// Keep the first AI tool connected, or ask before connecting it.
     pub hooked: bool,
-    /// Follow the AI tool that keeps logs.
+    /// Follow local logs even while waiting to connect the second tool.
     pub logged: bool,
-    /// Connect to the third AI tool.
+    /// Keep the third AI tool connected, or ask before connecting it.
     pub agent: bool,
     /// Ask on the island before each command of that tool.
     pub commands: bool,
@@ -183,6 +203,9 @@ pub struct Config {
     /// An emoji, or the path of a picture, shown on the bar. Empty for none.
     pub bar_icon: String,
     /// AI usage and work in progress on the closed island.
+    /// Look for new versions of plugins, and install them without a click.
+    pub plugin_news: bool,
+    pub plugin_auto: bool,
     pub bar_ai: bool,
     pub bar_date: bool,
     pub bar_clock: bool,
@@ -193,7 +216,7 @@ pub struct Config {
     /// play or pause.
     pub shortcuts: bool,
     pub keys: [String; 3],
-    /// Interface language: `system` or an embedded language code (or alias).
+    /// Interface language: English until another is picked; `system` follows the desktop.
     pub lang: Lang,
     /// Installed font family to use instead of the bundled one.
     pub font: Option<String>,
@@ -201,9 +224,18 @@ pub struct Config {
     pub favourite: Option<String>,
     /// Apps whose notifications may appear.
     pub notify: Vec<String>,
+    /// How the user wants devices to look, by their names.
+    pub looks: Vec<(String, (Thing, Tone))>,
     /// The ID of the user's own app at the voice chat service, or empty for
     /// the one built in.
     pub discord_app: String,
+    /// Poll GitHub pull request activity via the existing `gh` CLI login.
+    /// Off by default.
+    pub github: bool,
+    pub github_checks: bool,
+    pub github_review_requests: bool,
+    pub github_reviews: bool,
+    pub github_merges: bool,
 }
 
 /// `text` as the ID of an app at the voice chat service, which is a long number.
@@ -232,12 +264,13 @@ fn take_over(old: &Path, new: &Path) -> std::io::Result<()> {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { theme: Theme::default(), notch: false, notch_split: false, split_long: false, fullscreen: false,
+        Self { theme: Theme::default(), active_custom: None, notch: false, notch_split: false, split_long: false, settings_black: 100, fullscreen: false,
             // A Mac keeps the island below the camera or the menu bar, where an
             // app window is nearly always under it.
-            hide: if cfg!(target_os = "macos") { Hide::Off } else { Hide::Apps }, edge: true, alerts: true, motion: Motion::Windows, stretchy: true, single: true, power: true, devices: true, low: 20, memory: Memory::Open,
-            hide_when_idle: false, wide: true, lyrics: true, lyrics_beside: false, replies: true, private: false, calls: true, numbers: true, offered: false, hooked: true, logged: true, agent: true, commands: false, usage: true, startup: true, focus: 25, rest: 5, quiet_break: false, focus_card: true, todo_card: false, bar_icon: String::new(), bar_ai: true, bar_date: false, bar_clock: false, bar_battery: false, bar_tasks: false, shortcuts: true,
-            keys: ["Ctrl+Alt+I", "Ctrl+Alt+M", "Ctrl+Alt+P"].map(Into::into), lang: Lang::System, font: None, favourite: None, notify: vec![], discord_app: String::new() }
+            hide: if cfg!(target_os = "macos") { Hide::Off } else { Hide::Apps }, edge: true, alerts: true, motion: Motion::Windows, stretchy: true, single: true, power: true, devices: true, low: 20, memory: Memory::Open, pet: None, pet_names: vec![], visits: true, visit_minutes: 45, visit_done: false, visit_notice: false,
+            hide_when_idle: false, wide: true, lyrics: true, lyrics_beside: false, replies: true, private: false, updates: true, calls: true, numbers: true, offered: false, hooked: true, logged: true, agent: true, commands: false, usage: true, startup: true, focus: 25, rest: 5, quiet_break: false, focus_card: true, todo_card: false, plugin_news: true, plugin_auto: false, bar_icon: String::new(), bar_ai: true, bar_date: false, bar_clock: false, bar_battery: false, bar_tasks: false, shortcuts: true,
+            keys: ["Ctrl+Alt+I", "Ctrl+Alt+M", "Ctrl+Alt+P"].map(Into::into), lang: Lang::default(), font: None, favourite: None, notify: vec![], looks: vec![], discord_app: String::new(),
+            github: false, github_checks: true, github_review_requests: true, github_reviews: true, github_merges: true }
     }
 }
 
@@ -251,7 +284,15 @@ fn kit_name(kit: Kit) -> &'static str {
     }
 }
 
-const CORNERS: [(&str, Corner); 3] = [("round", Corner::Round), ("cut", Corner::Cut), ("slash", Corner::Slash)];
+const CORNERS: [(&str, Corner); 7] = [
+    ("round", Corner::Round),
+    ("cut", Corner::Cut),
+    ("slash", Corner::Slash),
+    ("backslash", Corner::Backslash),
+    ("sharp", Corner::Sharp),
+    ("hex", Corner::Hex),
+    ("bracket", Corner::Bracket),
+];
 
 fn corner_name(corner: Corner) -> &'static str {
     CORNERS.iter().find(|c| c.1 == corner).map_or("", |c| c.0)
@@ -263,6 +304,9 @@ fn corner(name: &str) -> Option<Corner> {
 
 /// The slot a line about a picture is for, and what else its name says.
 fn slot(key: &str) -> Option<(usize, &str)> {
+    if let Some(rest) = key.strip_prefix("custom_picture") {
+        return Some((LENT, rest));
+    }
     if let Some(rest) = key.strip_prefix("theme_picture") {
         return Some((0, rest));
     }
@@ -272,6 +316,11 @@ fn slot(key: &str) -> Option<(usize, &str)> {
 }
 
 impl Config {
+    /// How a device looks: as the user chose, or as its kind does.
+    pub fn look_of(&self, device: &Device) -> (Thing, Tone) {
+        self.looks.iter().find(|l| l.0 == device.name).map_or_else(|| device.look(), |l| l.1)
+    }
+
     pub fn path() -> PathBuf {
         #[cfg(windows)]
         let base = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default());
@@ -304,6 +353,15 @@ impl Config {
 
     pub fn is_own_save(seen_gen: u64, text: &str) -> bool {
         save_tracker().should_ignore(seen_gen, text)
+    }
+
+    pub fn github_categories(&self) -> crate::sources::github::Categories {
+        crate::sources::github::Categories {
+            checks: self.github_checks,
+            review_requests: self.github_review_requests,
+            reviews: self.github_reviews,
+            merged: self.github_merges,
+        }
     }
 
     /// Saves all settings changed since `saved` and advances `saved` only when
@@ -478,6 +536,7 @@ impl Config {
                 "notch" => c.notch = on,
                 "notch_split" => c.notch_split = on,
                 "split_long" => c.split_long = on,
+                "settings_black" => c.settings_black = number(100).min(100),
                 "show_in_fullscreen" => c.fullscreen = on,
                 "stretchy" => c.stretchy = on,
                 "swipe_moves_one" => c.single = on,
@@ -507,12 +566,26 @@ impl Config {
                         _ => Memory::Open,
                     }
                 }
+                "pet" => c.pet = Animal::named(value),
+                "pet_names" => {
+                    c.pet_names.clear();
+                    for (pet, name) in value.split(';').filter_map(|one| one.split_once(':')) {
+                        if let Some(pet) = Animal::named(pet.trim()) {
+                            c.name_pet(pet, name);
+                        }
+                    }
+                }
+                "pet_visits" => c.visits = on,
+                "pet_minutes" => c.visit_minutes = number(45).clamp(5, 600),
+                "pet_after_ai" => c.visit_done = on,
+                "pet_after_notifications" => c.visit_notice = on,
                 "hide_when_idle" => c.hide_when_idle = on,
                 "wide" => c.wide = on,
                 "lyrics" => c.lyrics = on,
                 "lyrics_beside" => c.lyrics_beside = on,
                 "replies" => c.replies = on,
                 "private" => c.private = on,
+                "look_for_updates" => c.updates = on,
                 "connect_ai_tool" => c.hooked = on,
                 "logged_ai_tool" => c.logged = on,
                 "third_ai_tool" => c.agent = on,
@@ -527,6 +600,8 @@ impl Config {
                 "pause_music_on_break" => c.quiet_break = on,
                 "focus_on_island" => c.focus_card = on,
                 "todo_on_island" => c.todo_card = on,
+                "plugin_updates" => c.plugin_news = on,
+                "plugins_update_themselves" => c.plugin_auto = on,
                 "bar_icon" => c.bar_icon = value.into(),
                 "bar_ai" => c.bar_ai = on,
                 "bar_date" => c.bar_date = on,
@@ -540,10 +615,17 @@ impl Config {
                 "language" => c.lang = Lang::from_code(value),
                 "font" => c.font = (!value.is_empty()).then(|| value.into()),
                 "favourite" => c.favourite = (!value.is_empty()).then(|| value.into()),
+                "device_looks" => c.looks = value.split('|').filter_map(look).collect(),
                 "notify" => {
                     c.notify = value.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
                 }
                 "discord_app" => c.discord_app = discord_id(value).unwrap_or_default(),
+                "custom_theme" => c.active_custom = (!value.is_empty()).then(|| value.into()),
+                "github_alerts" => c.github = on,
+                "github_checks" => c.github_checks = on,
+                "github_review_requests" => c.github_review_requests = on,
+                "github_reviews" => c.github_reviews = on,
+                "github_merges" => c.github_merges = on,
                 other => match slot(other) {
                     Some((i, "")) => c.theme.pictures[i] = (!value.is_empty()).then(|| value.into()),
                     Some((i, "_place")) => {
@@ -552,6 +634,7 @@ impl Config {
                             c.theme.spots[i] = Spot { zoom, across, down };
                         }
                     }
+                    Some((LENT, "_shown")) => c.theme.lent = value == "yes",
                     _ => {}
                 },
             }
@@ -560,10 +643,27 @@ impl Config {
         c
     }
 
+    /// What the user calls this pet.
+    pub fn nickname(&self, pet: Animal) -> Option<&str> {
+        self.pet_names.iter().find(|n| n.0 == pet).map(|n| n.1.as_str())
+    }
+
+    /// Gives a pet a name, or takes it away with an empty one.
+    pub fn name_pet(&mut self, pet: Animal, name: &str) {
+        // One line of the file has them all, with these between them.
+        let clean: String = name.chars().filter(|c| !c.is_control() && *c != ';').collect();
+        let clean: String = clean.trim().chars().take(NICKNAME).collect();
+        self.pet_names.retain(|n| n.0 != pet);
+        if !clean.is_empty() {
+            self.pet_names.push((pet, clean.trim_end().to_owned()));
+            self.pet_names.sort_by_key(|n| Animal::ALL.iter().position(|a| *a == n.0));
+        }
+    }
+
     fn text(&self) -> String {
         let yes = |b| if b { "yes" } else { "no" };
         let t = &self.theme;
-        let names = std::iter::once("theme").chain(Kit::ALL.into_iter().map(kit_name));
+        let names = std::iter::once("theme").chain(Kit::ALL.into_iter().map(kit_name)).chain(["custom"]);
         let pictures: String = names.zip(&t.pictures).zip(&t.spots).map(|((name, file), s)| {
             let file = file.as_deref().unwrap_or("");
             format!("{name}_picture = {file}\n{name}_picture_place = {} {} {}\n", s.zoom, s.across, s.down)
@@ -589,7 +689,7 @@ impl Config {
              theme_ribbon = {}\n\
              # Wings at the sides, with a pearly inside.\n\
              theme_angel = {}\n\
-             # Size of the corners, and their style: round, cut or slash.\n\
+             # Size of the corners, and their style: round, cut, slash, backslash, sharp, hex or bracket.\n\
              theme_corners = {}\n\
              theme_corner_style = {}\n\
              # A theme with a picture and corners of its own: edgerunners, spider or hunter,\n\
@@ -599,11 +699,15 @@ impl Config {
              # Your picture for each theme that has one, and how it sits: zoom, from the\n\
              # left and from the top, in percent.\n\
              {}\
+             # Whether the custom picture is the one shown.\n\
+             custom_picture_shown = {}\n\
              # Hang from the edge of the screen like a notch.\n\
              notch = {}\n\
              # On a Mac with a camera notch: a part of the bar on each side of it.\n\
              notch_split = {}\n\
              split_long = {}\n\
+             # The glass of the settings window, from 0 for clear to 100 for black.\n\
+             settings_black = {}\n\
              show_in_fullscreen = {}\n\
              # Hide by itself: off, apps (while an app window is in the way) or always.\n\
              auto_hide = {}\n\
@@ -621,7 +725,18 @@ impl Config {
              low_battery = {}\n\
              bluetooth_alerts = {}\n\
              # Memory use: off, open (in the open island), or bar (always).\n\
-             memory = {}\n",
+             memory = {}\n\
+             # A small animal on the closed bar that reacts to music and builds.\n\
+             pet = {}\n\
+             # What you call them, such as owl: Hoot; red panda: Rosie\n\
+             pet_names = {}\n\
+             # The pet comes by in a card of its own now and then.\n\
+             pet_visits = {}\n\
+             # About how many minutes until it does so again.\n\
+             pet_minutes = {}\n\
+             # It also comes when an AI tool is done, and after notifications.\n\
+             pet_after_ai = {}\n\
+             pet_after_notifications = {}\n",
             match t.back {
                 Back::Solid => "solid",
                 Back::Glass => "glass",
@@ -631,7 +746,8 @@ impl Config {
             t.kit.map_or("", kit_name),
             t.kept.map_or(String::new(), |(corner, size)| format!("{} {size}", corner_name(corner))),
             pictures,
-            yes(self.notch), yes(self.notch_split), yes(self.split_long), yes(self.fullscreen),
+            yes(t.lent),
+            yes(self.notch), yes(self.notch_split), yes(self.split_long), self.settings_black, yes(self.fullscreen),
             match self.hide {
                 Hide::Off => "off",
                 Hide::Apps => "apps",
@@ -649,6 +765,9 @@ impl Config {
                 Memory::Open => "open",
                 Memory::Bar => "bar",
             },
+            self.pet.map_or("no".into(), |p| p.name().to_lowercase()),
+            self.pet_names.iter().map(|(p, name)| format!("{}: {name}", p.name().to_lowercase())).collect::<Vec<_>>().join("; "),
+            yes(self.visits), self.visit_minutes, yes(self.visit_done), yes(self.visit_notice),
         );
         looks + &format!(
             "\
@@ -688,6 +807,9 @@ impl Config {
              focus_on_island = {}\n\
              # The to-do card on the island. Its tasks are in todo.txt, beside this file.\n\
              todo_on_island = {}\n\
+             # Once a day, look for new versions of plugins that were installed from the list.\n\
+             plugin_updates = {}\n\
+             plugins_update_themselves = {}\n\
              # On the wide bar, left of the music. The icon is an emoji or the path of a picture.\n\
              bar_icon = {}\n\
              bar_ai = {}\n\
@@ -700,7 +822,7 @@ impl Config {
              key_open = {}\n\
              key_next_player = {}\n\
              key_play = {}\n\
-             # Interface language: system or a language code (such as en or zh-CN).\n\
+             # Interface language: system or a language code/alias (such as en, km, tr, zh-CN, or legacy names).\n\
              language = {}\n\
              # Name of an installed font, or empty for the built-in one.\n\
              font = {}\n\
@@ -708,8 +830,19 @@ impl Config {
              favourite = {}\n\
              # App names whose notifications may appear, separated by commas.\n\
              notify = {}\n\
+             device_looks = {}\n\
              # ID of your own Discord app, or empty for the built-in one.\n\
-             discord_app = {}\n",
+             discord_app = {}\n\
+             # Look for a newer version once a day. It is only installed after a click.\n\
+             look_for_updates = {}\n\
+             # ID of the active custom theme, or empty for a built-in one.\n\
+             custom_theme = {}\n\
+             # GitHub pull request alerts via the existing gh CLI login (off by default).\n\
+             github_alerts = {}\n\
+             github_checks = {}\n\
+             github_review_requests = {}\n\
+             github_reviews = {}\n\
+             github_merges = {}\n",
             yes(self.hide_when_idle),
             yes(self.wide),
             yes(self.lyrics),
@@ -722,13 +855,21 @@ impl Config {
             yes(self.agent),
             yes(self.commands),
             yes(self.usage),
-            yes(self.numbers), yes(self.calls), yes(self.offered), self.focus, self.rest, yes(self.quiet_break), yes(self.focus_card), yes(self.todo_card), self.bar_icon, yes(self.bar_ai), yes(self.bar_date), yes(self.bar_clock), yes(self.bar_battery), yes(self.bar_tasks), yes(self.shortcuts),
+            yes(self.numbers), yes(self.calls), yes(self.offered), self.focus, self.rest, yes(self.quiet_break), yes(self.focus_card), yes(self.todo_card), yes(self.plugin_news), yes(self.plugin_auto), self.bar_icon, yes(self.bar_ai), yes(self.bar_date), yes(self.bar_clock), yes(self.bar_battery), yes(self.bar_tasks), yes(self.shortcuts),
             self.keys[0], self.keys[1], self.keys[2],
             self.lang.code(),
             self.font.as_deref().unwrap_or(""),
             self.favourite.as_deref().unwrap_or(""),
             self.notify.join(", "),
+            self.looks.iter().map(look_text).collect::<Vec<_>>().join(" | "),
             self.discord_app,
+            yes(self.updates),
+            self.active_custom.as_deref().unwrap_or(""),
+            yes(self.github),
+            yes(self.github_checks),
+            yes(self.github_review_requests),
+            yes(self.github_reviews),
+            yes(self.github_merges),
         )
     }
 }
@@ -1121,13 +1262,35 @@ fn values(text: &str) -> std::collections::HashMap<&str, &str> {
     }).collect()
 }
 
+/// Shape, colour and name of a device, such as `stem white My earbuds`.
+fn look(text: &str) -> Option<(String, (Thing, Tone))> {
+    let mut words = text.trim().splitn(3, ' ');
+    let shape = words.next()?;
+    let thing = SHAPES.iter().find(|s| s.0 == shape)?.1;
+    let tone = words.next()?;
+    let tone = Tone::ALL.into_iter().find(|t| format!("{t:?}").eq_ignore_ascii_case(tone))?;
+    Some((words.next().filter(|n| !n.is_empty())?.into(), (thing, tone)))
+}
+
+const SHAPES: [(&str, Thing); 5] = [
+    ("stem", Thing::Buds(Buds::Stem)), ("round", Thing::Buds(Buds::Round)), ("sport", Thing::Buds(Buds::Hook)),
+    ("headphones", Thing::Headphones), ("headset", Thing::Headset),
+];
+
+fn look_text((name, (thing, tone)): &(String, (Thing, Tone))) -> String {
+    let shape = SHAPES.iter().find(|s| s.1 == *thing).map_or("round", |s| s.0);
+    format!("{shape} {} {}", format!("{tone:?}").to_lowercase(), name.replace(['|', '\n', '\r'], " ").trim())
+}
+
 fn valid_value(key: &str, value: &str) -> bool {
     const BOOLS: &[&str] = &[
         "theme_snow", "theme_tree", "notch", "notch_split", "split_long", "show_in_fullscreen", "stretchy", "swipe_moves_one",
         "top_edge", "alerts_while_hidden", "power_alerts", "bluetooth_alerts", "hide_when_idle", "wide", "lyrics", "lyrics_beside",
         "replies", "private", "connect_ai_tool", "logged_ai_tool", "third_ai_tool", "third_ai_tool_commands", "usage",
         "start_with_windows", "usage_percent", "calls", "voice_chat_offered", "pause_music_on_break", "focus_on_island",
+        "todo_on_island", "plugin_updates", "plugins_update_themselves", "bar_ai", "bar_date", "bar_clock", "bar_battery", "bar_tasks", "shortcuts", "look_for_updates", "pet_visits", "pet_after_ai", "pet_after_notifications",
         "todo_on_island", "bar_ai", "bar_date", "bar_clock", "bar_battery", "bar_tasks", "shortcuts",
+        "github_alerts", "github_checks", "github_review_requests", "github_reviews", "github_merges",
     ];
     if BOOLS.contains(&key) { return matches!(value, "yes" | "true" | "on" | "1" | "no" | "false" | "off" | "0"); }
     match key {
@@ -1139,8 +1302,9 @@ fn valid_value(key: &str, value: &str) -> bool {
         "theme_kit" => value.is_empty() || Kit::ALL.into_iter().any(|kit| kit_name(kit) == value),
         "auto_hide" => matches!(value, "off" | "apps" | "always"),
         "animations" => matches!(value, "windows" | "on" | "off"),
-        "low_battery" | "focus_minutes" | "break_minutes" => value.parse::<u32>().is_ok(),
+        "low_battery" | "settings_black" | "pet_minutes" | "focus_minutes" | "break_minutes" => value.parse::<u32>().is_ok(),
         "memory" => matches!(value, "off" | "open" | "bar"),
+        "pet" => matches!(value, "no" | "off") || Animal::named(value).is_some(),
         "language" => crate::i18n::valid_code(value),
         "discord_app" => value.is_empty() || discord_id(value).is_some(),
         _ => match slot(key) {
@@ -1193,15 +1357,17 @@ mod tests {
     fn survives_a_round_trip() {
         let c = Config {
             theme: Theme {
-                back: Back::Picture, tint: [1, 2, 3], blur: 9, line: [250, 9, 7], pen: 3, snow: true, tree: true, ribbon: true, angel: true, corner: Corner::Slash, round: 8,
+                back: Back::Picture, tint: [1, 2, 3], blur: 9, line: [250, 9, 7], pen: 3, snow: true, tree: true, ribbon: true, angel: true, corner: Corner::Backslash, round: 8,
                 kept: Some((Corner::Cut, 31)), kit: Some(Kit::Spider),
-                pictures: [Some("C:\\a b\\c.png".into()), None, Some("C:\\d = e.png".into()), Some("/f.png".into())],
-                spots: [Spot { zoom: 120, across: 1, down: 2 }, Spot { zoom: 300, across: 100, down: 0 }, Spot::default(), Spot { zoom: 101, across: 3, down: 4 }],
+                pictures: [Some("C:\\a b\\c.png".into()), None, Some("C:\\d = e.png".into()), Some("/f.png".into()), Some("/g.png".into())],
+                spots: [Spot { zoom: 120, across: 1, down: 2 }, Spot { zoom: 300, across: 100, down: 0 }, Spot::default(), Spot { zoom: 101, across: 3, down: 4 }, Spot { zoom: 140, across: 5, down: 6 }],
                 ..Default::default()
             },
+            active_custom: Some("ct-42".into()),
             notch: true,
             notch_split: true,
             split_long: true,
+            settings_black: 80,
             fullscreen: true,
             stretchy: false,
             single: false,
@@ -1213,12 +1379,19 @@ mod tests {
             devices: false,
             low: 15,
             memory: Memory::Bar,
+            pet: Some(Animal::RedPanda),
+            pet_names: vec![(Animal::Owl, "Mr. Hoot: the = 2nd".into()), (Animal::RedPanda, "\u{5c0f}\u{7ea2}".into())],
+            visits: false,
+            visit_minutes: 90,
+            visit_done: true,
+            visit_notice: true,
             hide_when_idle: true,
             wide: false,
             lyrics: false,
             lyrics_beside: true,
             replies: false,
             private: true,
+            updates: false,
             calls: false,
             numbers: false,
             hooked: false,
@@ -1233,6 +1406,8 @@ mod tests {
             quiet_break: true,
             focus_card: false,
             todo_card: true,
+            plugin_news: false,
+            plugin_auto: true,
             bar_icon: "\u{1f338}".into(),
             bar_ai: false,
             bar_date: true,
@@ -1245,10 +1420,73 @@ mod tests {
             font: Some("Some Font".into()),
             favourite: Some("Player.exe".into()),
             notify: vec!["Mail".into(), "Team Chat".into()],
+            looks: vec![("My buds, left = right".into(), (Thing::Buds(Buds::Hook), Tone::Pink)), ("耳机 Q45".into(), (Thing::Headphones, Tone::Silver))],
             discord_app: "123456789012345678".into(),
+            github: true,
+            github_checks: false,
+            github_review_requests: false,
+            github_reviews: true,
+            github_merges: false,
         };
         assert_eq!(Config::parse(&c.text()), c);
         assert_eq!(Config::parse(&Config::default().text()), Config::default());
+    }
+
+    #[test]
+    fn a_custom_themes_picture_is_kept_beside_the_users_own() {
+        let mut c = Config::default();
+        c.theme.back = Back::Picture;
+        c.theme.lent = true;
+        c.theme.pictures[0] = Some("/mine.png".into());
+        c.theme.pictures[LENT] = Some("/theirs.png".into());
+        let read = Config::parse(&c.text());
+        assert_eq!(read, c);
+        assert_eq!(read.theme.art(), Some(crate::theme::Art::File("/theirs.png".into())));
+    }
+
+    #[test]
+    fn github_notifications_default_off_and_validate_booleans() {
+        let defaults = Config::default();
+        assert!(!defaults.github);
+        assert!(defaults.github_checks);
+        assert!(defaults.github_review_requests);
+        assert!(defaults.github_reviews);
+        assert!(defaults.github_merges);
+
+        let parsed = Config::parse(
+            "github_alerts = yes\ngithub_checks = no\ngithub_review_requests = false\ngithub_reviews = yes\ngithub_merges = 0\n",
+        );
+        assert!(parsed.github);
+        assert_eq!(
+            parsed.github_categories(),
+            crate::sources::github::Categories {
+                checks: false,
+                review_requests: false,
+                reviews: true,
+                merged: false,
+            }
+        );
+
+        // Invalid boolean value must be rejected by live Config::update.
+        assert!(Config::update("github_alerts = maybe\n", &defaults).is_none());
+        assert!(Config::update("github_review_requests = nope\n", &defaults).is_none());
+
+        // Persistence round-trip via save_pending_at into a temp directory.
+        let dir = std::env::temp_dir().join(format!("skylight-gh-cfg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.txt");
+        let tracker = SaveTracker::new();
+        let mut saved = Config::default();
+        let updated = Config { github: true, github_reviews: false, ..saved.clone() };
+        updated.save_pending_at(&mut saved, &path, &tracker).unwrap();
+        let loaded = Config::parse(&fs::read_to_string(&path).unwrap());
+        assert!(loaded.github);
+        assert!(!loaded.github_reviews);
+        assert!(loaded.github_checks);
+        assert!(loaded.github_review_requests);
+        assert!(loaded.github_merges);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1290,6 +1528,46 @@ mod tests {
     }
 
     #[test]
+    fn there_is_no_pet_until_someone_wants_one() {
+        for none in ["wide = yes", "pet = no", "pet = dragon"] {
+            assert_eq!(Config::parse(none), Config { pet: None, ..Config::parse(none) }, "{none}");
+        }
+        for pet in Animal::ALL {
+            let text = format!("pet = {}", pet.name().to_lowercase());
+            assert_eq!(Config::parse(&text).pet, Some(pet));
+            assert!(valid_value("pet", pet.name()));
+        }
+        assert!(valid_value("pet", "no") && !valid_value("pet", "dragon"));
+        // It comes by unless told not to.
+        assert!(Config::parse("pet = fox").visits && !Config::parse("pet_visits = no").visits);
+        // How often is up to the user, within reason, and the rest is off at first.
+        let every = |text: &str| Config::parse(text).visit_minutes;
+        assert_eq!((every("pet = fox"), every("pet_minutes = 20"), every("pet_minutes = 0"), every("pet_minutes = x")), (45, 20, 5, 45));
+        assert!(!Config::default().visit_done && !Config::default().visit_notice);
+        assert!(valid_value("pet_minutes", "20") && !valid_value("pet_minutes", "often"));
+        assert!(valid_value("pet_visits", "no") && !valid_value("pet_visits", "often"));
+    }
+
+    #[test]
+    fn each_pet_keeps_its_own_nickname() {
+        let mut c = Config::default();
+        c.name_pet(Animal::Otter, "  Pebble ");
+        c.name_pet(Animal::Fox, "Ru;by\n");
+        c.name_pet(Animal::Owl, " ; ");
+        assert_eq!((c.nickname(Animal::Otter), c.nickname(Animal::Fox), c.nickname(Animal::Owl)), (Some("Pebble"), Some("Ruby"), None));
+        assert!(c.text().contains("pet_names = fox: Ruby; otter: Pebble\n"));
+        assert_eq!(Config::parse(&c.text()), c);
+        // One with an empty name is just an otter again, also in the file.
+        let before = c.text();
+        c.name_pet(Animal::Otter, "");
+        c.name_pet(Animal::Fox, "");
+        assert!(merge_changes(&before, &c.text(), &before).contains("pet_names = \n"));
+        c.name_pet(Animal::Cat, &"\u{732b}".repeat(50));
+        assert_eq!(c.nickname(Animal::Cat).map(|n| n.chars().count()), Some(NICKNAME));
+        assert_eq!(Config::parse("pet_names = dragon: Smaug; fox; bear: ; pig: Truffle").pet_names, [(Animal::Pig, "Truffle".into())]);
+    }
+
+    #[test]
     fn ignores_junk() {
         assert_eq!(Config::parse("hello\n=\nunknown = 1\n# lyrics = no"), Config::default());
     }
@@ -1309,11 +1587,16 @@ mod tests {
 
     #[test]
     fn a_half_written_language_keeps_the_current_one() {
+        // English until another is picked, but a file that follows the desktop still does.
+        assert_eq!(Config::default().lang, Lang::Code("en"));
+        assert_eq!(Config::update("language = system\n", &Config::default()).unwrap().lang, Lang::System);
         let current = Config { lang: Lang::Code("zh-CN"), ..Config::default() };
         assert!(Config::update("language = chi\n", &current).is_none());
         assert_eq!(Config::update("language = english\n", &current).unwrap().lang, Lang::Code("en"));
         assert_eq!(Config::update("language = chinese\n", &current).unwrap().lang, Lang::Code("zh-CN"));
         assert_eq!(Config::update("language = zh-CN\n", &current).unwrap().lang, Lang::Code("zh-CN"));
+        assert_eq!(Config::update("language = turkish\n", &current).unwrap().lang, Lang::Code("tr"));
+        assert_eq!(Config::update("language = khmer\n", &current).unwrap().lang, Lang::Code("km"));
 
         let legacy_zh = Config::parse("language = chinese\n");
         assert_eq!(legacy_zh.lang, Lang::Code("zh-CN"));

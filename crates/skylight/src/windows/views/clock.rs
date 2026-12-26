@@ -51,22 +51,28 @@ pub(super) fn moment(at: i64, now: i64) -> String {
     let Some(local) = local(at) else { return String::new() };
     let mut text = [0u16; 40];
     let lang = crate::i18n::current();
-    // Respect the language's text_locale for every non-English language, keeping OS 12/24h preference.
-    let locale_name = (!lang.is_base()).then(|| windows::core::HSTRING::from(lang.text_locale));
-    let locale = locale_name
+    // Respect time_locale for GetTimeFormatEx (e.g. Khmer uses en-US so AM/PM stay Latin)
+    // and text_locale for weekday formatting, keeping the OS 12/24h preference.
+    let time_locale_name = (!lang.is_base()).then(|| windows::core::HSTRING::from(lang.time_locale));
+    let time_locale = time_locale_name
+        .as_ref()
+        .map_or(windows::core::PCWSTR::null(), |s| windows::core::PCWSTR(s.as_ptr()));
+    let text_locale_name = (!lang.is_base()).then(|| windows::core::HSTRING::from(lang.text_locale));
+    let text_locale = text_locale_name
         .as_ref()
         .map_or(windows::core::PCWSTR::null(), |s| windows::core::PCWSTR(s.as_ptr()));
     let shape = if lang.is_base() {
         windows::core::PCWSTR::null()
     } else {
-        match crate::i18n::win_time_shape(twelve_hours(), lang.meridiem_first) {
+        match crate::i18n::win_time_shape(twelve_hours(), lang.meridiem_first, lang.meridiem_space) {
+            "tt h:mm" => windows::core::w!("tt h:mm"),
             "tth:mm" => windows::core::w!("tth:mm"),
             "h:mm tt" => windows::core::w!("h:mm tt"),
             _ => windows::core::w!("HH:mm"),
         }
     };
     unsafe {
-        let len = GetTimeFormatEx(locale, TIME_NOSECONDS, Some(&local), shape, Some(&mut text));
+        let len = GetTimeFormatEx(time_locale, TIME_NOSECONDS, Some(&local), shape, Some(&mut text));
         let time = String::from_utf16_lossy(&text[..(len.max(1) - 1) as usize]);
         if at - now < 20 * 3600 {
             return time;
@@ -75,7 +81,7 @@ pub(super) fn moment(at: i64, now: i64) -> String {
             return custom;
         }
         let len = GetDateFormatEx(
-            locale, ENUM_DATE_FORMATS_FLAGS(0), Some(&local), windows::core::w!("ddd"), Some(&mut text), None,
+            text_locale, ENUM_DATE_FORMATS_FLAGS(0), Some(&local), windows::core::w!("ddd"), Some(&mut text), None,
         );
         format!("{} {time}", String::from_utf16_lossy(&text[..(len.max(1) - 1) as usize]))
     }

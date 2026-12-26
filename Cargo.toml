@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.8.7"
+version = "0.8.9"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/COPPSARY/skylight"
@@ -22,6 +22,10 @@ strip = true
 opt-level = 3
 
 [profile.release.package.tiny-skia-path]
+opt-level = 3
+
+# The devices on the island turn in 3D for two seconds, on all systems.
+[profile.release.package.skylight-model]
 opt-level = 3
 
 [profile.release.package.skylight-compose]

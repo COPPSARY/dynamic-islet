@@ -39,7 +39,8 @@ pub enum Role {
     Visual,
     /// Invisible, and takes the pointer and the keyboard.
     Input,
-    /// An ordinary window with a title bar, of this size.
+    /// An ordinary window of this size. Its title bar is clear and empty, and
+    /// all of it belongs to the content.
     Titled(&'static str, f64, f64),
 }
 
@@ -248,6 +249,7 @@ fn virtual_key(code: u16, typed: &str) -> Option<usize> {
         51 => 0x08,
         117 => 0x2e,
         49 => 0x20,
+        36 | 76 => 0x0d,
         _ => match F_KEYS.iter().position(|k| *k == code) {
             Some(n) => 0x70 + n,
             None => {
@@ -280,7 +282,11 @@ fn units(code: u16, typed: &str, flags: usize) -> Vec<u16> {
         // With Option or Command, a word goes.
         51 => vec![if option || command || control { 127 } else { 8 }],
         _ if command || control => {
-            if latin(code) == Some('V') { vec![22] } else { vec![] }
+            match latin(code) {
+                Some('V') => vec![22],
+                Some('F') => vec![6],
+                _ => vec![],
+            }
         }
         // Arrows and function keys are in a range for private use.
         _ => typed.chars().filter(|c| !('\u{f700}'..='\u{f8ff}').contains(c) && !c.is_control())
@@ -301,6 +307,10 @@ fn typed(view: &AnyObject, event: &AnyObject) -> bool {
             send(hwnd(id), WM_CLOSE, WPARAM(0), LPARAM(0));
         } else if let Some(key) = virtual_key(code, &chars) {
             send(hwnd(id), WM_KEYDOWN, WPARAM(key), LPARAM(0));
+        }
+        // And what it writes, for a name being typed.
+        for unit in units(code, &chars, flags) {
+            send(hwnd(id), WM_CHAR, WPARAM(unit as usize), LPARAM(0));
         }
     } else {
         for unit in units(code, &chars, flags) {
@@ -456,7 +466,7 @@ pub fn create(role: Role, proc: WNDPROC) -> HWND {
     };
     let frame = CGRect { origin: CGPoint::default(), size };
     // Titled, closable and small, or a borderless panel that does not activate.
-    let style: usize = if titled { 1 | 2 | 4 } else { 1 << 7 };
+    let style: usize = if titled { 1 | 2 | 4 | 1 << 15 } else { 1 << 7 };
     let (window, view): (Object, Object) = unsafe {
         let class = if titled { class!(NSWindow) } else { panel_class() };
         let window: Allocated<AnyObject> = msg_send![class, alloc];
@@ -478,6 +488,17 @@ pub fn create(role: Role, proc: WNDPROC) -> HWND {
                 let _: () = msg_send![&*window, setTitle: &*NSString::from_str(title)];
                 let dark: Option<Object> = msg_send![class!(NSAppearance), appearanceNamed: NSAppearanceNameDarkAqua];
                 let _: () = msg_send![&*window, setAppearance: dark.as_deref()];
+                let _: () = msg_send![&*window, setTitlebarAppearsTransparent: Bool::YES];
+                let _: () = msg_send![&*window, setTitleVisibility: 1isize];
+                let _: () = msg_send![&*window, setOpaque: Bool::NO];
+                let _: () = msg_send![&*window, setBackgroundColor: &*clear_color()];
+                // The settings have a button of their own for this.
+                for which in 0..3usize {
+                    let button: Option<Object> = msg_send![&*window, standardWindowButton: which];
+                    if let Some(button) = button {
+                        let _: () = msg_send![&*button, setHidden: Bool::YES];
+                    }
+                }
             }
             Role::Visual | Role::Input => {
                 let _: () = msg_send![&*window, setOpaque: Bool::NO];
@@ -601,6 +622,19 @@ pub fn set_frame(window: HWND, to: RECT) {
         let _: () = msg_send![&*window, setFrame: frame, display: Bool::NO];
     }
     wake();
+}
+
+/// Moves a window along with the pointer until the button is let go. Only while
+/// it is being pressed.
+pub fn drag(window: HWND) {
+    let Some(window) = window_of(id_of(window)) else { return };
+    unsafe {
+        let app: Object = msg_send![class!(NSApplication), sharedApplication];
+        let event: Option<Object> = msg_send![&*app, currentEvent];
+        if let Some(event) = event {
+            let _: () = msg_send![&*window, performWindowDragWithEvent: &*event];
+        }
+    }
 }
 
 /// Changes what a titled window is called.
@@ -938,10 +972,13 @@ extern "C-unwind" fn screen_frame(_: &AnyObject, _: Sel, link: &AnyObject) {
 /// Moves everything to where it is at `at`, in seconds, and draws it.
 fn frame_tick(at: f64) {
     let dt = LAST.replace(Some(at)).map_or(1.0 / 120.0, |was| (at - was) as f32).clamp(0.0, 0.05);
-    DIRTY.set(false);
-    let moving = comp::advance(dt);
-    comp::settle();
-    draw();
+    let edited = DIRTY.replace(false);
+    let (moving, changed) = comp::advance(dt);
+    // Handing Core Animation the same tree again is most of the work of a frame.
+    if edited || changed {
+        comp::settle();
+        draw();
+    }
     if !moving && !DIRTY.get() {
         if let Some(clock) = FRAMES.with_borrow_mut(Option::take) {
             stop(&clock);

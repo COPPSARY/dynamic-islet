@@ -7,6 +7,8 @@ pub mod call;
 #[cfg_attr(target_os = "macos", path = "../mac/views/clock.rs")]
 #[cfg_attr(target_os = "linux", path = "../linux/views/clock.rs")]
 mod clock;
+pub mod connect;
+pub mod device;
 pub mod draft;
 pub mod extras;
 pub mod focus;
@@ -16,14 +18,19 @@ pub mod mascot;
 pub mod memory;
 pub mod menu;
 pub mod music;
+mod nature;
 pub mod notice;
 pub mod parts;
+pub mod pet;
+pub mod play;
 pub mod plugin;
 pub mod run;
 pub mod status;
 pub mod tick;
 pub mod todo;
 pub mod touch;
+pub mod update;
+pub mod visit;
 pub mod voice;
 
 use crate::ui::{Layer, Ui};
@@ -103,12 +110,23 @@ pub trait Activity {
     fn ball(&self) -> f32 {
         PILL
     }
+    /// What answers a press on its buttons.
+    fn bead(&self) -> Option<&touch::Bead> {
+        None
+    }
     /// Expanded view only, relative to its top-left. True if used.
     fn pointer(&mut self, ui: &Ui, what: Pointer, x: f32, y: f32) -> Result<bool>;
     /// Moves content that is longer than the view. False when it cannot move.
     fn scroll(&mut self, _: &Ui, _: f32) -> Result<bool> {
         Ok(false)
     }
+    /// Whether scrolling at this place, from the top left of the open view, is
+    /// for what is in it. Elsewhere it pulls the island.
+    fn scrolls_at(&self, _: f32, _: f32) -> bool {
+        true
+    }
+    /// Draws everything again, after the words, the font or the ink changed.
+    fn repaint(&mut self, ui: &Ui) -> Result<()>;
     /// Opens whatever this activity belongs to.
     fn open(&self);
 }

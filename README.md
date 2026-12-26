@@ -6,6 +6,7 @@
 
 **A lightweight, native island for the top of your Windows 11, macOS or Linux desktop.**
 
+[![Discord](https://img.shields.io/badge/Discord-Join%20our%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/DPw3gTY59w)
 [![Latest release](https://img.shields.io/github/v/release/COPPSARY/skylight?label=release)](https://github.com/COPPSARY/skylight/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Systems](https://img.shields.io/badge/runs%20on-Windows%20%7C%20macOS%20%7C%20Linux-informational)
@@ -27,14 +28,17 @@ when you point at it, and gets out of the way of your windows.
 - **AI tools:** usage limits, sessions and replies. Answer questions and permission requests from the island.
 - **Builds and tests:** put `sky` in front of a command to see when it passes or fails.
 - **Calls:** time, volume and mute while your microphone is in use, and who is talking.
-- **Alerts:** battery, Bluetooth devices, low memory, and notifications from the apps you pick.
+- **Alerts:** battery, low memory, Bluetooth devices that move as they connect, with the battery of each earbud and the case, and notifications from the apps you pick.
 - **Focus timer:** work and break rounds, which can pause your music.
 - **To-do:** a short list for today, with tasks that come back every day.
-- **Plugins:** add cards of your own, [made in any language](docs/plugins.md).
+- **Plugins:** browse cards that others made, or [make your own](docs/plugins.md) in any language.
 - **Your bar:** add the time, date, battery, tasks left and your own emoji or picture.
 - **Your look:** sixteen themes, among them Ribbon, Angel, Christmas, a snow globe with a tree and lights, and Edgerunners, Spider-Man and
   Hunter x Hunter, each with a picture of its own. Choose a floating island or a notch, round or cut corners,
   the colour and width of the outline, and your own picture, zoomed and placed as you like.
+- **A pet:** choose one of eleven pixel animals, among them a capybara, a fox and a red panda, to live on the bar. It
+  dances to your music, cheers or sulks after a build, naps when nothing happens, and now and then plays a game
+  that only it knows: the capybara takes a bath, the otter juggles. Off until you choose one.
 - **Out of the way:** it can hide while an app window is where it sits, and comes back when that is gone.
 
 | Edgerunners | Spider-Man | Hunter x Hunter |
@@ -87,8 +91,9 @@ over any window, blur what is behind its glass, and bring your player to the fro
 [Full Linux guide](docs/linux.md): what it needs, what is different, updating, removing, problems
 
 > [!NOTE]
-> When it first opens, Skylight connects to the AI tools it finds by adding a few entries to their settings,
-> after saving a copy. [What it adds, and how to turn it off](docs/ai-tools.md#connecting).
+> Skylight asks before connecting to an AI tool for the first time. If you choose **Connect**,
+> it saves a copy of the tool's settings, then adds a few entries.
+> [What it adds, and how to turn it off](docs/ai-tools.md#connecting).
 
 ## First steps
 
@@ -157,9 +162,23 @@ notifications that Windows keeps points to. Nothing is sent anywhere.
 **Plugins.** These are programs made by others, which can read your files and use the internet. None runs
 until you turn it on. [What to know before you do](docs/plugins.md#is-it-safe)
 
+**Browsing plugins.** When you open "Browse plugins", Skylight gets the public list, the logos, and what you install
+from GitHub. While something from the list is installed and on, it gets the list once a day to look for new versions. Turn that off
+in the settings. As with any download, GitHub sees your internet address. Nothing else is sent.
+
 **Lyrics.** Synced lyrics send the song title, artist and length to an online lyrics
 service. Turn them off in settings. Titles from a web
 browser are not sent unless you made the browser your favourite player.
+
+**Updates.** The island asks GitHub after it opens, and then once a day, which release is the newest. The request
+says nothing about you or your version. A new version is only downloaded and installed when you click
+**Update**. Turn the question off with **Check for updates**, under **General** in the settings.
+
+**GitHub pull requests.** Off by default. When turned on under **Notifications** in the settings, Skylight checks your open and
+recently merged pull requests through the [GitHub CLI](https://cli.github.com/) (`gh`). Install `gh`
+and sign in once with `gh auth login`; Skylight reuses that existing session and never requests,
+reads, prints or stores a GitHub token. Results stay in memory, and clicking an alert opens the pull
+request, review, or check run in your browser.
 
 ## Build
 
@@ -188,6 +207,24 @@ security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
 If Skylight is useful to you, you can [sponsor COPPSARY on GitHub](https://github.com/sponsors/COPPSARY),
 which helps us keep working on it. It is optional, and a star or a good bug report helps too.
+
+## Contributors
+
+Thank you to everyone who has given their time to Skylight. Every fix, theme, idea and translation makes it better.
+
+<a href="https://github.com/COPPSARY/skylight/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=COPPSARY/skylight" alt="Pictures of everyone who has contributed to Skylight">
+</a>
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=coppsary%2Fskylight&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=coppsary/skylight&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=coppsary/skylight&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=coppsary/skylight&type=date&legend=top-left" />
+ </picture>
+</a>
 
 ## License
 

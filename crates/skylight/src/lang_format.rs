@@ -8,10 +8,12 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct ParsedLanguage {
     pub code: String,
     pub name: String,
+    pub menu_name: String,
     pub aliases: Vec<String>,
     pub settings_code: String,
     pub locales: Vec<String>,
     pub text_locale: String,
+    pub time_locale: String,
     pub weekdays: [String; 7],
     pub has_weekdays: bool,
     pub date_format: String,
@@ -20,6 +22,8 @@ pub struct ParsedLanguage {
     pub am_format: String,
     pub pm_format: String,
     pub meridiem_first: bool,
+    pub meridiem_space: bool,
+    pub english_contexts: Vec<String>,
     pub strings: Vec<(String, String)>,
     pub context: Vec<(String, String, String)>,
 }
@@ -68,10 +72,12 @@ pub fn parse(input: &str, expected_stem: Option<&str>) -> Result<ParsedLanguage,
                     key.as_str(),
                     "code"
                         | "name"
+                        | "menu_name"
                         | "aliases"
                         | "settings_code"
                         | "locales"
                         | "text_locale"
+                        | "time_locale"
                         | "weekdays"
                         | "date_format"
                         | "date_order"
@@ -79,6 +85,8 @@ pub fn parse(input: &str, expected_stem: Option<&str>) -> Result<ParsedLanguage,
                         | "am_format"
                         | "pm_format"
                         | "meridiem_first"
+                        | "meridiem_space"
+                        | "english_contexts"
                 ) {
                     return Err(format!("line {line_no}: unknown metadata key '{key}'"));
                 }
@@ -131,6 +139,10 @@ pub fn parse(input: &str, expected_stem: Option<&str>) -> Result<ParsedLanguage,
     if name.is_empty() {
         return Err("missing required metadata key 'name'".into());
     }
+    let menu_name = match meta.remove("menu_name") {
+        Some(v) if !v.trim().is_empty() => v.trim().to_string(),
+        _ => name.clone(),
+    };
 
     let aliases = split_list(meta.remove("aliases").as_deref().unwrap_or(""), true)?;
     if aliases.iter().any(|a| a == "system") {
@@ -151,6 +163,19 @@ pub fn parse(input: &str, expected_stem: Option<&str>) -> Result<ParsedLanguage,
         _ => code.to_ascii_lowercase(),
     };
     validate_locale_tag("text_locale", &text_locale)?;
+
+    let time_locale = match meta.remove("time_locale") {
+        Some(v) if !v.trim().is_empty() => v.trim().to_ascii_lowercase(),
+        _ => text_locale.clone(),
+    };
+    validate_locale_tag("time_locale", &time_locale)?;
+
+    let english_contexts = split_list(meta.remove("english_contexts").as_deref().unwrap_or(""), false)?;
+    for ctx in &english_contexts {
+        if !ctx.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+            return Err(format!("invalid context name '{ctx}' in english_contexts"));
+        }
+    }
 
     let raw_weekdays = meta.remove("weekdays").unwrap_or_default();
     let weekday_list = split_list(&raw_weekdays, false)?;
@@ -191,19 +216,18 @@ pub fn parse(input: &str, expected_stem: Option<&str>) -> Result<ParsedLanguage,
     let pm_format = meta.remove("pm_format").unwrap_or_default();
     validate_template("pm_format", &pm_format, &["time"])?;
 
-    let meridiem_first = match meta.remove("meridiem_first").as_deref().unwrap_or("no").to_ascii_lowercase().as_str() {
-        "yes" | "true" | "1" => true,
-        "no" | "false" | "0" | "" => false,
-        other => return Err(format!("invalid meridiem_first value '{other}' (expected yes or no)")),
-    };
+    let meridiem_first = parse_bool("meridiem_first", meta.remove("meridiem_first").as_deref().unwrap_or("no"))?;
+    let meridiem_space = parse_bool("meridiem_space", meta.remove("meridiem_space").as_deref().unwrap_or("no"))?;
 
     let lang = ParsedLanguage {
         code,
         name,
+        menu_name,
         aliases,
         settings_code,
         locales,
         text_locale,
+        time_locale,
         weekdays,
         has_weekdays,
         date_format,
@@ -212,11 +236,21 @@ pub fn parse(input: &str, expected_stem: Option<&str>) -> Result<ParsedLanguage,
         am_format,
         pm_format,
         meridiem_first,
+        meridiem_space,
+        english_contexts,
         strings: strings.into_iter().collect(),
         context: context.into_iter().map(|((c, k), v)| (c, k, v)).collect(),
     };
     validate_placeholders(&lang)?;
     Ok(lang)
+}
+
+fn parse_bool(field: &str, raw: &str) -> Result<bool, String> {
+    match raw.to_ascii_lowercase().as_str() {
+        "yes" | "true" | "1" => Ok(true),
+        "no" | "false" | "0" | "" => Ok(false),
+        other => Err(format!("invalid {field} value '{other}' (expected yes or no)")),
+    }
 }
 
 /// Validates every translation entry keeps the same placeholders as its English key
@@ -395,6 +429,28 @@ fn parse_quoted(input: &str) -> Result<(String, &str), String> {
                     't' => out.push('\t'),
                     '"' => out.push('"'),
                     '\\' => out.push('\\'),
+                    'u' => {
+                        let Some((_, '{')) = chars.next() else {
+                            return Err("expected '{' after '\\u'".into());
+                        };
+                        let mut hex = String::new();
+                        let mut closed = false;
+                        for (_, h) in chars.by_ref() {
+                            if h == '}' {
+                                closed = true;
+                                break;
+                            }
+                            hex.push(h);
+                        }
+                        if !closed || hex.is_empty() {
+                            return Err(format!("invalid unicode escape '\\u{{{hex}}}'"));
+                        }
+                        let code = u32::from_str_radix(&hex, 16)
+                            .map_err(|_| format!("invalid unicode escape '\\u{{{hex}}}'"))?;
+                        let ch = char::from_u32(code)
+                            .ok_or_else(|| format!("out-of-range unicode escape '\\u{{{hex}}}'"))?;
+                        out.push(ch);
+                    }
                     other => return Err(format!("unknown escape sequence '\\{other}'")),
                 }
             }

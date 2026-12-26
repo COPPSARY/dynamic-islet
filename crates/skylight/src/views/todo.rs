@@ -4,7 +4,7 @@
 use super::clock::day;
 use super::draft::{self, Draft, Key, FIELD};
 use super::parts::{icon, tinted};
-use super::touch::Ripple;
+use super::touch::Bead;
 use super::{left, Activity, Column, Form, Pointer, EXPANDED_WIDTH as W, PILL};
 use crate::config::Config;
 use crate::i18n::{fill, tr};
@@ -210,7 +210,8 @@ pub struct Todo {
     card: Layer,
     /// The card is only ever opened, so this stays empty.
     bubble: Layer,
-    ripple: Ripple,
+    bead: Bead,
+    undo: Bead,
     /// The task being crossed out, which goes when that is done.
     going: Option<usize>,
     /// The last task to go, and where it was.
@@ -223,6 +224,7 @@ pub struct Todo {
 impl Todo {
     pub fn new(ui: &Ui, main: &Shape, bubble: &Shape) -> Result<Self> {
         let (list, path) = load(Config::path().with_file_name("todo.txt"));
+        let card = ui.layer((W, tall(0)), |_| Ok(()))?;
         let mut me = Self {
             wide_card: W,
             list,
@@ -231,9 +233,10 @@ impl Todo {
             typing: false,
             from: 0.0,
             form: Form::Hidden,
-            card: ui.layer((W, tall(0)), |_| Ok(()))?,
+            undo: Bead::button(ui, &card.visual.cast()?)?,
+            card,
             bubble: ui.layer((PILL, PILL), |_| Ok(()))?,
-            ripple: Ripple::new(ui, &main.content)?,
+            bead: Bead::new(ui, &main.content)?,
             going: None,
             gone: None,
             strike: ui.c.CreateContainerVisual()?,
@@ -371,7 +374,15 @@ impl Todo {
         self.card.resize(ui, (width, tall(count)))?;
         let (list, draft, typing) = (&self.list, &self.draft, self.typing);
         let first = (self.from / ROW).round() as usize;
-        let (going, undo) = (self.going, self.gone.is_some());
+        let going = self.going;
+        if self.gone.is_some() {
+            self.undo.write(ui, left(width), UNDO, |c| {
+                icon(c, &icons::UNDO, (16.0, UNDO.3 / 2.0), 14.0, 0.85)?;
+                c.text.draw(c.dc, tr("Undo"), style(12.0, 600.0, Align::Left), (28.0, 3.0, UNDO.2 - 28.0, 18.0), &c.white(0.85)?)
+            })?;
+        } else {
+            self.undo.hide()?;
+        }
         self.card.redraw(ui, |c| {
             // A theme with marks of its own has a bolder title too.
             let themed = crate::theme::cute() || crate::theme::angel();
@@ -390,12 +401,6 @@ impl Todo {
                 n => fill(tr("{n} left"), &[("n", &n)]),
             };
             c.text.draw(c.dc, &note, style(12.5, 560.0, Align::Right), (width - PAD - 120.0, 14.0, 120.0, 20.0), &c.white(0.55)?)?;
-            if undo {
-                let (x, y, w, h) = UNDO;
-                c.pill(UNDO, &c.white(0.12)?);
-                icon(c, &icons::UNDO, (x + 16.0, y + h / 2.0), 14.0, 0.85)?;
-                c.text.draw(c.dc, tr("Undo"), style(12.0, 600.0, Align::Left), (x + 28.0, y + 3.0, w - 28.0, 18.0), &c.white(0.85)?)?;
-            }
             for (i, task) in list.tasks.iter().enumerate().skip(first).take(ROWS) {
                 let y = HEAD + ((i - first) as f32 + 0.5) * ROW;
                 // It shows as ticked while the line is drawn through it.
@@ -460,7 +465,7 @@ impl Todo {
         let Some(button) = [CHECK_X, repeat, cross].into_iter().find(|b| (x - b).abs() <= NEAR) else {
             return Ok(false);
         };
-        self.ripple.press(ui, (left(self.wide_card) + button, HEAD + (row + 0.5) * ROW), NEAR)?;
+        self.bead.press(ui, (left(self.wide_card) + button, HEAD + (row + 0.5) * ROW), NEAR)?;
         if button == CHECK_X && !self.list.tasks[at].daily {
             self.cross_out(ui, at)?;
         } else if button == CHECK_X {
@@ -507,6 +512,10 @@ fn draw_task(c: &Canvas, task: &Task, width: f32, y: f32) -> Result<()> {
 }
 
 impl Activity for Todo {
+    fn repaint(&mut self, ui: &Ui) -> Result<()> {
+        self.draw(ui)
+    }
+
     fn size(&self, form: Form) -> (f32, f32) {
         if form == Form::Expanded { (self.wide_card, tall(self.list.tasks.len())) } else { (COMPACT, PILL) }
     }
@@ -526,6 +535,10 @@ impl Activity for Todo {
         self.card.resize(ui, (col.width, tall(self.list.tasks.len())))?;
         self.card.visual.SetOffset(ui.v3((col.from, 0.0)))?;
         self.draw(ui)
+    }
+
+    fn bead(&self) -> Option<&Bead> {
+        Some(&self.bead)
     }
 
     fn bubble(&self) -> &Layer {

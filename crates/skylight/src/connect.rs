@@ -1,7 +1,7 @@
 //! Adds this app's hooks to the AI tools' settings, and removes them.
 
-use crate::i18n::tr;
-use crate::sources::ai::{home, AGENT, HOOKED, LOGGED, TOOLS};
+use crate::i18n::{fill, tr};
+use crate::sources::ai::{home, name, AGENT, HOOKED, LOGGED, TOOLS};
 use serde_json::{json, Map, Value};
 use std::{fs, io, path::{Path, PathBuf}};
 
@@ -16,6 +16,34 @@ const OURS: &str = "skylight";
 /// reply, in seconds. The island gives up a little earlier.
 const ASKS: u32 = 300;
 const REPLIES: u32 = 3600;
+/// What the terminal says when a reply comes in, in place of "Stop hook feedback".
+/// Versions that do not know the setting ignore it.
+const REPLIED: &str = "Reply from Skylight";
+
+/// A tool still waiting for a choice, or for another try.
+pub struct Pending {
+    pub tool: usize,
+    pub trouble: Option<String>,
+}
+
+/// Leave a failed tool on the card for another try. "Not now" never writes
+/// to the tool, even if it already has a settings file.
+pub fn change(
+    pending: &mut Vec<Pending>, tool: usize, on: bool, write: impl FnOnce() -> io::Result<()>,
+) -> Option<String> {
+    let entry = pending.iter_mut().find(|p| p.tool == tool);
+    if on || entry.is_none() {
+        if let Err(e) = write() {
+            let why = fill(tr("{} was not changed: {e}"), &[("", &name(TOOLS[tool])), ("e", &e)]);
+            if let Some(p) = entry {
+                p.trouble = Some(why.clone());
+            }
+            return Some(why);
+        }
+    }
+    pending.retain(|p| p.tool != tool);
+    None
+}
 
 fn settings(tool: usize) -> PathBuf {
     home().join(match tool {
@@ -303,7 +331,7 @@ fn add(all: &mut Map<String, Value>, exe: &str, tool: usize, commands: bool) -> 
             // Only this one makes the tool wait for an answer.
             "PermissionRequest" => json!({ "type": "command", "command": exe, "args": ["ask"], "timeout": ASKS }),
             // Stays in the background, and wakes the session with a reply.
-            "Stop" => json!({ "type": "command", "command": exe, "args": ["reply"], "asyncRewake": true, "timeout": REPLIES }),
+            "Stop" => json!({ "type": "command", "command": exe, "args": ["reply"], "asyncRewake": true, "rewakeSummary": REPLIED, "timeout": REPLIES }),
             _ => json!({ "type": "command", "command": exe, "args": ["event"], "async": true }),
         };
         push(event, json!({ "hooks": [entry] }))?;
@@ -387,6 +415,24 @@ fn remove(all: &mut Map<String, Value>) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_failed_tools_still_need_an_answer() {
+        let mut pending: Vec<_> = (0..3).map(|tool| Pending { tool, trouble: None }).collect();
+        let mut tried = vec![];
+        for i in 0..3 {
+            change(&mut pending, i, true, || {
+                tried.push(i);
+                if i == 1 { Err(io::Error::other("read only")) } else { Ok(()) }
+            });
+        }
+        assert_eq!(tried, [0, 1, 2]);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].tool, 1);
+        assert_eq!(pending[0].trouble.as_deref(), Some("Codex was not changed: read only"));
+        change(&mut pending, 1, false, || panic!("Not now must leave settings alone"));
+        assert!(pending.is_empty());
+    }
+
     fn object(v: Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()
     }
@@ -450,6 +496,7 @@ mod tests {
         }
         assert_eq!(all["hooks"].as_object().unwrap().len(), EVENTS.len());
         assert_eq!(all["hooks"]["Stop"].as_array().unwrap().len(), 1);
+        assert_eq!(all["hooks"]["Stop"][0]["hooks"][0]["rewakeSummary"], REPLIED);
         remove(&mut all);
         assert!(all.is_empty());
     }

@@ -57,10 +57,12 @@ fn languages() {
         let _ = writeln!(out, "    Language {{");
         let _ = writeln!(out, "        code: {:?},", lang.code);
         let _ = writeln!(out, "        name: {:?},", lang.name);
+        let _ = writeln!(out, "        menu_name: {:?},", lang.menu_name);
         let _ = writeln!(out, "        aliases: &{:?},", lang.aliases);
         let _ = writeln!(out, "        settings_code: {:?},", lang.settings_code);
         let _ = writeln!(out, "        locales: &{:?},", lang.locales);
         let _ = writeln!(out, "        text_locale: {:?},", lang.text_locale);
+        let _ = writeln!(out, "        time_locale: {:?},", lang.time_locale);
         let _ = writeln!(out, "        weekdays: {:?},", lang.weekdays);
         let _ = writeln!(out, "        has_weekdays: {},", lang.has_weekdays);
         let _ = writeln!(out, "        date_format: {:?},", lang.date_format);
@@ -69,6 +71,8 @@ fn languages() {
         let _ = writeln!(out, "        am_format: {:?},", lang.am_format);
         let _ = writeln!(out, "        pm_format: {:?},", lang.pm_format);
         let _ = writeln!(out, "        meridiem_first: {},", lang.meridiem_first);
+        let _ = writeln!(out, "        meridiem_space: {},", lang.meridiem_space);
+        let _ = writeln!(out, "        english_contexts: &{:?},", lang.english_contexts);
         let _ = writeln!(out, "        strings: &[");
         for (k, v) in &lang.strings {
             let _ = writeln!(out, "            ({k:?}, {v:?}),");

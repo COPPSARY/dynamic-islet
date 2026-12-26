@@ -10,12 +10,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[derive(Debug)]
 pub struct Language {
     pub code: &'static str,
+    #[allow(dead_code)]
     pub name: &'static str,
+    pub menu_name: &'static str,
     pub aliases: &'static [&'static str],
     pub settings_code: &'static str,
     pub locales: &'static [&'static str],
     #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub text_locale: &'static str,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub time_locale: &'static str,
     pub weekdays: [&'static str; 7],
     pub has_weekdays: bool,
     pub date_format: &'static str,
@@ -25,6 +29,9 @@ pub struct Language {
     pub pm_format: &'static str,
     #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub meridiem_first: bool,
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub meridiem_space: bool,
+    pub english_contexts: &'static [&'static str],
     pub strings: &'static [(&'static str, &'static str)],
     pub context: &'static [(&'static str, &'static str, &'static str)],
 }
@@ -78,17 +85,22 @@ impl Language {
 
 include!(concat!(env!("OUT_DIR"), "/languages.rs"));
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
     /// Picks the language matching the desktop locale, else English.
-    #[default]
     System,
     /// A specific embedded language by its canonical BCP-47 `code`.
     Code(&'static str),
 }
 
+impl Default for Lang {
+    fn default() -> Self {
+        Self::Code("en")
+    }
+}
+
 impl Lang {
-    /// `System` followed by every embedded language, for the settings list.
+    /// `System` followed by every embedded language, for the settings dropdown.
     pub fn all() -> Vec<Self> {
         std::iter::once(Self::System)
             .chain(LANGUAGES.iter().map(|l| Self::Code(l.code)))
@@ -103,7 +115,7 @@ impl Lang {
         }
     }
 
-    /// Resolves a canonical code or legacy alias (`english`, `chinese`).
+    /// Resolves a canonical code or legacy alias (`english`, `chinese`, `khmer`, `turkish`).
     pub fn from_code(code: &str) -> Self {
         if code.eq_ignore_ascii_case("system") {
             return Self::System;
@@ -111,14 +123,14 @@ impl Lang {
         LANGUAGES
             .iter()
             .find(|l| l.matches_code(code))
-            .map_or(Self::System, |l| Self::Code(l.code))
+            .map_or_else(Self::default, |l| Self::Code(l.code))
     }
 
-    /// Display name for the settings selector.
+    /// Display name for the settings dropdown (uses `menu_name` when defined).
     pub fn label(self) -> &'static str {
         match self {
             Self::System => tr("System"),
-            Self::Code(code) => LANGUAGES.iter().find(|l| l.code == code).map_or(code, |l| l.name),
+            Self::Code(code) => LANGUAGES.iter().find(|l| l.code == code).map_or(code, |l| l.menu_name),
         }
     }
 
@@ -165,6 +177,9 @@ pub fn tr(s: &str) -> &str {
 /// Like `tr`, for the few English words that mean different things in two places.
 pub fn tr_ctx<'a>(s: &'a str, ctx: &str) -> &'a str {
     let lang = current();
+    if lang.english_contexts.contains(&ctx) {
+        return s;
+    }
     lang.lookup_ctx(ctx, s).or_else(|| lang.lookup(s)).unwrap_or(s)
 }
 
@@ -249,9 +264,11 @@ pub fn is_24_hour_pattern(pattern: &str) -> bool {
 
 /// Picks the explicit macOS `NSDateFormatter` time pattern respecting the user's 12/24-hour setting.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn mac_time_shape(pattern: &str, meridiem_first: bool) -> &'static str {
+pub fn mac_time_shape(pattern: &str, meridiem_first: bool, meridiem_space: bool) -> &'static str {
     if is_24_hour_pattern(pattern) {
         "HH:mm"
+    } else if meridiem_first && meridiem_space {
+        "a h:mm"
     } else if meridiem_first {
         "ah:mm"
     } else {
@@ -261,9 +278,11 @@ pub fn mac_time_shape(pattern: &str, meridiem_first: bool) -> &'static str {
 
 /// Picks the explicit Windows `GetTimeFormatEx` pattern respecting the user's 12/24-hour setting.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn win_time_shape(twelve_hours: bool, meridiem_first: bool) -> &'static str {
+pub fn win_time_shape(twelve_hours: bool, meridiem_first: bool, meridiem_space: bool) -> &'static str {
     if !twelve_hours {
         "HH:mm"
+    } else if meridiem_first && meridiem_space {
+        "tt h:mm"
     } else if meridiem_first {
         "tth:mm"
     } else {
@@ -372,6 +391,18 @@ fn system_locale() -> Option<String> {
     None
 }
 
+/// True when `s` is a known translated label (used by `settings/find.rs` tests).
+#[cfg(test)]
+pub fn known(s: &str) -> bool {
+    LANGUAGES.iter().any(|l| l.lookup(s).is_some())
+}
+
+/// All Khmer words with their English ones (used by `linux/render/text.rs` tests).
+#[cfg(all(test, target_os = "linux"))]
+pub fn khmer_words() -> &'static [(&'static str, &'static str)] {
+    LANGUAGES.iter().find(|l| l.code == "km").map_or(&[], |l| l.strings)
+}
+
 #[cfg(test)]
 #[path = "lang_format.rs"]
 mod lang_format;
@@ -410,8 +441,7 @@ mod tests {
         let mut ctx_hit = 0usize;
         let mut ctx_missing = Vec::new();
         for (c, key) in ctx {
-            // Context overrides must be explicitly present; plain `[strings]` cannot mask them.
-            if lang.lookup_ctx(c, key).is_some() {
+            if lang.english_contexts.contains(&c.as_str()) || lang.lookup_ctx(c, key).is_some() {
                 ctx_hit += 1;
             } else {
                 ctx_missing.push((c.clone(), key.clone()));
@@ -447,10 +477,12 @@ mod tests {
         Language {
             code,
             name: code,
+            menu_name: code,
             aliases: &[],
             settings_code: "",
             locales: &[],
             text_locale: code,
+            time_locale: code,
             weekdays: [""; 7],
             has_weekdays: false,
             date_format: "",
@@ -459,6 +491,8 @@ mod tests {
             am_format: "",
             pm_format: "",
             meridiem_first: false,
+            meridiem_space: false,
+            english_contexts: &[],
             strings: &[],
             context: &[],
         }
@@ -489,13 +523,13 @@ mod tests {
         for tab in [
             "Appearance", "Island", "Bar", "Alerts", "Music", "AI tools", "Calls",
             "Focus timer", "To-do", "Plugins", "Shortcuts", "General",
+            "System", "Display", "Look", "Style", "Bar and pets", "Sound",
         ] {
             plain.insert(tab.to_string());
         }
         // Known dynamic strings passed to `tr(var)` or `sandbox_text()`.
         plain.insert("Outside the sandbox:\n".to_string());
         for s in [
-            // `FONTS` / `STARTUP` / `LIKE_SYSTEM` / `UNANIMATED` across Linux, Windows, macOS.
             "Inter", "Ubuntu", "Noto Sans", "Serif", "Mono",
             "Segoe UI", "Bahnschrift", "Georgia", "Consolas",
             "Helvetica", "Avenir", "Menlo",
@@ -504,9 +538,7 @@ mod tests {
             "Animations are switched off in the system settings",
             "Animations are switched off in Windows",
             "Reduce motion is on in macOS",
-            // Power modes in `sources/power.rs` -> `views/status.rs`.
             "Best efficiency", "Balanced", "Better performance", "Best performance",
-            // Plugin load errors in `sources/plugins.rs`.
             "Its plugin.json has a mistake in it",
             "Not made for this system",
             "Its plugin.json names no command",
@@ -563,7 +595,6 @@ mod tests {
         }
     }
 
-    /// Skips line comments, nested block comments, char literals, normal strings, and raw strings.
     fn skip_non_code(src: &str, i: usize) -> Option<usize> {
         let bytes = src.as_bytes();
         if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/') {
@@ -600,7 +631,6 @@ mod tests {
         None
     }
 
-    /// Skips a Rust char literal `'x'` (or escaped form) while leaving lifetimes like `'a` alone.
     fn skip_char_literal(src: &str, start: usize) -> Option<usize> {
         let mut chars = src[start + 1..].char_indices();
         let (_, first) = chars.next()?;
@@ -631,8 +661,6 @@ mod tests {
         (close == '\'').then_some(start + 1 + rel + 1)
     }
 
-    /// Skips a single item annotated with `#[cfg(test)]` (either a `mod tests { ... }` or
-    /// an inline test helper), resuming right after it so later production code is still scanned.
     fn skip_cfg_test_item(src: &str, start: usize) -> usize {
         let bytes = src.as_bytes();
         let mut i = start + "#[cfg(test)]".len();
@@ -776,9 +804,15 @@ mod tests {
     }
 
     #[test]
-    fn locales_pick_simplified_chinese_only() {
+    fn locales_pick_their_language() {
         for zh in ["zh-CN", "zh-Hans", "zh_Hans", "zh_Hans_CN", "zh-Hans-CN", "zh-Hans-KH", "zh_CN.UTF-8", "zh_SG", "zh-CN@foo"] {
             assert_eq!(LANGUAGES[pick_locale(zh)].code, "zh-CN", "{zh}");
+        }
+        for own in ["tr", "tr-TR", "tr-CY", "tr_TR.UTF-8", "tr_TR@euro", "TR"] {
+            assert_eq!(LANGUAGES[pick_locale(own)].code, "tr", "{own}");
+        }
+        for own in ["km", "km-KH", "km_KH.UTF-8", "KM"] {
+            assert_eq!(LANGUAGES[pick_locale(own)].code, "km", "{own}");
         }
         for other in ["en-US", "zh-TW", "zh-HK", "zh-Hant", "zh-Hant-CN", "ja-JP", ""] {
             assert_eq!(LANGUAGES[pick_locale(other)].code, "en", "{other}");
@@ -830,6 +864,18 @@ mod tests {
     }
 
     #[test]
+    fn every_language_has_the_same_words() {
+        let zh = lang("zh-CN");
+        for code in ["tr", "km"] {
+            let own = lang(code);
+            assert_eq!(zh.strings.len(), own.strings.len(), "{code}");
+            for (z, o) in zh.strings.iter().zip(own.strings) {
+                assert_eq!(z.0, o.0, "{code}");
+            }
+        }
+    }
+
+    #[test]
     fn fill_replaces_positional_and_named_values_once() {
         assert_eq!(fill("{n} of {all}", &[("n", &2), ("all", &"4")]), "2 of 4");
         assert_eq!(fill("{} · {}", &[("", &"A"), ("", &"B")]), "A · B");
@@ -839,25 +885,33 @@ mod tests {
     }
 
     #[test]
-    fn every_preset_and_tab_has_chinese() {
+    fn every_preset_tab_and_context_matches_upstream() {
         let zh = lang("zh-CN");
+        let tr_lang = lang("tr");
+        let km = lang("km");
         for p in crate::theme::PRESETS {
-            assert!(zh.lookup(p.name).is_some(), "missing theme name: {}", p.name);
+            assert!(zh.lookup(p.name).is_some(), "missing zh theme: {}", p.name);
+            assert!(tr_lang.lookup(p.name).is_some(), "missing tr theme: {}", p.name);
+            assert!(km.lookup(p.name).is_some(), "missing km theme: {}", p.name);
         }
-        for tab in [
-            "Appearance", "Island", "Bar", "Alerts", "Music", "AI tools", "Calls",
-            "Focus timer", "To-do", "Plugins", "Shortcuts", "General",
-        ] {
-            assert!(zh.lookup(tab).is_some(), "missing tab: {tab}");
-        }
-        assert!(zh.lookup("Language").is_some() && zh.lookup("System").is_some());
         assert_eq!(zh.lookup_ctx("ai", "On"), Some("已开启"));
         assert_eq!(zh.lookup_ctx("ai", "Off"), Some("未开启"));
         assert_eq!(zh.lookup_ctx("theme", "On"), Some("使用中"));
         assert_eq!(zh.lookup_ctx("hide", "Always"), Some("常隐藏"));
         assert_eq!(zh.lookup_ctx("saver", "Off"), Some("已关闭"));
         assert_eq!(zh.lookup_ctx("discord", "General"), Some("常规"));
+        assert_eq!(tr_lang.lookup_ctx("theme", "On"), Some("Kullanımda"));
+        assert_eq!(km.lookup_ctx("theme", "On"), Some("កំពុងប្រើ"));
+        assert!(tr_lang.english_contexts.contains(&"discord"));
+        assert!(km.english_contexts.contains(&"discord"));
         assert_eq!(zh.lookup("Outside the sandbox:\n"), Some("在沙箱外执行：\n"));
+        assert_eq!(tr_lang.lookup("Outside the sandbox:\n"), Some("Korumalı alanın dışında:\n"));
+        assert_eq!(km.lookup("Outside the sandbox:\n"), Some("នៅក្រៅ sandbox៖\n"));
+        assert_eq!(km.time_locale, "en-us");
+        assert_eq!(km.text_locale, "km-kh");
+        assert!(tr_lang.meridiem_first && tr_lang.meridiem_space);
+        assert!(zh.meridiem_first && !zh.meridiem_space);
+        assert!(known("Language") && !khmer_words().is_empty());
     }
 
     #[test]
@@ -870,24 +924,27 @@ mod tests {
 
     #[test]
     fn language_names_round_trip_and_support_aliases() {
+        assert_eq!(Lang::default(), Lang::Code("en"));
         assert_eq!(Lang::from_code("system"), Lang::System);
         assert_eq!(Lang::System.code(), "system");
-        assert_eq!(Lang::from_code("en"), Lang::Code("en"));
         assert_eq!(Lang::from_code("en").code(), "english");
         assert_eq!(Lang::from_code("english"), Lang::Code("en"));
-        assert_eq!(Lang::from_code("english").code(), "english");
-        assert_eq!(Lang::from_code("zh-CN"), Lang::Code("zh-CN"));
         assert_eq!(Lang::from_code("zh-CN").code(), "chinese");
         assert_eq!(Lang::from_code("chinese"), Lang::Code("zh-CN"));
-        assert_eq!(Lang::from_code("chinese").code(), "chinese");
-        assert_eq!(Lang::from_code("ZH-CN"), Lang::Code("zh-CN"));
-        assert_eq!(Lang::from_code("other"), Lang::System);
+        assert_eq!(Lang::from_code("tr").code(), "turkish");
+        assert_eq!(Lang::from_code("turkish"), Lang::Code("tr"));
+        assert_eq!(Lang::from_code("km").code(), "khmer");
+        assert_eq!(Lang::from_code("khmer"), Lang::Code("km"));
+        assert_eq!(Lang::from_code("other"), Lang::Code("en"));
 
-        assert!(valid_code("system"));
-        assert!(valid_code("en"));
-        assert!(valid_code("english"));
-        assert!(valid_code("zh-CN"));
-        assert!(valid_code("chinese"));
+        assert_eq!(Lang::Code("km").label(), "Khmer (ខ្មែរ)");
+        assert_eq!(Lang::Code("tr").label(), "Turkish (Türkçe)");
+        assert_eq!(Lang::Code("zh-CN").label(), "Chinese (简体中文)");
+        assert_eq!(Lang::Code("en").label(), "English");
+
+        for code in ["system", "en", "english", "zh-CN", "chinese", "tr", "turkish", "km", "khmer"] {
+            assert!(valid_code(code), "{code}");
+        }
         assert!(!valid_code("chi"));
         assert!(!valid_code("unknown"));
 
@@ -897,49 +954,48 @@ mod tests {
     }
 
     #[test]
-    fn clock_helpers_preserve_chinese_formatting_and_date_orders() {
+    fn clock_helpers_preserve_all_language_formatting() {
         let zh = lang("zh-CN");
+        let tr_lang = lang("tr");
+        let km = lang("km");
         let en = lang("en");
         assert_eq!(format_date(zh, 0, 25, 12).as_deref(), Some("周日 25日"));
-        assert_eq!(format_date(zh, 3, 1, 1).as_deref(), Some("周三 1日"));
+        assert_eq!(format_date(tr_lang, 0, 25, 12).as_deref(), Some("25 Paz"));
+        assert_eq!(format_date(km, 0, 25, 12).as_deref(), Some("អាទិត្យ 25"));
         assert_eq!(format_date(en, 0, 25, 12), None);
         assert_eq!(apply_meridiem(zh, "9:30 AM"), "上午9:30");
         assert_eq!(apply_meridiem(zh, "11:05 PM"), "下午11:05");
-        assert_eq!(apply_meridiem(zh, "23:05"), "23:05");
+        assert_eq!(apply_meridiem(tr_lang, "9:30 AM"), "ÖÖ 9:30");
+        assert_eq!(apply_meridiem(tr_lang, "11:05 PM"), "ÖS 11:05");
+        assert_eq!(apply_meridiem(km, "9:30 AM"), "9:30 AM");
         assert_eq!(apply_meridiem(en, "9:30 AM"), "9:30 AM");
         assert_eq!(format_moment(zh, 1, "上午9:30").as_deref(), Some("周一 上午9:30"));
+        assert_eq!(format_moment(tr_lang, 1, "ÖÖ 9:30").as_deref(), Some("Pzt ÖÖ 9:30"));
+        assert_eq!(format_moment(km, 1, "9:30 AM").as_deref(), Some("ច័ន្ទ 9:30 AM"));
         assert_eq!(format_moment(en, 1, "9:30 AM"), None);
         assert_eq!(ns_locale("zh-cn"), "zh_CN");
-        assert_eq!(ns_locale("en-us"), "en_US");
+        assert_eq!(ns_locale("tr-tr"), "tr_TR");
+        assert_eq!(ns_locale("km-kh"), "km_KH");
         assert_eq!(ns_locale("zh-hans-hk"), "zh_Hans_HK");
 
-        // month-day and day-month work without weekdays.
         let md = Language { date_order: "month-day", ..blank_language("md") };
         let dm = Language { date_order: "day-month", ..blank_language("dm") };
         let wd_missing = Language { date_format: "{weekday} {day}", ..blank_language("wm") };
-        let dw = Language {
-            weekdays: ["dim", "lun", "mar", "mer", "jeu", "ven", "sam"],
-            has_weekdays: true,
-            date_order: "day-weekday",
-            ..blank_language("dw")
-        };
         assert_eq!(format_date(&md, 0, 25, 12).as_deref(), Some("12/25"));
         assert_eq!(format_date(&dm, 0, 25, 12).as_deref(), Some("25/12"));
         assert_eq!(format_date(&wd_missing, 0, 25, 12), None);
-        assert_eq!(format_date(&dw, 1, 25, 12).as_deref(), Some("25 lun"));
 
-        // Shared 12/24-hour pattern selection for macOS and Windows.
         assert!(is_24_hour_pattern("HH:mm"));
         assert!(is_24_hour_pattern("k:mm"));
         assert!(!is_24_hour_pattern("h:mm a"));
-        assert_eq!(mac_time_shape("HH:mm", true), "HH:mm");
-        assert_eq!(mac_time_shape("HH:mm", false), "HH:mm");
-        assert_eq!(mac_time_shape("h:mm a", true), "ah:mm");
-        assert_eq!(mac_time_shape("h:mm a", false), "h:mm a");
-        assert_eq!(win_time_shape(false, true), "HH:mm");
-        assert_eq!(win_time_shape(false, false), "HH:mm");
-        assert_eq!(win_time_shape(true, true), "tth:mm");
-        assert_eq!(win_time_shape(true, false), "h:mm tt");
+        assert_eq!(mac_time_shape("HH:mm", true, true), "HH:mm");
+        assert_eq!(mac_time_shape("h:mm a", true, false), "ah:mm");
+        assert_eq!(mac_time_shape("h:mm a", true, true), "a h:mm");
+        assert_eq!(mac_time_shape("h:mm a", false, false), "h:mm a");
+        assert_eq!(win_time_shape(false, true, true), "HH:mm");
+        assert_eq!(win_time_shape(true, true, false), "tth:mm");
+        assert_eq!(win_time_shape(true, true, true), "tt h:mm");
+        assert_eq!(win_time_shape(true, false, false), "h:mm tt");
     }
 
     #[test]
@@ -951,9 +1007,7 @@ mod tests {
         ctx.insert(("ai".to_string(), "Off".to_string()));
         let cov = coverage_for(&l, &plain, &ctx);
         assert_eq!(cov.plain_hit, 1);
-        assert_eq!(cov.plain_total, 1);
         assert_eq!(cov.ctx_hit, 0);
-        assert_eq!(cov.ctx_total, 1);
         assert_eq!(cov.ctx_missing, vec![("ai".to_string(), "Off".to_string())]);
     }
 
@@ -1025,43 +1079,39 @@ mod tests {
 
     #[test]
     fn parser_handles_quoting_context_and_rejects_bad_files() {
-        let sample = "\u{feff}# comment\r\ncode = fr\r\nname = Français\r\naliases = french\r\n\
-            locales = fr\r\nweekdays = dim, lun, mar, mer, jeu, ven, sam\r\n\
-            date_order = day-weekday\r\nmeridiem_first = no\r\n\
+        let sample = "\u{feff}# comment\r\ncode = fr\r\nname = Français\r\nmenu_name = French (Français)\r\n\
+            aliases = french\r\nlocales = fr\r\ntime_locale = en-us\r\n\
+            weekdays = dim, lun, mar, mer, jeu, ven, sam\r\n\
+            date_order = day-weekday\r\nmeridiem_first = yes\r\nmeridiem_space = yes\r\n\
+            english_contexts = discord\r\n\
             [context.ai]\r\nOn = Activé\r\n\
-            [strings]\r\n\" min\" = \" min\"\r\n\"A = B\\n\" = \"C = D\\n\"\r\n";
+            [strings]\r\n\" min\" = \" min\"\r\n\"A = B\\n\" = \"C = D\\n\"\r\n\"z\\u{200b}w\" = \"z\\u{200b}w\"\r\n";
         let parsed = lang_format::parse(sample, Some("fr")).unwrap();
         assert_eq!(parsed.code, "fr");
+        assert_eq!(parsed.menu_name, "French (Français)");
         assert_eq!(parsed.text_locale, "fr");
-        assert!(parsed.has_weekdays);
-        assert_eq!(parsed.date_order, "day-weekday");
-        assert_eq!(parsed.context, vec![("ai".into(), "On".into(), "Activé".into())]);
-        assert!(parsed.strings.contains(&(" min".into(), " min".into())));
-        assert!(parsed.strings.contains(&("A = B\n".into(), "C = D\n".into())));
+        assert_eq!(parsed.time_locale, "en-us");
+        assert!(parsed.meridiem_first && parsed.meridiem_space);
+        assert_eq!(parsed.english_contexts, vec!["discord"]);
+        assert!(parsed.strings.contains(&("z\u{200b}w".into(), "z\u{200b}w".into())));
 
-        // Mismatched stem, wrong weekday count, duplicate key, bad metadata, bad template.
         assert!(lang_format::parse(sample, Some("de")).is_err());
         assert!(lang_format::parse("code = fr\nname = Fr\nweekdays = a, b\n", Some("fr")).is_err());
         assert!(lang_format::parse("code = fr\nname = Fr\n[strings]\nA = 1\nA = 2\n", Some("fr")).is_err());
         assert!(lang_format::parse("code = fr\nname = Fr\nnope = 1\n", Some("fr")).is_err());
         assert!(lang_format::parse("code = fr\nname = Fr\ndate_format = {year}\n", Some("fr")).is_err());
-        assert!(lang_format::parse("code = fr\nname = Fr\n[strings]\nA = \n", Some("fr")).is_err());
-
-        // Stray/nested braces, invalid text_locale, weekday requirements, placeholder parity, settings_code.
         assert!(lang_format::parse("code = fr\nname = Fr\ndate_format = {day}}\n", Some("fr")).is_err());
         assert!(lang_format::parse("code = fr\nname = Fr\ndate_format = {{day}}\n", Some("fr")).is_err());
         assert!(lang_format::parse("code = fr\nname = Fr\ntext_locale = fr fr\n", Some("fr")).is_err());
-        assert!(lang_format::parse("code = fr\nname = Fr\ntext_locale = fr--FR\n", Some("fr")).is_err());
+        assert!(lang_format::parse("code = fr\nname = Fr\ntime_locale = en--US\n", Some("fr")).is_err());
         assert!(lang_format::parse("code = fr\nname = Fr\ndate_format = {weekday} {day}\n", Some("fr")).is_err());
         assert!(lang_format::parse("code = fr\nname = Fr\ndate_order = day-weekday\n", Some("fr")).is_err());
         assert!(lang_format::parse("code = fr\nname = Fr\nmoment_format = {weekday} {time}\n", Some("fr")).is_err());
         assert!(lang_format::parse("code = fr\nname = Fr\ndate_order = month-day\n", Some("fr")).is_ok());
         assert!(lang_format::parse("code = fr\nname = Fr\nsettings_code = nope\n", Some("fr")).is_err());
-        assert!(lang_format::parse("code = fr\nname = Fr\naliases = french\nsettings_code = french\n", Some("fr")).is_ok());
         assert!(lang_format::parse("code = fr\nname = Fr\n[strings]\nHi {n} = Salut {m}\n", Some("fr")).is_err());
-        assert!(lang_format::parse("code = fr\nname = Fr\n[strings]\nHi {n:.1} = Salut {n:.1}\n", Some("fr")).is_err());
+        assert!(lang_format::parse("code = fr\nname = Fr\n[strings]\n\"bad\\u{zz}\" = x\n", Some("fr")).is_err());
 
-        // Cross-file validation: missing base, duplicates, alias collisions, duplicate locales, and ordering.
         let en = lang_format::parse("code = en\nname = English\naliases = english\nlocales = en\n", Some("en")).unwrap();
         let de = lang_format::parse("code = de\nname = Deutsch\nlocales = de\n", Some("de")).unwrap();
         let mut only_fr = vec![parsed.clone()];

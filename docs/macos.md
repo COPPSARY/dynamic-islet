@@ -16,7 +16,7 @@
 
 ## What it needs
 
-macOS 13 or later, on Apple silicon or Intel. The level bars of what is playing need macOS 14.2 or later.
+macOS 13 or later, on Apple silicon or Intel.
 
 ## Install
 
@@ -33,12 +33,21 @@ To use `sky` in a terminal, add `/Applications/Skylight.app/Contents/MacOS` to y
 
 ## Permissions
 
-macOS asks before the app may see Bluetooth devices, and may ask before it listens to what is
-playing to draw the level bars. Saying no only turns that part off.
+macOS asks before the app may see Bluetooth devices. Saying no only turns that part off.
 
 ## Update
 
-Quit Skylight, then install the newer version the same way and let it replace the old one. Your settings stay.
+The island tells you when there is a newer version. Click **Update**: it downloads the disk image, checks it
+against the checksum of the release, puts the new app where the old one is and opens it. Your settings stay.
+**Later** puts it off until the next day. Nothing is installed without your click.
+
+You can also start it yourself, or turn the daily look off, under **General** in the settings.
+
+Versions up to 0.8.7 cannot do this. Quit Skylight, then install the newer version once the same way as the
+first time and let it replace the old one.
+
+This works for an app in **Applications** that you may change. Elsewhere, such as in one you built, the button
+opens the download page. macOS may ask again for the permissions below, as Apple has not checked the app.
 
 ## Open at login
 
@@ -53,7 +62,8 @@ It does not at first. Turn on **Start at login** in the settings, under **Genera
    ```
 
 2. Quit it with a right-click on the island.
-3. Delete the app, and `~/Library/Application Support/Skylight`.
+3. Delete the app, `~/Library/Application Support/Skylight` and, if it was updated from the island,
+   `~/Library/Caches/Skylight`.
 
 ## What is different
 
@@ -67,6 +77,7 @@ It is built from the same code, and looks and works the same as on Windows, apar
 | Settings | Click the gear, or open the app again from Finder or Spotlight |
 | Notifications from other apps | Not available. macOS does not let an app read them |
 | Volume for each app | Not available. The main volume and the output can be changed |
+| Level bars | They move while something plays, but do not follow the sound. Listening to it would show a purple dot in the menu bar |
 | Players | The one macOS names as "now playing", not a list of all of them |
 | Mute in a call | Mutes the microphone for every app |
 | Glass | Uses the system's blur, so the blur and colour strength sliders do not change it |
@@ -119,7 +130,6 @@ With the **Island** style, or on a screen without a notch, none of this applies.
 |---|---|
 | macOS will not open it | Use **Open Anyway**, as under [Install](#install). A Mac managed by a company or school may not offer it |
 | **Open Anyway** is gone | Try to open the app again, then look once more |
-| The level bars do not move | They need macOS 14.2 or later, and the permission to listen to what is playing |
 | The music card stays empty | See [What is different](#what-is-different): it relies on a private interface of macOS |
 | It covers menus or status icons | Choose **Below** for **Notch layout**, or **Short** for **Split bar** |
 | Nothing moves | **Reduce motion** is on in macOS. Set **Animations** to **On**, under **Island** |

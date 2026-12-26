@@ -1,6 +1,7 @@
 //! Charger, battery, power mode, Bluetooth devices and what the apps of
 //! plugins tell, each with a short animation. The compositor runs all of them.
 
+use super::device::{ring, Card};
 use super::parts::{color, tinted};
 use super::touch::pop;
 use super::{left, Activity, Form, Pointer, PILL};
@@ -9,24 +10,27 @@ use crate::launch::Place;
 use crate::render::icons::{self, Icon};
 use crate::render::text::{style, Align};
 use crate::shape::Shape;
-use crate::sources::bluetooth::{Device, Kind};
+use crate::sources::bluetooth::Device;
 use crate::sources::alert::Alert;
+use crate::sources::github::{self, AlertKind, PrAlert, ReviewState};
 use crate::sources::plugins;
 use crate::sources::power::{Change, TOGETHER};
 use crate::ui::{ms, Layer, Ui};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::{Interface, Result, HSTRING};
 use windows::Foundation::Numerics::Vector2;
 use windows::UI::Composition::*;
 
-type Rgb = (f32, f32, f32);
-const GREEN: Rgb = (0.19, 0.82, 0.35);
+pub(super) type Rgb = (f32, f32, f32);
+pub(super) const GREEN: Rgb = (0.19, 0.82, 0.35);
 const YELLOW: Rgb = (1.0, 0.84, 0.04);
-const RED: Rgb = (1.0, 0.27, 0.23);
+pub(super) const RED: Rgb = (1.0, 0.27, 0.23);
 const BLUE: Rgb = (0.25, 0.61, 1.0);
+const PURPLE: Rgb = (0.68, 0.44, 0.98);
 const GREY: Rgb = (0.62, 0.62, 0.66);
 
 const WIDE: f32 = 360.0;
+const GH_WIDE: f32 = 420.0;
 const TALL: f32 = 78.0;
 /// The charger only stretches the pill, like on a phone.
 const SLIM: (f32, f32) = (300.0, PILL + 4.0);
@@ -45,8 +49,12 @@ const CELL: (f32, f32) = (21.0, 9.0);
 pub enum Status {
     Power(Change),
     Device(Device),
+    /// The same with made-up levels, to show what it looks like.
+    Example(Device),
     /// Told by the app of a plugin.
     App(Alert),
+    /// GitHub pull request notification.
+    GitHub(PrAlert),
 }
 
 /// How a message looks.
@@ -60,7 +68,93 @@ struct Look {
     slim: bool,
 }
 
+fn github_note(alert: &PrAlert) -> String {
+    let repo = github::sanitize_text(&alert.repo, 120);
+    let title = github::sanitize_text(&alert.title, 160);
+    let head = match (!repo.is_empty(), alert.number > 0) {
+        (true, true) => format!("{repo} #{}", alert.number),
+        (true, false) => repo,
+        (false, true) => format!("PR #{}", alert.number),
+        (false, false) => String::new(),
+    };
+    match (!head.is_empty(), !title.is_empty()) {
+        (true, true) => format!("{head} \u{b7} {title}"),
+        (true, false) => head,
+        (false, true) => title,
+        (false, false) => tr("Pull request").into(),
+    }
+}
+
+fn github_look(alert: &PrAlert) -> Look {
+    let (title, icon, tint) = match &alert.kind {
+        AlertKind::CheckPassed { name, .. } => {
+            let name = github::sanitize_text(name, 80);
+            let title = if name.is_empty() {
+                tr("Check passed").into()
+            } else {
+                fill(tr("{name} passed"), &[("name", &name.as_str())])
+            };
+            (title, &icons::CHECK, GREEN)
+        }
+        AlertKind::CheckFailed { name, .. } => {
+            let name = github::sanitize_text(name, 80);
+            let title = if name.is_empty() {
+                tr("Check failed").into()
+            } else {
+                fill(tr("{name} failed"), &[("name", &name.as_str())])
+            };
+            (title, &icons::CROSS, RED)
+        }
+        AlertKind::ReviewRequested => (tr("Review requested").into(), &icons::BELL, BLUE),
+        AlertKind::ReviewRequestRemoved => (tr("Review request removed").into(), &icons::BELL, GREY),
+        AlertKind::ReviewSubmitted { reviewer, state } => {
+            let (icon, tint, fallback) = match state {
+                ReviewState::Approved => (&icons::CHECK, GREEN, tr("Approved")),
+                ReviewState::ChangesRequested => (&icons::ALERT, RED, tr("Changes requested")),
+                ReviewState::Commented => (&icons::QUOTE, BLUE, tr("Commented")),
+                ReviewState::Dismissed => (&icons::QUOTE, GREY, tr("Review dismissed")),
+                ReviewState::Pending | ReviewState::Unknown(_) => (&icons::QUOTE, BLUE, tr("Reviewed")),
+            };
+            let title = match reviewer
+                .as_deref()
+                .map(|s| github::sanitize_text(s, 64))
+                .filter(|s| !s.is_empty())
+            {
+                Some(who) => {
+                    let said = match state {
+                        ReviewState::Approved => tr("{who} approved"),
+                        ReviewState::ChangesRequested => tr("{who} requested changes"),
+                        ReviewState::Commented => tr("{who} commented"),
+                        ReviewState::Dismissed => tr("{who} dismissed a review"),
+                        ReviewState::Pending | ReviewState::Unknown(_) => tr("{who} reviewed"),
+                    };
+                    fill(said, &[("who", &who.as_str())])
+                }
+                None => fallback.into(),
+            };
+            (title, icon, tint)
+        }
+        AlertKind::Merged => (tr("Pull request merged").into(), &icons::GO, PURPLE),
+    };
+    Look {
+        title,
+        note: github_note(alert),
+        icon,
+        tint,
+        level: None,
+        bar: None,
+        slim: false,
+    }
+}
+
 impl Status {
+    fn device(&self) -> Option<&Device> {
+        match self {
+            Self::Device(d) | Self::Example(d) => Some(d),
+            _ => None,
+        }
+    }
+
     fn charger(&self) -> bool {
         matches!(self, Self::Power(Change::Plugged(_) | Change::Unplugged(_)))
     }
@@ -107,26 +201,14 @@ impl Status {
                 };
                 look(tr("Power mode"), tr(name), &icons::GAUGE, tint)
             }
-            Self::Device(d) => {
-                let icon = match d.kind {
-                    Kind::Headphones => &icons::HEADPHONES,
-                    Kind::Earbuds => &icons::EARBUDS,
-                    Kind::Speaker => &icons::SPEAKER,
-                    Kind::Keyboard => &icons::KEYBOARD,
-                    Kind::Mouse => &icons::MOUSE,
-                    Kind::Gamepad => &icons::GAMEPAD,
-                    Kind::Phone => &icons::PHONE,
-                    Kind::Watch => &icons::WATCH,
-                    Kind::Other => &icons::BLUETOOTH,
-                };
-                let (note, tint) = if d.on { (tr("Connected"), BLUE) } else { (tr("Disconnected"), GREY) };
-                Look { level: d.battery.filter(|_| d.on), ..look(&d.name, note, icon, tint) }
-            }
+            // Has a card of its own.
+            Self::Device(d) | Self::Example(d) => look(&d.name, "", &icons::BLUETOOTH, BLUE),
             Self::App(a) => {
                 let slim = a.title.chars().count() + a.text.chars().count() <= SHORT;
                 let tint = a.tint.map_or(crate::theme::ink(), super::plugin::light);
                 Look { bar: a.level.filter(|_| slim), slim, ..look(&a.title, &a.text, super::plugin::glyph(&a.icon), tint) }
             }
+            Self::GitHub(alert) => github_look(alert),
         }
     }
 }
@@ -147,28 +229,17 @@ pub struct StatusView {
     cell: CompositionRoundedRectangleGeometry,
     fill: CompositionColorBrush,
     bubble: Layer,
+    /// What a device has instead of all this, and those that wait their turn.
+    device: Option<Card>,
+    next: Vec<Status>,
+    content: ContainerVisual,
     open: bool,
 }
 
 impl StatusView {
     pub fn new(ui: &Ui, main: &Shape, data: Status) -> Result<Self> {
         let c = &ui.c;
-        let ring = c.CreateShapeVisual()?;
-        ring.SetSize(ui.v2((SIGN, SIGN)))?;
-        ring.SetCenterPoint(ui.v3((SIGN / 2.0, SIGN / 2.0)))?;
-        // Starts at the top instead of the right.
-        ring.SetRotationAngleInDegrees(-90.0)?;
-        ring.SetOpacity(0.0)?;
-        let circle = c.CreateEllipseGeometry()?;
-        circle.SetCenter(ui.v2((SIGN / 2.0, SIGN / 2.0)))?;
-        circle.SetRadius(ui.v2((SIGN / 2.0 - 1.5, SIGN / 2.0 - 1.5)))?;
-        let pen = c.CreateColorBrush()?;
-        let line = c.CreateSpriteShapeWithGeometry(&circle)?;
-        line.SetStrokeBrush(&pen)?;
-        line.SetStrokeThickness(2.4 * ui.scale)?;
-        line.SetStrokeStartCap(CompositionStrokeCap::Round)?;
-        line.SetStrokeEndCap(CompositionStrokeCap::Round)?;
-        ring.Shapes()?.Append(&line)?;
+        let (ring, circle, pen) = ring(ui, SIGN, 2.6)?;
 
         let charge = c.CreateShapeVisual()?;
         charge.SetSize(ui.v2(CELL))?;
@@ -180,14 +251,17 @@ impl StatusView {
         body.SetFillBrush(&fill)?;
         charge.Shapes()?.Append(&body)?;
 
-        let me = Self {
+        let mut me = Self {
             data,
             more: String::new(),
             since: Instant::now(),
-            card: ui.layer((WIDE, TALL), |_| Ok(()))?,
+            card: ui.layer((GH_WIDE, TALL), |_| Ok(()))?,
             sign: ui.layer((SIGN, SIGN), |_| Ok(()))?,
             bubble: ui.layer((PILL, PILL), |_| Ok(()))?,
             ring, circle, pen, charge, cell, fill,
+            device: None,
+            next: vec![],
+            content: main.content.clone(),
             open: false,
         };
         let put = main.content.Children()?;
@@ -195,8 +269,48 @@ impl StatusView {
         put.InsertAtTop(&me.ring)?;
         put.InsertAtTop(&me.sign.visual)?;
         put.InsertAtTop(&me.charge)?;
+        me.seat(ui)?;
         me.draw(ui)?;
         Ok(me)
+    }
+
+    /// Gives a device its card, and takes the old one away.
+    fn seat(&mut self, ui: &Ui) -> Result<()> {
+        if let Some(old) = self.device.take() {
+            old.remove(&self.content)?;
+        }
+        if let Some(device) = self.data.device() {
+            let example = matches!(self.data, Status::Example(_));
+            self.device = Some(Card::new(ui, &self.content, device.clone(), example)?);
+        }
+        Ok(())
+    }
+
+    /// The next picture of a device.
+    pub fn frame(&mut self, ui: &Ui, frame: super::device::Frame) -> Result<()> {
+        self.device.as_mut().map_or(Ok(()), |d| d.frame(ui, frame))
+    }
+
+    /// How long it stays open, if not as long as most.
+    pub fn stays(&self) -> Option<Duration> {
+        self.device.as_ref().map(Card::stays)
+    }
+
+    /// A device that came while another one was shown.
+    pub fn next(&mut self) -> Option<Status> {
+        if self.next.is_empty() { None } else { Some(self.next.remove(0)) }
+    }
+
+    /// Lets go of what only a card that is open needs.
+    pub fn rest(&mut self) -> Result<()> {
+        match self.device.take_if(|_| !self.open) {
+            Some(old) => old.remove(&self.content),
+            None => Ok(()),
+        }
+    }
+
+    pub fn is_github(&self) -> bool {
+        matches!(self.data, Status::GitHub(_))
     }
 
     /// Shows something new. True when it needs an alert of its own, false when
@@ -224,6 +338,29 @@ impl StatusView {
             return Ok(true);
         }
         self.more.clear();
+        if let Status::Device(d) = &data {
+            // Its levels came, for the card or for one that waits.
+            if d.on && d.battery.any() {
+                if let Some(Status::Device(waits)) = self.next.iter_mut().find(|n| n.device().is_some_and(|n| n.name == d.name && n.on)) {
+                    waits.battery = d.battery;
+                    return Ok(false);
+                }
+                let shown = matches!(&self.data, Status::Device(a) if a.name == d.name && a.on);
+                if let Some(card) = self.device.as_mut().filter(|_| shown && self.open) {
+                    card.levels(ui, d.battery)?;
+                    self.data = data;
+                    return Ok(true);
+                }
+                // The card is gone already.
+                return Ok(false);
+            }
+            let other = matches!(&self.data, Status::Device(a) if a.name != d.name);
+            if self.open && other {
+                self.next.retain(|n| n.device().is_none_or(|n| n.name != d.name));
+                self.next.push(data);
+                return Ok(false);
+            }
+        }
         if let (Status::App(a), Status::App(b)) = (&self.data, &data) {
             // A key held down moves the bar, and does not start over.
             if self.open && (&a.from, &a.about) == (&b.from, &b.about) && self.data.look().slim == data.look().slim {
@@ -232,31 +369,17 @@ impl StatusView {
                 return Ok(true);
             }
         }
-        let late = match (&self.data, &data) {
-            (Status::Device(a), Status::Device(b)) => a.name == b.name && a.on == b.on && b.battery.is_some(),
-            _ => false,
-        };
-        if late && !self.open {
-            // The battery level came after the card was gone.
-            return Ok(false);
-        }
         self.data = data;
+        self.seat(ui)?;
         self.draw(ui)?;
-        if late {
-            self.place(ui)?;
-            self.charge_up(ui, 0)?;
-        } else {
-            self.open = false;
-        }
-        Ok(!late)
-    }
-
-    /// Redraws the card in place after the language changes.
-    pub fn refresh_text(&self, ui: &Ui) -> Result<()> {
-        self.draw(ui)
+        self.open = false;
+        Ok(true)
     }
 
     fn draw(&self, ui: &Ui) -> Result<()> {
+        if let Some(card) = &self.device {
+            return card.write(ui);
+        }
         let look = self.data.look();
         let (w, h) = self.size(Form::Expanded);
         let ink = if look.tint == GREY { 0.75 } else { 1.0 };
@@ -371,10 +494,8 @@ impl StatusView {
         self.pen.SetColor(color(look.tint, 1.0))?;
         self.sign.show(ui, !look.slim)?;
         self.charge_up(ui, 240)?;
-        // A device that left opens its ring instead.
-        let gone = matches!(&self.data, Status::Device(d) if !d.on);
         self.ring.SetOpacity(if look.slim { 0.0 } else { 1.0 })?;
-        let (from, to) = if gone { (1.0, 0.0) } else { (0.0, 1.0) };
+        let (from, to) = (0.0, 1.0);
         if !ui.motion {
             self.circle.StopAnimation(&HSTRING::from("TrimEnd"))?;
             return self.circle.SetTrimEnd(to);
@@ -391,12 +512,22 @@ impl StatusView {
 }
 
 /// Quick start and a long, soft end.
-fn soft(ui: &Ui) -> Result<CubicBezierEasingFunction> {
+pub(super) fn soft(ui: &Ui) -> Result<CubicBezierEasingFunction> {
     ui.c.CreateCubicBezierEasingFunction(Vector2 { x: 0.22, y: 1.0 }, Vector2 { x: 0.36, y: 1.0 })
 }
 
 impl Activity for StatusView {
+    fn repaint(&mut self, ui: &Ui) -> Result<()> {
+        self.draw(ui)
+    }
+
     fn size(&self, _: Form) -> (f32, f32) {
+        if matches!(self.data, Status::GitHub(_)) {
+            return (GH_WIDE, TALL);
+        }
+        if let Some(card) = &self.device {
+            return (card.wide(), super::device::TALL);
+        }
         match self.data.look().slim {
             true if self.more.is_empty() => SLIM,
             true => (SLIM_MORE, SLIM.1),
@@ -406,6 +537,21 @@ impl Activity for StatusView {
 
     fn arrange(&mut self, ui: &Ui, form: Form) -> Result<()> {
         let open = form == Form::Expanded;
+        if self.data.device().is_some() {
+            if let Some(card) = &mut self.device {
+                match (open, self.open) {
+                    (true, false) => card.play(ui)?,
+                    (false, true) => card.close(ui)?,
+                    _ => {}
+                }
+            }
+            self.open = open;
+            for hidden in [&self.ring.cast::<Visual>()?, &self.charge.cast()?] {
+                hidden.SetOpacity(0.0)?;
+            }
+            self.sign.show(ui, false)?;
+            return self.card.show(ui, false);
+        }
         if open && !self.open {
             self.place(ui)?;
             self.play(ui)?;
@@ -427,17 +573,116 @@ impl Activity for StatusView {
         Ok(false)
     }
 
-    /// Goes to the page of the system settings this is about.
+    /// Goes to the page of the system settings this is about, or opens the PR.
     fn open(&self) {
+        if let Status::GitHub(alert) = &self.data {
+            let _ = github::open_pr_url(&alert.url);
+            return;
+        }
         crate::launch::settings(match &self.data {
             Status::Power(_) => Place::Power,
-            Status::Device(_) => Place::Bluetooth,
+            Status::Device(_) | Status::Example(_) => Place::Bluetooth,
             Status::App(a) => {
                 if let Some(action) = &a.action {
                     plugins::click(&a.from, action);
                 }
                 return;
             }
+            Status::GitHub(_) => return,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use github::CheckOutcome;
+
+    fn sample(kind: AlertKind, repo: &str, number: u64, title: &str) -> PrAlert {
+        PrAlert {
+            dedupe_key: "k".into(),
+            pr_id: "PR_1".into(),
+            repo: repo.into(),
+            number,
+            title: title.into(),
+            url: "https://github.com/org/repo/pull/42".into(),
+            kind,
+        }
+    }
+
+    #[test]
+    fn github_alert_variants_have_distinct_titles_and_tints() {
+        let passed = github_look(&sample(
+            AlertKind::CheckPassed { name: "build".into(), outcome: CheckOutcome::Success },
+            "org/repo", 42, "Fix bug",
+        ));
+        assert_eq!(passed.title, "build passed");
+        assert_eq!(passed.note, "org/repo #42 \u{b7} Fix bug");
+        assert_eq!(passed.tint, GREEN);
+        assert!(!passed.slim);
+
+        let failed = github_look(&sample(
+            AlertKind::CheckFailed { name: "lint".into(), outcome: CheckOutcome::Failure },
+            "org/repo", 42, "Fix bug",
+        ));
+        assert_eq!(failed.title, "lint failed");
+        assert_eq!(failed.tint, RED);
+
+        let req = github_look(&sample(AlertKind::ReviewRequested, "org/repo", 42, "Fix bug"));
+        assert_eq!(req.title, "Review requested");
+        assert_eq!(req.tint, BLUE);
+
+        let approved = github_look(&sample(
+            AlertKind::ReviewSubmitted { reviewer: Some("alice".into()), state: ReviewState::Approved },
+            "org/repo", 42, "Fix bug",
+        ));
+        assert_eq!(approved.title, "alice approved");
+        assert_eq!(approved.tint, GREEN);
+
+        let changes = github_look(&sample(
+            AlertKind::ReviewSubmitted { reviewer: None, state: ReviewState::ChangesRequested },
+            "org/repo", 42, "Fix bug",
+        ));
+        assert_eq!(changes.title, "Changes requested");
+        assert_eq!(changes.tint, RED);
+
+        let merged = github_look(&sample(AlertKind::Merged, "org/repo", 42, "Fix bug"));
+        assert_eq!(merged.title, "Pull request merged");
+        assert_eq!(merged.tint, PURPLE);
+    }
+
+    #[test]
+    fn github_alert_handles_missing_metadata_gracefully() {
+        let empty = github_look(&sample(
+            AlertKind::CheckFailed { name: "  ".into(), outcome: CheckOutcome::Failure },
+            "", 0, "  ",
+        ));
+        assert_eq!(empty.title, "Check failed");
+        assert_eq!(empty.note, "Pull request");
+
+        let only_num = github_look(&sample(AlertKind::Merged, "", 7, ""));
+        assert_eq!(only_num.note, "PR #7");
+
+        let only_repo = github_look(&sample(AlertKind::Merged, "org/repo", 0, ""));
+        assert_eq!(only_repo.note, "org/repo");
+
+        let only_title = github_look(&sample(AlertKind::Merged, "", 0, "Ship it"));
+        assert_eq!(only_title.note, "Ship it");
+    }
+
+    #[test]
+    fn github_alert_sanitizes_newlines_control_chars_and_bidi() {
+        let look = github_look(&sample(
+            AlertKind::CheckFailed {
+                name: "ci\n\u{0007}\u{202e}job".into(),
+                outcome: CheckOutcome::Failure,
+            },
+            "org/\nrepo\u{202e}",
+            42,
+            "fix\r\nbug\u{001b}[31m\u{2066}title",
+        ));
+        assert!(!look.title.contains('\n') && !look.title.contains('\u{0007}') && !look.title.contains('\u{202e}'));
+        assert!(look.title.contains('\u{25a1}'));
+        assert!(!look.note.contains('\n') && !look.note.contains('\r') && !look.note.contains('\u{001b}') && !look.note.contains('\u{202e}') && !look.note.contains('\u{2066}'));
     }
 }

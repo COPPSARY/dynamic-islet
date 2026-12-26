@@ -38,13 +38,13 @@ fn local_parts(at: i64) -> Option<(u32, u32, usize)> {
     }
 }
 
-fn localized_time(date: &AnyObject, tag: &str, meridiem_first: bool) -> String {
+fn localized_time(date: &AnyObject, tag: &str, meridiem_first: bool, meridiem_space: bool) -> String {
     unsafe {
         // How this Mac writes a short time says whether it counts to 12 or 24.
         let own: Retained<AnyObject> = msg_send![class!(NSDateFormatter), new];
         let _: () = msg_send![&*own, setTimeStyle: 1usize];
         let pattern: Retained<NSString> = msg_send![&*own, dateFormat];
-        let shape = crate::i18n::mac_time_shape(&pattern.to_string(), meridiem_first);
+        let shape = crate::i18n::mac_time_shape(&pattern.to_string(), meridiem_first, meridiem_space);
         let format: Retained<AnyObject> = msg_send![class!(NSDateFormatter), new];
         let loc = locale_for(tag);
         let _: () = msg_send![&*format, setLocale: &*loc];
@@ -103,7 +103,7 @@ pub(super) fn moment(at: i64, now: i64) -> String {
                 msg_send![class!(NSDateFormatter), localizedStringFromDate: &*date, dateStyle: 0usize, timeStyle: 1usize];
             s.to_string()
         } else {
-            localized_time(&date, lang.text_locale, lang.meridiem_first)
+            localized_time(&date, lang.text_locale, lang.meridiem_first, lang.meridiem_space)
         };
         if at - now < 20 * 3600 {
             return time;

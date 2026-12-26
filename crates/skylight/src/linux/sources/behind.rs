@@ -2,7 +2,7 @@
 //! The desktop leaves the island itself out of it. Where the desktop does not
 //! tell, glass is clear: the window lets through what is below, without blur.
 
-use super::{post, Event};
+use super::{post, Event, Pane};
 use crate::desk;
 use crate::window::RECT;
 use std::sync::{Arc, Condvar, Mutex};
@@ -31,10 +31,10 @@ pub fn hides() -> bool {
 pub struct Behind(Arc<(Mutex<Option<RECT>>, Condvar)>);
 
 impl Behind {
-    pub fn start() -> Self {
+    pub fn start(pane: Pane) -> Self {
         let me = Self(Arc::new((Mutex::new(None), Condvar::new())));
         let mine = me.clone();
-        std::thread::spawn(move || mine.run());
+        std::thread::spawn(move || mine.run(pane));
         me
     }
 
@@ -47,7 +47,7 @@ impl Behind {
         }
     }
 
-    fn run(&self) {
+    fn run(&self, pane: Pane) {
         let (lock, wake) = &*self.0;
         let (mut last, mut changed) = (None, Instant::now());
         let mut area = None;
@@ -64,7 +64,7 @@ impl Behind {
             let shot = grab(&area).unwrap_or_else(|| clear(&area));
             if last.as_ref() != Some(&shot) {
                 changed = Instant::now();
-                post(Event::Behind(Box::new(shot.clone())));
+                post(Event::Behind(pane, Box::new(shot.clone())));
                 last = Some(shot);
             }
         }

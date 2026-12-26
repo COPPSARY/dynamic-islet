@@ -7,6 +7,7 @@ use crate::sources::{apps, post, Event};
 use std::collections::HashSet;
 use std::time::Duration;
 use windows::core::Result;
+use windows::ApplicationModel::AppInfo;
 use windows::Foundation::Size;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::UI::Notifications::Management::UserNotificationListener;
@@ -15,6 +16,9 @@ use windows::UI::Notifications::{KnownNotificationBindings, NotificationKinds, U
 /// The chat app is offered before it ever sent anything, if it is installed.
 /// This is its id and the kind of link it opens.
 const KNOWN: (&str, &str) = ("Telegram.TelegramDesktop", "tg");
+/// The desktop apps of AI tools, by their ids. Offered in the same way, since
+/// their chats tell nobody else when an answer is there.
+const TOOLS: [&str; 2] = ["Claude_pzs8sxrjxfjjc!Claude", "OpenAI.Codex_2p2nqsd0c76g0!App"];
 const LOOK: Duration = Duration::from_secs(2);
 /// With no app picked, only refresh the list offered in the menu.
 const REST: Duration = Duration::from_secs(300);
@@ -38,11 +42,16 @@ fn watch(shared: &Notices, side: u32) -> Result<()> {
     if apps::opener(KNOWN.1).is_some() || apps::packages().iter().any(|p| chat(p)) {
         shared.0 .0.lock().unwrap().apps.push(CHAT.into());
     }
+    shared.0 .0.lock().unwrap().apps.extend(TOOLS.iter().filter_map(|id| installed(id).ok()));
     let mut heard = apps::notified().iter().any(|a| chat(a));
     // Everything already waiting at the start is old news.
     let mut seen: Option<HashSet<u32>> = None;
+    let mut changes = toast::Changes::default();
     loop {
-        if let Ok(all) = listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) {
+        // First, so that it knows this state of the list the next time.
+        if !changes.any() && seen.is_some() {
+            // Nothing new.
+        } else if let Ok(all) = listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) {
             let mut now = HashSet::new();
             for n in &all {
                 let Ok(id) = n.Id() else { continue };
@@ -84,6 +93,12 @@ fn watch(shared: &Notices, side: u32) -> Result<()> {
             seen = None;
         }
     }
+}
+
+/// Name of an app from the store, the same as its notifications carry. Fails if
+/// this user does not have it.
+fn installed(id: &str) -> Result<String> {
+    Ok(AppInfo::GetFromAppUserModelId(&id.into())?.DisplayInfo()?.DisplayName()?.to_string_lossy())
 }
 
 fn name(n: &UserNotification) -> Result<String> {

@@ -1,7 +1,7 @@
 //! Now playing: artwork and waveform when compact, full controls when open.
 
 use super::lyrics::Sheet;
-use super::touch::{pop, slide, Ripple, Skip, Toggle};
+use super::touch::{pop, slide, Bead, Skip, Toggle};
 use super::parts::{icon, tinted, Bars, Cover, Slider, BARS};
 use super::{left, Activity, Column, Form, Pointer, EXPANDED_WIDTH as W, PILL};
 use crate::i18n::tr;
@@ -194,7 +194,7 @@ pub struct Music {
     back: Skip,
     toggle: Toggle,
     next: Skip,
-    ripple: Ripple,
+    bead: Bead,
     /// The button already shows what a press will do; the player answers later.
     guess: Option<Instant>,
     /// Direction of the last skip.
@@ -245,7 +245,7 @@ impl Music {
             back: Skip::new(ui, -1.0)?,
             toggle: Toggle::new(ui, track.playing)?,
             next: Skip::new(ui, 1.0)?,
-            ripple: Ripple::new(ui, &main.content)?,
+            bead: Bead::new(ui, &main.content)?,
             guess: None,
             way: 1.0,
             loud: Slider::new(ui, loud_size(W))?,
@@ -305,7 +305,7 @@ impl Music {
         let open = self.form == Form::Expanded;
         let put = |v: Visual, x: f32, y: f32| {
             let to = ui.v3((x, y));
-            if open { ui.spring_v3(&v, "Offset", to) } else { v.SetOffset(to) }
+            if open { ui.spring_v3(&v, "Offset", to) } else { ui.put(&v, to) }
         };
         let Column { from: x, width: w } = self.col;
         self.header.resize(ui, header_size(w))?;
@@ -352,6 +352,11 @@ impl Music {
             let y = LIST_Y + (i as f32 + 0.5) * SOUND_ROW - level_size(w).1 / 2.0;
             put(level.root.cast()?, x + level_x(w), y)?;
         }
+        self.draw_loud_icons(ui)
+    }
+
+    fn draw_loud_icons(&self, ui: &Ui) -> Result<()> {
+        let w = self.col.width;
         self.loud_icons.redraw(ui, |c| {
             icon(c, &icons::SPEAKER, (PAD + 11.0, 15.0), 22.0, 0.65)?;
             icon(c, &icons::HEADPHONES, (output_x(w), 15.0), 24.0, 0.85)
@@ -686,9 +691,9 @@ impl Music {
         self.toggle.set(ui, self.track.playing)
     }
 
-    /// Answers a press at once with a soft circle.
+    /// Answers a press at once with a bead of glass.
     fn touch(&self, ui: &Ui, x: f32, y: f32, radius: f32) -> Result<()> {
-        self.ripple.press(ui, (self.col.from + x, y + self.low()), radius)
+        self.bead.press(ui, (self.col.from + x, y + self.low()), radius)
     }
 
     fn draw_list(&self, ui: &Ui) -> Result<()> {
@@ -706,11 +711,6 @@ impl Music {
             }
             Ok(())
         })
-    }
-
-    /// Redraws the strip that carries "App volume" after the language changes.
-    pub fn refresh_text(&self, ui: &Ui) -> Result<()> {
-        self.draw_strip(ui)
     }
 
     fn draw_strip(&self, ui: &Ui) -> Result<()> {
@@ -883,6 +883,23 @@ impl Music {
 }
 
 impl Activity for Music {
+    fn repaint(&mut self, ui: &Ui) -> Result<()> {
+        self.draw_song(ui)?;
+        self.draw_quote(ui)?;
+        self.draw_lyrics(ui)?;
+        self.draw_strip(ui)?;
+        self.draw_loud_icons(ui)?;
+        match self.page {
+            Page::Outputs => self.draw_list(ui)?,
+            Page::Sounds => self.draw_sounds(ui)?,
+            Page::Controls | Page::Lyrics => {}
+        }
+        self.sheet.tint(crate::theme::accent(self.track.art.as_ref().map_or((1.0, 1.0, 1.0), |a| a.accent)));
+        self.sheet.repaint(ui)?;
+        // The clock.
+        self.tick(ui)
+    }
+
     fn size(&self, form: Form) -> (f32, f32) {
         let w = self.col.width;
         match form {
@@ -955,6 +972,10 @@ impl Activity for Music {
         self.place_cover(ui)?;
         self.run_seek(ui)?;
         self.tick(ui)
+    }
+
+    fn bead(&self) -> Option<&Bead> {
+        Some(&self.bead)
     }
 
     fn bubble(&self) -> &Layer {
@@ -1110,6 +1131,11 @@ impl Activity for Music {
         Ok(true)
     }
 
+    /// Only the words scroll, so the island can still be closed on the player.
+    fn scrolls_at(&self, x: f32, y: f32) -> bool {
+        on_words((x, y), self.col.width, self.beside.is_some(), self.tall)
+    }
+
     fn scroll(&mut self, ui: &Ui, by: f32) -> Result<bool> {
         if self.page != Page::Lyrics || self.waiting.is_some() || self.sheet.is_empty() {
             return Ok(false);
@@ -1120,6 +1146,12 @@ impl Activity for Music {
     fn open(&self) {
         launch::focus(&self.track.app);
     }
+}
+
+/// Whether a place on the open card is on the full lyrics: right of a player
+/// `w` wide, or between its two parts in a view `tall` high.
+fn on_words((x, y): (f32, f32), w: f32, beside: bool, tall: f32) -> bool {
+    if beside { x >= w } else { (SHEET_Y..tall - FOOT).contains(&y) }
 }
 
 /// App icon with rounded corners, dimmed towards the island's black.
@@ -1155,6 +1187,18 @@ mod tests {
         assert!(faces(&now) != faces(&[player(one.clone(), "Song", false)]));
         assert!(faces(&now) != faces(&[player(icon(), "Song", true)]));
         assert!(faces(&now) != faces(&[]));
+    }
+
+    #[test]
+    fn only_the_words_scroll() {
+        let half = super::super::SONG_WIDTH / 2.0;
+        // Beside the player, at any height.
+        assert!(on_words((half + 40.0, 20.0), half, true, 0.0));
+        assert!(!on_words((half - 40.0, 200.0), half, true, 0.0));
+        // Over it, neither the song above nor the buttons below them.
+        assert!(on_words((200.0, TOWER / 2.0), W, false, TOWER));
+        assert!(!on_words((200.0, HEADER_Y), W, false, TOWER));
+        assert!(!on_words((200.0, TOWER - 40.0), W, false, TOWER));
     }
 
     #[test]
