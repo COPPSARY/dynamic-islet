@@ -30,7 +30,9 @@ when you point at it, and gets out of the way of your windows.
 - **Calls:** time, volume and mute while your microphone is in use, and who is talking.
 - **Alerts:** battery, low memory, Bluetooth devices that move as they connect, with the battery of each earbud and the case, and notifications from the apps you pick.
 - **Focus timer:** work and break rounds, which can pause your music.
-- **To-do:** a short list for today, with tasks that come back every day.
+- **To-do:** a short list for today, with tasks that come back every day, and reminders at a time you choose.
+- **Calendar:** the month at a glance, one click from the date on the bar.
+- **Clipboard:** the last texts, links and pictures you copied, to copy again, pin, search or drag into another app.
 - **Plugins:** browse cards that others made, or [make your own](docs/plugins.md) in any language.
 - **Your bar:** add the time, date, battery, tasks left and your own emoji or picture.
 - **Your look:** sixteen themes, among them Ribbon, Angel, Christmas, a snow globe with a tree and lights, and Edgerunners, Spider-Man and
@@ -157,6 +159,12 @@ encrypted.
 
 While the second step of its setup guide is open, coming back to the settings window looks at the
 clipboard once for an app ID, which is a long number. Anything else is ignored and never kept.
+
+**Clipboard.** Off by default. While its card is on, Skylight keeps the last 50 texts, links and pictures you copied, up to
+32 MB, in memory only. They are gone when it closes or you turn the card off. What a password manager marks as
+secret is not read, but not every app marks its secrets. Files are left out. Only if you turn on **Save pinned ones** are
+those you pinned saved, unencrypted, in the folder `clipboard` beside the settings. Turning that off deletes them, and **Clear
+everything** deletes all there is. Nothing is sent anywhere.
 
 **Glass.** The island looks at the part of the screen behind it. That picture is blurred, kept
 in memory only, and replaced many times a second. On Linux its GNOME extension hands it that

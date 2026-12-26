@@ -41,7 +41,9 @@ needs no entry, but its log is only looked at every few seconds, so there the li
 - **Questions:** when a tool gives you choices, they appear as buttons. Click one, tick several
   where that is allowed, or write something else.
 - **Permission:** allow or deny a command, or approve a plan. The whole text is shown, and the
-  island never allows anything without your click.
+  island never allows anything without your click. Each command begins at the left edge. An arrow in
+  front of a line means that it goes on with the one above, and one behind it that a word was too long
+  for the line. The arrows are not part of the command.
 - **Replies:** open a finished session, click "Reply", write, and press Enter. Esc stops writing.
   The island then shows what you wrote, with "You:" in front, while the tool works and above its answer.
 

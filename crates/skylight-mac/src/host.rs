@@ -44,7 +44,7 @@ pub enum Role {
     Titled(&'static str, f64, f64),
 }
 
-type Object = Retained<AnyObject>;
+pub(crate) type Object = Retained<AnyObject>;
 
 struct Window {
     id: usize,
@@ -128,7 +128,7 @@ fn send_to_input(m: u32, w: WPARAM, l: LPARAM) {
     }
 }
 
-fn class_of(cell: &OnceLock<&'static AnyClass>, name: &std::ffi::CStr, parent: &AnyClass, add: impl FnOnce(&mut ClassBuilder)) -> &'static AnyClass {
+pub(crate) fn class_of(cell: &OnceLock<&'static AnyClass>, name: &std::ffi::CStr, parent: &AnyClass, add: impl FnOnce(&mut ClassBuilder)) -> &'static AnyClass {
     cell.get_or_init(|| {
         let mut builder = ClassBuilder::new(name, parent).expect("class name is free");
         add(&mut builder);
@@ -174,11 +174,22 @@ fn owner(view: &AnyObject) -> Option<(usize, bool)> {
 }
 
 /// Where in the view an event happened.
-fn within(view: &AnyObject, event: &AnyObject) -> CGPoint {
+pub(crate) fn within(view: &AnyObject, event: &AnyObject) -> CGPoint {
     unsafe {
         let in_window: CGPoint = msg_send![event, locationInWindow];
         msg_send![view, convertPoint: in_window, fromView: std::ptr::null::<AnyObject>()]
     }
+}
+
+/// The view of a window with the event that is being handled, if that is of a
+/// button held down.
+pub(crate) fn pressed_view(window: HWND) -> Option<(Object, Object)> {
+    let view = find(|w| w.id == id_of(window), |w| w.view.clone())?;
+    let event: Option<Object> = unsafe { msg_send![&*app(), currentEvent] };
+    let event = event?;
+    let kind: usize = unsafe { msg_send![&*event, type] };
+    // Pressed, and moved while pressed.
+    matches!(kind, 1 | 6).then_some((view, event))
 }
 
 /// The pointer in the view, packed as a message carries it.
@@ -396,6 +407,7 @@ fn view_class() -> &'static AnyClass {
         b.add_method(sel!(mouseEntered:), mouse_moved as extern "C-unwind" fn(_, _, _));
         b.add_method(sel!(mouseDragged:), mouse_dragged as extern "C-unwind" fn(_, _, _));
         b.add_method(sel!(mouseExited:), ignore as extern "C-unwind" fn(_, _, _));
+        crate::dragging::teach(b);
         b.add_method(sel!(scrollWheel:), scroll as extern "C-unwind" fn(_, _, _));
         b.add_method(sel!(keyDown:), key_down as extern "C-unwind" fn(_, _, _));
         b.add_method(sel!(performKeyEquivalent:), key_equivalent as extern "C-unwind" fn(_, _, _) -> _);

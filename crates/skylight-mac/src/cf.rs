@@ -109,6 +109,7 @@ unsafe extern "C" {
     pub fn CFStringGetCString(s: CFStringRef, buffer: *mut u8, size: isize, encoding: u32) -> u8;
     pub fn CFStringGetLength(s: CFStringRef) -> isize;
     pub fn CFDataCreate(alloc: CFTypeRef, bytes: *const u8, len: isize) -> CFDataRef;
+    pub fn CFDataCreateMutable(alloc: CFTypeRef, most: isize) -> CFTypeRef;
     pub fn CFDataGetBytePtr(d: CFDataRef) -> *const u8;
     pub fn CFDataGetLength(d: CFDataRef) -> isize;
     pub fn CFArrayGetCount(a: CFArrayRef) -> isize;
@@ -260,6 +261,10 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub fn CGImageSourceCreateWithData(data: CFDataRef, options: CFDictionaryRef) -> CGImageSourceRef;
     pub fn CGImageSourceCreateThumbnailAtIndex(s: CGImageSourceRef, i: usize, options: CFDictionaryRef) -> CGImageRef;
+    pub fn CGImageSourceGetCount(s: CGImageSourceRef) -> usize;
+    pub fn CGImageDestinationCreateWithData(data: CFTypeRef, kind: CFStringRef, count: usize, options: CFDictionaryRef) -> CFTypeRef;
+    pub fn CGImageDestinationAddImageFromSource(d: CFTypeRef, s: CGImageSourceRef, i: usize, options: CFDictionaryRef);
+    pub fn CGImageDestinationFinalize(d: CFTypeRef) -> bool;
     pub static kCGImageSourceCreateThumbnailFromImageAlways: CFStringRef;
     pub static kCGImageSourceCreateThumbnailWithTransform: CFStringRef;
     pub static kCGImageSourceThumbnailMaxPixelSize: CFStringRef;
@@ -448,6 +453,25 @@ pub fn load_image(bytes: &[u8], longest: u32) -> CGImageRef {
             (kCGImageSourceThumbnailMaxPixelSize, longest.0),
         ]);
         CGImageSourceCreateThumbnailAtIndex(source.0, 0, options.0)
+    }
+}
+
+/// A picture file as a PNG.
+pub fn png(bytes: &[u8]) -> Option<Vec<u8>> {
+    unsafe {
+        let data = Owned::new(CFDataCreate(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize))?;
+        let source = Owned::new(CGImageSourceCreateWithData(data.0, std::ptr::null()))?;
+        if CGImageSourceGetCount(source.0) == 0 {
+            return None;
+        }
+        let to = Owned::new(CFDataCreateMutable(std::ptr::null(), 0))?;
+        let made = Owned::new(CGImageDestinationCreateWithData(to.0, string("public.png").0, 1, std::ptr::null()))?;
+        CGImageDestinationAddImageFromSource(made.0, source.0, 0, std::ptr::null());
+        if !CGImageDestinationFinalize(made.0) {
+            return None;
+        }
+        let (from, long) = (CFDataGetBytePtr(to.0), CFDataGetLength(to.0));
+        (!from.is_null() && long > 0).then(|| std::slice::from_raw_parts(from, long as usize).to_vec())
     }
 }
 

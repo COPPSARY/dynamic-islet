@@ -21,6 +21,10 @@ mod angel_word;
 mod config;
 mod connect;
 mod custom;
+#[cfg_attr(windows, path = "windows/drag.rs")]
+#[cfg_attr(target_os = "macos", path = "mac/drag.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/drag.rs")]
+mod drag;
 mod guide;
 mod i18n;
 mod island;

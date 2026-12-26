@@ -13,6 +13,7 @@
 - [Memory](#memory)
 - [Focus timer](#focus-timer)
 - [To-do](#to-do)
+- [Clipboard](#clipboard)
 - [Your own things on the bar](#your-own-things-on-the-bar)
 - [Builds and tests](#builds-and-tests)
 - [Shortcuts](#shortcuts)
@@ -238,10 +239,54 @@ that went, either way. Five tasks show at once, and the rest scroll.
 The two arrows make a task daily. A daily task stays when ticked, and is unticked again the next day.
 Tasks you have not ticked stay until you do. Turning the list off keeps the tasks. They are in `todo.txt`, beside the settings.
 
+### Reminders
+
+Click the bell of a task to give it a time: a day, an hour, a minute, and whether it comes back every day, on
+weekdays or every week. The arrows move the minutes by five, and scrolling over a line by one. **Save** keeps it, and
+**Remove time** takes it away again.
+
+When the task is due the island opens with **Done** and **Later**, which says it again after 10 minutes. Without an
+answer it closes after a while, and the time of the task turns red in the list. What was due while the computer slept or was off is told
+once when you are back, and what was due under a fullscreen app when you leave it, unless the island shows there too.
+There are no reminders while the to-do list or Skylight is off.
+
+## Calendar
+
+The month, to see which day a date is. Open the island and swipe to it, or click the date on the bar, which
+is under **Bar** in settings. The arrows, or scrolling over the days, go to other months, and **Today** goes back. Days with a reminder have a dot.
+Scrolling over the title closes the island as usual.
+
+The week begins on the day your system is set to. On Linux that is the one of your locale (`LC_TIME`). The names are in
+the language of Skylight. It needs no account and no internet.
+
+**Add to island** (or **Add to notch**) under Calendar in settings takes the card off or puts it back.
+
+## Clipboard
+
+The last texts, links and pictures you copied. It is off at first: turn on **Add to island** (or **Add to notch**) under
+**Cards**, **Clipboard** in settings. From then on, what you copy is on the list. Press Ctrl+Alt+H, or open
+the island and swipe to it.
+
+| Do this | To |
+|---|---|
+| Click one | Copy it again, ready to paste |
+| Drag one out | Put it in another app. A picture dropped on a folder becomes a file |
+| Click its pin | Keep it at the top. Click again to let it go |
+| Click its cross | Remove it |
+| Type in the field | Search. Enter copies the first one found, Esc leaves the field |
+| Click **Clear all**, twice | Remove everything, also what is pinned |
+
+After Ctrl+Alt+H you can type at once. The list holds 50, up to 32 MB, and older ones make room for new ones. Up to 20 can be
+pinned. A text above 1 MB or a picture above 12 MB is left out, and so are files, and what a password manager marks as secret.
+
+The list is in memory only and gone when Skylight closes. To keep what is pinned, turn on **Save pinned ones**. They are
+then in the folder `clipboard`, beside the settings, and not encrypted, so do not pin a password. Turning it off deletes
+them. Turning only the card off, or removing Skylight without its settings, does not.
+
 ## Your own things on the bar
 
 Under **Bar** in settings you can put the time, the date, the battery, the number of tasks left and an
-icon of your own left of the music. Click the number of tasks to open the list.
+icon of your own left of the music. Click the number of tasks to open the list, and the date to open the calendar.
 Switch off **AI tools** there to keep usage off the bar. You can still open the island and swipe to it. For the icon, pick an emoji, or copy your own emoji or emoticon and click
 **Paste emoji or emoticon**, or choose a picture such as a PNG, which is cut to a square. Your own things are all off at first and need the wide bar.
 If the bar gets too long, as can happen with music and several AI tools on it, the last of them are left out until there is room.
@@ -266,6 +311,7 @@ arguments can hold secrets.
 | Ctrl+Alt+I | Open or close |
 | Ctrl+Alt+M | Show the next player |
 | Ctrl+Alt+P | Play or pause |
+| Ctrl+Alt+H | Open the [clipboard](#clipboard), once its card is on |
 
 On a Mac it is Control+Option with the same letters. Change them under "Shortcuts" in settings, which also says when another app already
 uses one.
@@ -284,6 +330,7 @@ Click the gear beside the open island, or open Skylight again from your apps.
 | **Calls** | The microphone, and who is talking |
 | **Focus timer** | Its card, and the length of work and breaks |
 | **To-do** | Its card |
+| **Clipboard** | Its card, saving what is pinned, and clearing everything |
 | **Plugins** | Cards made by others. [More about them](plugins.md) |
 | **Bar** | Time, date, battery, tasks left and your own icon |
 | **Pet** | Which [pet](#pet) lives on the bar, if any |

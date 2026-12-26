@@ -8,7 +8,7 @@ use crate::i18n::{Lang, fill, tr, tr_ctx};
 #[cfg(windows)]
 use crate::lens;
 use crate::settings::Item;
-use crate::sources::{bluetooth, github};
+use crate::sources::{bluetooth, github, pins};
 use crate::sources::plugins::knobs::{Field, Kind as Knob};
 use crate::sources::voice::BACK;
 use crate::sources::picture::{self, Picture};
@@ -642,6 +642,22 @@ impl App {
                 let card = switch(add, c.todo_card, Pick::Todo);
                 items.push(Item::Row(card.note(tr("Swipe sideways on the open card to find it, then type a task").into())));
             }
+            Page::Calendar => {
+                let add = if c.notch { tr("Add to notch") } else { tr("Add to island") };
+                let card = switch(add, c.calendar_card, Pick::Calendar);
+                items.push(Item::Row(card.note(tr("Swipe sideways on the open card to find it, or click the date on the bar").into())));
+            }
+            Page::Clips => {
+                let add = if c.notch { tr("Add to notch") } else { tr("Add to island") };
+                let card = switch(add, c.clip_card, Pick::Clips);
+                items.push(Item::Row(card.note(tr("The last texts, links and pictures you copied, to copy again or drag out").into())));
+                let broken = self.views.clips.as_ref().is_some_and(Clips::broken);
+                let folder = pins::folder();
+                let note = if broken { tr("Cannot read or write {path}") } else { tr("In {path}") };
+                items.push(on(tr("Save pinned ones"), c.clip_save, Pick::ClipSave, &fill(note, &[("path", &folder.display())])));
+                items.push(Item::Row(Row::new(tr("Clear everything"), End::Nothing, Pick::ClipClear).note(tr("Also pinned and saved ones").into())));
+                items.push(Item::Hint(tr("The rest is only in memory, and gone when Skylight closes. What a password manager marks as secret is left out. Nothing is sent anywhere").into()));
+            }
             Page::Plugins => {
                 let plain = |label: &str, note: &str| Item::Row(Row { label: label.into(), note: note.into(), end: End::Nothing, pick: None });
                 if let Some(trouble) = &trouble {
@@ -731,7 +747,10 @@ impl App {
                 let note = if self.taken.is_empty() { String::new() } else { fill(tr("{} in use elsewhere"), &[("", &self.taken.join(", "))]) };
                 items.push(on(tr("Keyboard shortcuts"), c.shortcuts, Pick::Keys, &note));
                 items.push(Item::Head(tr("Click one, then press the keys. Backspace removes it")));
-                for (which, label) in [tr("Open or close"), tr("Next player"), tr("Play or pause")].into_iter().enumerate() {
+                let labels = [tr("Open or close"), tr("Next player"), tr("Play or pause"), tr("Open the clipboard")];
+                // The last one does nothing without its card.
+                let count = labels.len() - usize::from(!c.clip_card);
+                for (which, label) in labels.into_iter().take(count).enumerate() {
                     items.push(Item::Key { label, value: c.keys[which].clone(), which });
                 }
             }
@@ -1385,6 +1404,10 @@ impl App {
             }
             Pick::Focus => c.focus_card ^= true,
             Pick::Todo => c.todo_card ^= true,
+            Pick::Calendar => c.calendar_card ^= true,
+            Pick::Clips => c.clip_card ^= true,
+            Pick::ClipSave => c.clip_save ^= true,
+            Pick::ClipClear => self.clear_clips()?,
             Pick::BarClock => c.bar_clock ^= true,
             Pick::BarDate => c.bar_date ^= true,
             Pick::BarAi => {
@@ -1688,6 +1711,23 @@ impl App {
             self.state.set_ready(Kind::Todo, now.todo_card);
             // Closes it, should it be open.
             self.state.set_live(Kind::Todo, false);
+            if let Some(view) = self.views.reminder.as_mut().filter(|_| !now.todo_card) {
+                view.clear();
+                self.state.set_live(Kind::Reminder, false);
+            }
+            self.plan()?;
+        }
+        if now.calendar_card != before.calendar_card {
+            self.state.set_ready(Kind::Calendar, now.calendar_card);
+            self.state.set_live(Kind::Calendar, false);
+        }
+        if !now.clip_save && before.clip_save {
+            self.save_clips(false);
+        }
+        if now.clip_card != before.clip_card {
+            if now.clip_card { self.watch_clips()? } else { self.unwatch_clips()? }
+        } else if now.clip_card && now.clip_save && !before.clip_save {
+            self.save_clips(true);
         }
         if now.bar_icon != before.bar_icon {
             picture::forget_icon(&before.bar_icon);
@@ -1800,7 +1840,7 @@ impl App {
         if self.config.notify != before.notify {
             self.notices.allow(self.config.notify.clone());
         }
-        if self.config.shortcuts != before.shortcuts || self.config.keys != before.keys {
+        if self.config.shortcuts != before.shortcuts || self.config.keys != before.keys || self.config.clip_card != before.clip_card {
             self.set_keys();
         }
         if self.config.logged != before.logged {
@@ -2104,7 +2144,33 @@ impl App {
 
     pub(super) fn set_keys(&mut self) {
         keys::clear(self.windows.input, self.config.keys.len());
-        self.taken = if self.config.shortcuts { keys::set(self.windows.input, &self.config.keys) } else { vec![] };
+        let mut wanted = self.config.keys.clone();
+        // Not kept from other apps when it would do nothing.
+        if !self.config.clip_card {
+            wanted[3].clear();
+        }
+        self.taken = if self.config.shortcuts { keys::set(self.windows.input, &wanted) } else { vec![] };
+    }
+
+    /// Saves what is pinned from now on, or deletes what was saved.
+    fn save_clips(&mut self, on: bool) {
+        match &mut self.views.clips {
+            Some(view) => view.save_pins(on),
+            // The card is off, so nothing else knows of them.
+            None if !on => drop(pins::forget(&pins::folder())),
+            None => {}
+        }
+    }
+
+    fn clear_clips(&mut self) -> Result<()> {
+        match &mut self.views.clips {
+            Some(view) => view.clear_all(&self.ui)?,
+            None => drop(pins::forget(&pins::folder())),
+        }
+        // Pictures that became files as they were dragged out.
+        #[cfg(target_os = "linux")]
+        crate::drag::tidy();
+        self.clips_changed()
     }
 
     /// Passes something on to the window, and does what it asks for.

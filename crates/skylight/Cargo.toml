@@ -11,6 +11,7 @@ description = "A lightweight, native island for the top of the desktop."
 serde_json = { version = "1", features = ["preserve_order"] }
 notify = "8"
 skylight-model = { path = "../skylight-model" }
+unicode-segmentation = "1"
 # Both read what a tool is doing, and have to call it the same.
 skylight-hook = { path = "../skylight-hook" }
 # Plays an animated background.
@@ -110,8 +111,7 @@ ttf-parser = "0.25"
 fontdb = "0.23"
 unicode-bidi = "0.3"
 unicode-linebreak = "0.1"
-unicode-segmentation = "1"
-x11rb = { version = "0.13", features = ["xinput", "shape", "randr"] }
+x11rb = { version = "0.13", features = ["xinput", "shape", "randr", "xfixes"] }
 zbus = "5"
 libc = "0.2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "ico"] }
@@ -119,6 +119,10 @@ resvg = { version = "0.45", default-features = false }
 ureq = "3"
 sha2 = "0.10"
 xkeysym = "0.2"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Moves the pointer on a screen that nobody sees.
+x11rb = { version = "0.13", features = ["xtest"] }
 
 [build-dependencies]
 embed-resource = "3"

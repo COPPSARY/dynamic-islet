@@ -1,15 +1,19 @@
 //! To-do: what needs doing today. A task done once goes as soon as it is
-//! ticked, a daily one stays ticked until the next day.
+//! ticked, a daily one stays ticked until the next day. A task can have a time,
+//! when the island says that it is due.
 
-use super::clock::day;
+use super::calendar::turn;
+use super::clock::{self, day};
 use super::draft::{self, Draft, Key, FIELD};
-use super::parts::{icon, tinted};
+use super::due::{Due, Repeat, Stamp};
+use super::edit::{self, Edit, Press};
+use super::parts::{icon, tinted, title};
 use super::touch::Bead;
 use super::{left, Activity, Column, Form, Pointer, EXPANDED_WIDTH as W, PILL};
 use crate::config::Config;
 use crate::i18n::{fill, tr};
 use crate::render::icons;
-use crate::render::text::{style, Align};
+use crate::render::text::{style, Align, Style, Text};
 use crate::shape::Shape;
 use crate::sources::ai::now;
 use crate::ui::{Canvas, Layer, Ui};
@@ -38,14 +42,32 @@ const STRIKE: f32 = 1.8;
 const STRUCK: u64 = 260;
 const GREEN: (f32, f32, f32) = (0.19, 0.82, 0.35);
 const BLUE: (f32, f32, f32) = (0.39, 0.7, 1.0);
+const RED: (f32, f32, f32) = (1.0, 0.35, 0.3);
+const ORANGE: (f32, f32, f32) = (1.0, 0.62, 0.04);
+/// The time beside a task.
+const WHEN: Style = style(11.5, 560.0, Align::Right);
+/// "Later" says it again after this many minutes.
+const LATER: i64 = 10;
 /// Longest task, in characters.
 const MOST: usize = 200;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Task {
+    /// Tells it from the others while the app runs.
+    id: u32,
     text: String,
     done: bool,
-    daily: bool,
+    /// Without a time, once or every day.
+    repeat: Repeat,
+    due: Option<Due>,
+}
+
+/// A task that is due now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Told {
+    pub id: u32,
+    pub text: String,
+    pub at: Stamp,
 }
 
 /// The tasks without any drawing.
@@ -54,6 +76,8 @@ struct List {
     /// The day the ticks belong to.
     day: String,
     tasks: Vec<Task>,
+    /// The next task gets this.
+    id: u32,
 }
 
 impl List {
@@ -64,12 +88,27 @@ impl List {
                 list.day = day.trim().into();
                 continue;
             }
+            // The time of the task above. On lines of their own, so that a
+            // version without them still finds its tasks.
+            if let Some(due) = line.strip_prefix("due = ") {
+                if let Some(task) = list.tasks.last_mut() {
+                    read_due(task, due);
+                }
+                continue;
+            }
+            if let Some(again) = line.strip_prefix("later = ") {
+                if let Some(due) = list.tasks.last_mut().and_then(|t| t.due.as_mut()) {
+                    due.again = Stamp::read(again);
+                }
+                continue;
+            }
             let done = line.starts_with("[x] ");
             let Some(rest) = line.strip_prefix("[ ] ").or(line.strip_prefix("[x] ")) else { continue };
             let Some((kind @ ("once" | "daily"), text)) = rest.split_once(' ') else { continue };
             let text = text.trim();
             if !text.is_empty() {
-                list.tasks.push(Task { text: text.into(), done, daily: kind == "daily" });
+                let repeat = if kind == "daily" { Repeat::Daily } else { Repeat::Once };
+                list.push(text.into(), done, repeat);
             }
         }
         list
@@ -79,10 +118,26 @@ impl List {
         let mut out = format!("day = {}\n", self.day);
         for t in &self.tasks {
             let mark = if t.done { 'x' } else { ' ' };
-            let kind = if t.daily { "daily" } else { "once " };
+            let kind = if t.repeat == Repeat::Once { "once " } else { "daily" };
             out += &format!("[{mark}] {kind} {}\n", t.text);
+            if let Some(due) = &t.due {
+                let told = if due.told { " told" } else { "" };
+                out += &format!("due = {} {}{told}\n", due.at.text(), t.repeat.word());
+                if let Some(again) = due.again {
+                    out += &format!("later = {}\n", again.text());
+                }
+            }
         }
         out
+    }
+
+    fn push(&mut self, text: String, done: bool, repeat: Repeat) {
+        self.tasks.push(Task { id: self.id, text, done, repeat, due: None });
+        self.id += 1;
+    }
+
+    fn find(&self, id: u32) -> Option<usize> {
+        self.tasks.iter().position(|t| t.id == id)
     }
 
     /// Takes a new task, on one line. False when there is nothing in it.
@@ -91,23 +146,62 @@ impl List {
         if text.is_empty() {
             return false;
         }
-        self.tasks.push(Task { text, done: false, daily: false });
+        self.push(text, false, Repeat::Once);
         true
     }
 
     /// A daily task is ticked or unticked. Any other is finished with, and goes.
     fn tick(&mut self, at: usize) {
         match self.tasks.get_mut(at) {
-            Some(t) if t.daily => t.done ^= true,
+            Some(t) if t.repeat != Repeat::Once => t.done ^= true,
             Some(_) => self.remove(at),
             None => {}
         }
     }
 
-    fn repeat(&mut self, at: usize) {
-        if let Some(t) = self.tasks.get_mut(at) {
-            t.daily ^= true;
+    fn repeat(&mut self, at: usize, now: Stamp) {
+        let Some(t) = self.tasks.get_mut(at) else { return };
+        t.repeat = if t.repeat == Repeat::Once { Repeat::Daily } else { Repeat::Once };
+        // One that is over begins with its next time.
+        if let Some(due) = t.due.as_mut().filter(|d| t.repeat != Repeat::Once && d.at <= now) {
+            *due = Due::new(t.repeat.settle(due.at, now));
         }
+    }
+
+    /// Gives a task a time, or takes it away.
+    fn set(&mut self, id: u32, time: Option<(Stamp, Repeat)>) {
+        let Some(t) = self.find(id).map(|at| &mut self.tasks[at]) else { return };
+        t.due = time.map(|(at, _)| Due::new(at));
+        t.repeat = match time {
+            Some((_, repeat)) => repeat,
+            // Without a time there is only every day.
+            None if t.repeat != Repeat::Once => Repeat::Daily,
+            None => Repeat::Once,
+        };
+        // One that was ticked is to be done again at its new time.
+        if time.is_some() || t.repeat == Repeat::Once {
+            t.done = false;
+        }
+    }
+
+    /// When the first of them is due.
+    fn next(&self) -> Option<Stamp> {
+        self.tasks.iter().filter(|t| !t.done).filter_map(|t| t.due.as_ref()?.next()).min()
+    }
+
+    /// Those that are due now, each told once.
+    fn ring(&mut self, now: Stamp) -> Vec<Told> {
+        let mut all = vec![];
+        for t in self.tasks.iter_mut().filter(|t| !t.done) {
+            let Some(due) = &mut t.due else { continue };
+            // It moves on when its day is over.
+            let first = due.at;
+            if due.ring(t.repeat, now) {
+                let at = if due.told { due.at } else { first };
+                all.push(Told { id: t.id, text: t.text.clone(), at });
+            }
+        }
+        all
     }
 
     fn remove(&mut self, at: usize) {
@@ -128,15 +222,59 @@ impl List {
         }
         // Without a day there is no telling when the ticks were made.
         if !self.day.is_empty() {
-            self.tasks.retain(|t| t.daily || !t.done);
-            self.tasks.iter_mut().for_each(|t| t.done = false);
+            self.tasks.retain(|t| t.repeat != Repeat::Once || !t.done);
+            let day = first_minute(today);
+            for t in &mut self.tasks {
+                if let (Some(due), Some(day)) = (&mut t.due, day) {
+                    due.roll(t.repeat, t.done, day.day());
+                }
+                t.done = false;
+            }
         }
         self.day = today.into();
         true
     }
 
+    /// Whether a task is for another day than the one of the list.
+    fn waits(&self, t: &Task) -> bool {
+        let today = first_minute(&self.day).map(Stamp::day);
+        t.due.as_ref().zip(today).is_some_and(|(due, today)| due.at.day() > today && due.again.is_none())
+    }
+
     fn left(&self) -> usize {
-        self.tasks.iter().filter(|t| !t.done).count()
+        self.tasks.iter().filter(|t| !t.done && !self.waits(t)).count()
+    }
+}
+
+/// The midnight a day such as 2026-12-31 begins with.
+fn first_minute(day: &str) -> Option<Stamp> {
+    Stamp::read(&format!("{day} 00:00"))
+}
+
+/// Reads such as `2026-12-31 09:05 weekly told`. Anything odd leaves the task
+/// without a time.
+fn read_due(task: &mut Task, line: &str) {
+    let mut words = line.split_whitespace();
+    let (Some(date), Some(time)) = (words.next(), words.next()) else { return };
+    let Some(at) = Stamp::read(&format!("{date} {time}")) else { return };
+    let mut due = Due::new(at);
+    for word in words {
+        due.told |= word == "told";
+        task.repeat = Repeat::read(word).unwrap_or(task.repeat);
+    }
+    task.due = Some(due);
+}
+
+/// What the island writes beside a task: the time, and the day if it is another.
+pub fn label(at: Stamp, now: Stamp) -> String {
+    let unix = at.unix();
+    let time = clock::moment(unix, unix);
+    match at.day() - now.day() {
+        0 => time,
+        1 => format!("{} {time}", tr("Tomorrow")),
+        // As if it was long until then, which adds the weekday.
+        2..=6 => clock::moment(unix, 0),
+        _ => edit::month_day(at),
     }
 }
 
@@ -197,6 +335,18 @@ fn repeat_x(width: f32) -> f32 {
     cross_x(width) - 34.0
 }
 
+/// And the one for the time, left of that.
+fn bell_x(width: f32) -> f32 {
+    repeat_x(width) - 34.0
+}
+
+/// Room for the text of a task, and for the time after it.
+fn rooms(text: &Text, when: &str, width: f32) -> Result<(f32, f32)> {
+    let all = bell_x(width) - NEAR - TEXT_X;
+    let time = if when.is_empty() { 0.0 } else { text.width(when, WHEN)?.ceil() + 4.0 };
+    Ok((if time > 0.0 { all - time - 8.0 } else { all }, time))
+}
+
 pub struct Todo {
     /// Width of the open card.
     wide_card: f32,
@@ -216,6 +366,12 @@ pub struct Todo {
     going: Option<usize>,
     /// The last task to go, and where it was.
     gone: Option<(usize, Task)>,
+    /// The page for the time of a task, while it is open.
+    edit: Option<Edit>,
+    /// Scrolled on that page, but short of a step.
+    rest: f32,
+    /// The Unix second when the next task is due.
+    next: Option<i64>,
     /// Grows from nothing to the width of the task, with the line in it.
     strike: ContainerVisual,
     line: Layer,
@@ -239,6 +395,9 @@ impl Todo {
             bead: Bead::new(ui, &main.content)?,
             going: None,
             gone: None,
+            edit: None,
+            rest: 0.0,
+            next: None,
             strike: ui.c.CreateContainerVisual()?,
             line: ui.layer((1.0, STRIKE), |_| Ok(()))?,
         };
@@ -249,10 +408,66 @@ impl Todo {
         main.content.Children()?.InsertAtTop(&me.strike.cast::<Visual>()?)?;
         bubble.pinned.Children()?.InsertAtTop(&me.bubble.visual)?;
         me.roll(ui)?;
+        me.renew();
         Ok(me)
     }
 
-    fn save(&self) {
+    /// Looks again when the next task is due, as the clock or its zone may have
+    /// been changed.
+    pub fn renew(&mut self) {
+        self.next = self.list.next().map(Stamp::unix);
+    }
+
+    /// The Unix second when the next task is due.
+    pub fn next(&self) -> Option<i64> {
+        self.next
+    }
+
+    /// The days that have a reminder, and how each comes back.
+    pub fn marks(&self) -> Vec<(i64, Repeat)> {
+        self.list.tasks.iter().filter_map(|t| Some((t.due.as_ref()?.at.day(), t.repeat))).collect()
+    }
+
+    /// The tasks that are due now. Each is given out once.
+    pub fn ring(&mut self, ui: &Ui) -> Result<Vec<Told>> {
+        let told = self.list.ring(Stamp::at(now()));
+        if !told.is_empty() {
+            self.save();
+            self.draw(ui)?;
+        }
+        Ok(told)
+    }
+
+    /// "Done" or "Later" on a task that was due.
+    pub fn answer(&mut self, ui: &Ui, id: u32, done: bool) -> Result<()> {
+        // One being crossed out would leave the places wrong.
+        self.finish(ui)?;
+        let Some(at) = self.list.find(id) else { return Ok(()) };
+        // Its page would show the time from before.
+        self.edit = self.edit.take().filter(|e| e.id != id);
+        let task = &mut self.list.tasks[at];
+        if !done {
+            if let Some(due) = &mut task.due {
+                due.again = Some(Stamp(Stamp::at(now()).0 + LATER));
+            }
+        } else if task.repeat != Repeat::Once {
+            task.done = true;
+        } else {
+            self.gone = Some((at, task.clone()));
+            self.list.remove(at);
+        }
+        self.from = self.from.min(end(self.list.tasks.len()));
+        self.save();
+        self.draw(ui)
+    }
+
+    /// How high the open card is.
+    fn tall(&self) -> f32 {
+        if self.edit.is_some() { edit::TALL } else { tall(self.list.tasks.len()) }
+    }
+
+    fn save(&mut self) {
+        self.renew();
         if let Some(path) = &self.path {
             // It is still on the island, and the next change tries again.
             let _ = save(path, &self.list);
@@ -265,7 +480,7 @@ impl Todo {
             return Ok(false);
         }
         // Yesterday's task is not brought back.
-        (self.going, self.gone) = (None, None);
+        (self.going, self.gone, self.edit) = (None, None, None);
         self.strike.SetOpacity(0.0)?;
         // Nothing to keep for someone who never added a task.
         if !self.list.tasks.is_empty() {
@@ -342,7 +557,9 @@ impl Todo {
     fn cross_out(&mut self, ui: &Ui, at: usize) -> Result<()> {
         self.going = Some(at);
         let Some(task) = self.list.tasks.get(at) else { return Ok(()) };
-        let wide = ui.text.width(&task.text, style(13.5, 520.0, Align::Left))?.min(repeat_x(self.wide_card) - NEAR - TEXT_X);
+        let when = task.due.as_ref().map_or(String::new(), |d| label(d.again.unwrap_or(d.at), Stamp::at(now())));
+        let room = rooms(&ui.text, &when, self.wide_card)?.0;
+        let wide = ui.text.width(&task.text, style(13.5, 520.0, Align::Left))?.min(room);
         self.line.resize(ui, (wide, STRIKE))?;
         self.line.redraw(ui, |c| {
             c.pill((0.0, 0.0, wide, STRIKE), &c.white(0.85)?);
@@ -361,7 +578,7 @@ impl Todo {
             let y = HEAD + (row as f32 + 0.5) * ROW - STRIKE / 2.0;
             self.strike.SetOffset(ui.v3((left(self.wide_card) + TEXT_X, y)))?;
         }
-        self.strike.SetOpacity(if row.is_some() && self.form == Form::Expanded { 1.0 } else { 0.0 })
+        self.strike.SetOpacity(if row.is_some() && self.form == Form::Expanded && self.edit.is_none() { 1.0 } else { 0.0 })
     }
 
     fn draw(&mut self, ui: &Ui) -> Result<()> {
@@ -371,10 +588,16 @@ impl Todo {
         }
         let count = self.list.tasks.len();
         let width = self.wide_card;
-        self.card.resize(ui, (width, tall(count)))?;
+        self.card.resize(ui, (width, self.tall()))?;
+        if let Some(edit) = &self.edit {
+            self.undo.hide()?;
+            return self.card.redraw(ui, |c| edit.draw(c, width, Stamp::at(now())));
+        }
         let (list, draft, typing) = (&self.list, &self.draft, self.typing);
         let first = (self.from / ROW).round() as usize;
         let going = self.going;
+        // Asked for only when there is a time to compare it with.
+        let clock = list.tasks.iter().any(|t| t.due.is_some()).then(|| Stamp::at(now()));
         if self.gone.is_some() {
             self.undo.write(ui, left(width), UNDO, |c| {
                 icon(c, &icons::UNDO, (16.0, UNDO.3 / 2.0), 14.0, 0.85)?;
@@ -384,17 +607,7 @@ impl Todo {
             self.undo.hide()?;
         }
         self.card.redraw(ui, |c| {
-            // A theme with marks of its own has a bolder title too.
-            let themed = crate::theme::cute() || crate::theme::angel();
-            let (size, heavy, title) = if themed {
-                // Angel's outline is pale, so its title is a shade deeper.
-                let (r, g, b) = crate::theme::line();
-                let colour = if crate::theme::angel() { (r * 0.7, g * 0.7, b * 0.8) } else { crate::theme::accent((r, g, b)) };
-                (16.5, 800.0, c.color(colour, 1.0)?)
-            } else {
-                (14.0, 650.0, c.white(0.95)?)
-            };
-            c.text.draw(c.dc, tr("To-do"), style(size, heavy, Align::Left), (PAD, 14.0, 160.0, 20.0), &title)?;
+            title(c, tr("To-do"), (PAD, 14.0, 160.0, 20.0))?;
             let note = match list.left() {
                 0 if count > 0 => tr("All done").into(),
                 0 => String::new(),
@@ -405,9 +618,9 @@ impl Todo {
                 let y = HEAD + ((i - first) as f32 + 0.5) * ROW;
                 // It shows as ticked while the line is drawn through it.
                 if going == Some(i) {
-                    draw_task(c, &Task { done: true, ..task.clone() }, width, y)?;
+                    draw_task(c, &Task { done: true, ..task.clone() }, false, clock, width, y)?;
                 } else {
-                    draw_task(c, task, width, y)?;
+                    draw_task(c, task, list.waits(task), clock, width, y)?;
                 }
             }
             if count == 0 {
@@ -418,7 +631,32 @@ impl Todo {
         })
     }
 
+    /// A press on the page for the time.
+    fn pressed_edit(&mut self, ui: &Ui, x: f32, y: f32) -> Result<bool> {
+        let (width, clock) = (self.wide_card, Stamp::at(now()));
+        let Some(edit) = &mut self.edit else { return Ok(false) };
+        let Some(press) = edit.press((x, y), width, clock) else { return Ok(false) };
+        let id = edit.id;
+        match press {
+            Press::Step { at, line, on } => {
+                self.bead.press(ui, (left(width) + at.0, at.1), NEAR)?;
+                edit.step(line, on, clock);
+                return self.draw(ui).map(|_| true);
+            }
+            Press::Save(at, repeat) => self.list.set(id, Some((at, repeat))),
+            Press::Remove => self.list.set(id, None),
+            Press::Back => {}
+        }
+        self.edit = None;
+        self.save();
+        self.draw(ui)?;
+        Ok(true)
+    }
+
     fn pressed(&mut self, ui: &Ui, x: f32, y: f32) -> Result<bool> {
+        if self.edit.is_some() {
+            return self.pressed_edit(ui, x, y);
+        }
         // What was on screen when it was pressed, before a task goes.
         let (count, from, went) = (self.list.tasks.len(), self.from, self.going);
         if let Some(at) = went {
@@ -461,17 +699,23 @@ impl Todo {
         }
         // The task that went has nothing left to press.
         let Some(at) = moved_up(at, went) else { return Ok(true) };
-        let (repeat, cross) = (repeat_x(self.wide_card), cross_x(self.wide_card));
-        let Some(button) = [CHECK_X, repeat, cross].into_iter().find(|b| (x - b).abs() <= NEAR) else {
+        let (bell, repeat, cross) = (bell_x(self.wide_card), repeat_x(self.wide_card), cross_x(self.wide_card));
+        let Some(button) = [CHECK_X, bell, repeat, cross].into_iter().find(|b| (x - b).abs() <= NEAR) else {
             return Ok(false);
         };
         self.bead.press(ui, (left(self.wide_card) + button, HEAD + (row + 0.5) * ROW), NEAR)?;
-        if button == CHECK_X && !self.list.tasks[at].daily {
+        if button == CHECK_X && self.list.tasks[at].repeat == Repeat::Once {
             self.cross_out(ui, at)?;
         } else if button == CHECK_X {
             self.list.tick(at);
+        } else if button == bell {
+            let task = &self.list.tasks[at];
+            self.edit = Some(Edit::new(task.id, &task.text, task.due.as_ref().map(|d| d.at), task.repeat, Stamp::at(now())));
+            (self.typing, self.rest) = (false, 0.0);
+            self.draw(ui)?;
+            return Ok(true);
         } else if button == repeat {
-            self.list.repeat(at);
+            self.list.repeat(at, Stamp::at(now()));
         } else {
             self.gone = Some((at, self.list.tasks[at].clone()));
             self.list.remove(at);
@@ -484,8 +728,9 @@ impl Todo {
     }
 }
 
-fn draw_task(c: &Canvas, task: &Task, width: f32, y: f32) -> Result<()> {
-    let (repeat, cross) = (repeat_x(width), cross_x(width));
+/// `waits` is for one of another day, `clock` the time now.
+fn draw_task(c: &Canvas, task: &Task, waits: bool, clock: Option<Stamp>, width: f32, y: f32) -> Result<()> {
+    let (bell, repeat, cross) = (bell_x(width), repeat_x(width), cross_x(width));
     if crate::theme::cute() {
         // The Ribbon theme's hearts: an outline, then a full one with its tick.
         let colour = crate::theme::accent((1.0, 1.0, 1.0));
@@ -503,10 +748,20 @@ fn draw_task(c: &Canvas, task: &Task, width: f32, y: f32) -> Result<()> {
     } else {
         c.arc((CHECK_X, y), 8.2, 1.6, 1.0, &c.white(0.45)?)?;
     }
-    let area = (TEXT_X, y - 10.0, repeat - NEAR - TEXT_X, 20.0);
-    let ink = c.white(if task.done { 0.4 } else { 0.95 })?;
+    let due = task.due.as_ref().zip(clock);
+    let when = due.map_or(String::new(), |(d, now)| label(d.again.unwrap_or(d.at), now));
+    let (room, time) = rooms(c.text, &when, width)?;
+    let area = (TEXT_X, y - 10.0, room, 20.0);
+    let ink = c.white(match (task.done, waits) { (true, _) => 0.4, (_, true) => 0.6, _ => 0.95 })?;
     c.text.draw(c.dc, &task.text, style(13.5, 520.0, Align::Left), area, &ink)?;
-    let (tint, alpha) = if task.daily { (BLUE, 1.0) } else { (crate::theme::ink(), 0.25) };
+    if let Some((due, now)) = due {
+        let late = !task.done && due.next().is_none_or(|at| at <= now);
+        let ink = if late { c.color(RED, 1.0)? } else { c.white(0.5)? };
+        c.text.draw(c.dc, &when, WHEN, (TEXT_X + room + 8.0, y - 9.0, time, 18.0), &ink)?;
+    }
+    let (tint, alpha) = if due.is_some() { (ORANGE, 1.0) } else { (crate::theme::ink(), 0.25) };
+    tinted(c, &icons::BELL, (bell, y), 17.0, tint, alpha)?;
+    let (tint, alpha) = if task.repeat != Repeat::Once { (BLUE, 1.0) } else { (crate::theme::ink(), 0.25) };
     tinted(c, &icons::REPEAT, (repeat, y), 17.0, tint, alpha)?;
     icon(c, &icons::CROSS, (cross, y), 15.0, 0.4)
 }
@@ -517,7 +772,7 @@ impl Activity for Todo {
     }
 
     fn size(&self, form: Form) -> (f32, f32) {
-        if form == Form::Expanded { (self.wide_card, tall(self.list.tasks.len())) } else { (COMPACT, PILL) }
+        if form == Form::Expanded { (self.wide_card, self.tall()) } else { (COMPACT, PILL) }
     }
 
     fn arrange(&mut self, ui: &Ui, form: Form) -> Result<()> {
@@ -532,7 +787,7 @@ impl Activity for Todo {
             return Ok(());
         }
         self.wide_card = col.width;
-        self.card.resize(ui, (col.width, tall(self.list.tasks.len())))?;
+        self.card.resize(ui, (col.width, self.tall()))?;
         self.card.visual.SetOffset(ui.v3((col.from, 0.0)))?;
         self.draw(ui)
     }
@@ -550,7 +805,21 @@ impl Activity for Todo {
         if what == Pointer::Down { self.pressed(ui, x, y) } else { Ok(false) }
     }
 
+    fn scrolls_at(&self, _: f32, y: f32) -> bool {
+        // Said right before `scroll`, which is not told where.
+        self.edit.as_ref().is_none_or(|e| e.look(y))
+    }
+
     fn scroll(&mut self, ui: &Ui, by: f32) -> Result<bool> {
+        if let Some(edit) = &mut self.edit {
+            // Up is later, as on other wheels of numbers.
+            let steps = turn(&mut self.rest, -by);
+            if steps != 0 {
+                edit.scroll(steps, Stamp::at(now()));
+                self.draw(ui)?;
+            }
+            return Ok(true);
+        }
         let to = (self.from + by).clamp(0.0, end(self.list.tasks.len()));
         if to == self.from {
             return Ok(false);
@@ -593,7 +862,7 @@ mod tests {
     }
 
     fn texts(l: &List) -> Vec<(&str, bool, bool)> {
-        l.tasks.iter().map(|t| (t.text.as_str(), t.done, t.daily)).collect()
+        l.tasks.iter().map(|t| (t.text.as_str(), t.done, t.repeat != Repeat::Once)).collect()
     }
 
     #[test]
@@ -622,7 +891,7 @@ mod tests {
     #[test]
     fn buttons_change_only_their_task() {
         let mut l = list();
-        l.repeat(0);
+        l.repeat(0, Stamp(0));
         l.tick(0);
         l.remove(1);
         l.remove(9);
@@ -659,5 +928,75 @@ mod tests {
         save(&file, &list()).unwrap();
         assert_eq!(load(file.clone()).0, list());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn at(text: &str) -> Stamp {
+        Stamp::read(text).unwrap()
+    }
+
+    const TIMED: &str = "day = 2026-12-25\n[ ] once  Send the report\ndue = 2026-12-25 15:00 once\n\
+        [ ] daily Stretch\ndue = 2026-12-25 09:00 weekdays told\nlater = 2026-12-25 09:10\n[ ] daily Water\n[ ] once  Call\ndue = 2026-12-28 10:00 once\n";
+
+    #[test]
+    fn times_are_kept_and_an_older_version_still_finds_its_tasks() {
+        let l = List::parse(TIMED);
+        assert_eq!(l.write(), TIMED);
+        assert_eq!(List::parse(&l.write()), l);
+        assert_eq!((l.tasks[1].repeat, l.tasks[1].due.unwrap().told), (Repeat::Weekdays, true));
+        assert_eq!((l.tasks[2].repeat, l.tasks[2].due), (Repeat::Daily, None));
+        // The lines that are new are none a list from before could have.
+        for line in TIMED.lines().filter(|l| l.starts_with("due") || l.starts_with("later")) {
+            assert!(!line.starts_with('[') && !line.starts_with("day = "));
+        }
+        // Nonsense, and times that belong to nothing.
+        let odd = List::parse("due = 2026-12-25 15:00 once\nlater = x\n[ ] once  A\ndue = tomorrow\nlater = 2026-12-25 15:00\n[ ] daily B\ndue = 2026-12-25 15:00 monthly\n");
+        assert_eq!(odd.tasks[0].due, None);
+        assert_eq!((odd.tasks[1].repeat, odd.tasks[1].due), (Repeat::Daily, Some(Due::new(at("2026-12-25 15:00")))));
+    }
+
+    #[test]
+    fn tasks_are_told_once_each_and_those_that_are_done_not_at_all() {
+        let mut l = List::parse(TIMED);
+        assert_eq!(l.next(), Some(at("2026-12-25 09:10")));
+        let ids = |told: Vec<Told>| told.iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(ids(l.ring(at("2026-12-25 09:09"))), [] as [u32; 0]);
+        assert_eq!(ids(l.ring(at("2026-12-25 09:10"))), [1]);
+        l.tick(3);
+        assert_eq!(l.tasks.len(), 3);
+        assert_eq!(ids(l.ring(at("2026-12-25 16:00"))), [0]);
+        assert_eq!(l.next(), None);
+        // On Saturday the one for weekdays waits for Monday.
+        assert!(l.roll("2026-12-26"));
+        assert_eq!(l.next(), Some(at("2026-12-28 09:00")));
+        l.tick(1);
+        assert_eq!(l.next(), None);
+    }
+
+    #[test]
+    fn a_task_for_another_day_is_not_counted_yet() {
+        let mut l = List::parse(TIMED);
+        assert_eq!(l.left(), 3);
+        l.roll("2026-12-28");
+        assert_eq!(l.left(), 4);
+    }
+
+    #[test]
+    fn a_time_can_be_set_and_taken_away() {
+        let mut l = list();
+        let now = at("2026-12-23 12:00");
+        l.set(0, Some((at("2026-12-24 09:00"), Repeat::Weekly)));
+        assert_eq!((l.tasks[0].repeat, l.next()), (Repeat::Weekly, Some(at("2026-12-24 09:00"))));
+        l.set(0, None);
+        assert_eq!((l.tasks[0].repeat, l.tasks[0].due), (Repeat::Daily, None));
+        l.set(99, None);
+        // Made daily after its time, it begins tomorrow.
+        l.set(0, Some((at("2026-12-23 09:00"), Repeat::Once)));
+        l.repeat(0, now);
+        assert_eq!(l.next(), Some(at("2026-12-24 09:00")));
+        // A task that was removed and brought back keeps its own.
+        let task = l.tasks[0].clone();
+        l.remove(0);
+        l.restore(0, task);
+        assert_eq!((l.find(0), l.next()), (Some(0), Some(at("2026-12-24 09:00"))));
     }
 }

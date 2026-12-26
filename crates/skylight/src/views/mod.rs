@@ -2,17 +2,23 @@
 //! the island hangs from the top and is centred horizontally.
 
 pub mod ai;
+pub mod calendar;
 pub mod call;
 #[cfg_attr(windows, path = "../windows/views/clock.rs")]
 #[cfg_attr(target_os = "macos", path = "../mac/views/clock.rs")]
 #[cfg_attr(target_os = "linux", path = "../linux/views/clock.rs")]
 mod clock;
+mod command;
+pub mod clips;
 pub mod connect;
 pub mod device;
 pub mod draft;
+pub mod due;
+pub mod edit;
 pub mod extras;
 pub mod focus;
 pub mod guide;
+pub mod history;
 pub mod lyrics;
 pub mod mascot;
 pub mod memory;
@@ -24,6 +30,7 @@ pub mod parts;
 pub mod pet;
 pub mod play;
 pub mod plugin;
+pub mod reminder;
 pub mod run;
 pub mod status;
 mod telling;

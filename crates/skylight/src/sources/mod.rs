@@ -11,6 +11,7 @@ pub mod apps;
 pub mod behind;
 pub mod bluetooth;
 pub mod calls;
+pub mod clips;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod fastpair;
 pub mod github;
@@ -24,6 +25,7 @@ pub mod memory;
 pub mod mixer;
 pub mod notices;
 pub mod picture;
+pub mod pins;
 pub mod plugins;
 pub mod power;
 pub mod reel;
@@ -84,6 +86,12 @@ pub enum Event {
     /// Connecting to the voice chat app ended, with what went wrong.
     Linked(Option<voice::Trouble>),
     Notice(Box<notices::Notice>),
+    /// Something was copied.
+    Clip(Box<clips::Clip>),
+    /// What was saved because it is pinned, or None if it could not be read.
+    Pins(Option<Vec<clips::Clip>>),
+    /// What was dragged out of the island is let go.
+    Dropped,
     /// About a newer version of this app.
     Update(update::News),
     /// Master volume or output device changed.
