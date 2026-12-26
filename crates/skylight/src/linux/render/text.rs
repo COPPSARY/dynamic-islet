@@ -436,6 +436,8 @@ mod tests {
         let s = style(13.0, 560.0, Align::Left);
         let mut tight = vec![];
         for (en, own) in crate::i18n::khmer_words() {
+            // One of them ends a line, which has no glyph.
+            let own = own.trim_end();
             let line = t.shape(own, s);
             assert!(line.glyphs.iter().all(|g| g.id != 0), "no glyph: {own}");
             // Buttons are made as wide as this says, and have some room beside it.
