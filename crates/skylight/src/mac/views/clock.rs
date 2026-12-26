@@ -54,8 +54,28 @@ fn localized_time(date: &AnyObject, tag: &str, meridiem_first: bool, meridiem_sp
     }
 }
 
+/// The day a week begins on, counted from Sunday.
+pub(super) fn first_day() -> usize {
+    let first: usize = unsafe {
+        let calendar: Retained<AnyObject> = msg_send![class!(NSCalendar), currentCalendar];
+        msg_send![&*calendar, firstWeekday]
+    };
+    // A Mac counts from 1.
+    first.saturating_sub(1) % 7
+}
+
 /// The local date, to tell one day from the next.
 pub(super) fn day(at: i64) -> String {
+    fixed(at, "yyyy-MM-dd")
+}
+
+/// The local date and time, such as 2026-12-31 09:05.
+pub(super) fn stamp(at: i64) -> String {
+    fixed(at, "yyyy-MM-dd HH:mm")
+}
+
+/// Local time in a shape that is the same on every Mac.
+fn fixed(at: i64, shape: &str) -> String {
     unsafe {
         let date: Retained<AnyObject> = msg_send![class!(NSDate), dateWithTimeIntervalSince1970: at as f64];
         let format: Retained<AnyObject> = msg_send![class!(NSDateFormatter), new];
@@ -63,9 +83,9 @@ pub(super) fn day(at: i64) -> String {
         let fixed: Retained<AnyObject> =
             msg_send![class!(NSLocale), localeWithLocaleIdentifier: &*NSString::from_str("en_US_POSIX")];
         let _: () = msg_send![&*format, setLocale: &*fixed];
-        let _: () = msg_send![&*format, setDateFormat: &*NSString::from_str("yyyy-MM-dd")];
-        let day: Retained<NSString> = msg_send![&*format, stringFromDate: &*date];
-        day.to_string()
+        let _: () = msg_send![&*format, setDateFormat: &*NSString::from_str(shape)];
+        let text: Retained<NSString> = msg_send![&*format, stringFromDate: &*date];
+        text.to_string()
     }
 }
 
