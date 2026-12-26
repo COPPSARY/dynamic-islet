@@ -188,6 +188,8 @@ pub struct App {
     /// The keyboard is ours, and the window that had it before.
     keys: Option<os::Before>,
     pressed: bool,
+    /// Something is on its way into another app, so the pointer is not ours.
+    dragging: bool,
     /// The current press already did something, so its release must not.
     spent: bool,
     fullscreen: bool,
@@ -603,6 +605,7 @@ impl App {
             hover: false,
             keys: None,
             pressed: false,
+            dragging: false,
             spent: false,
             fullscreen: false,
             pull: Pull::default(),
@@ -1416,6 +1419,7 @@ impl App {
                         self.clips_changed()?;
                     }
                 }
+                Event::Dropped => self.dropped()?,
                 Event::Pins(saved) => {
                     if let Some(view) = &mut self.views.clips {
                         view.saved(&self.ui, saved)?;
@@ -1596,7 +1600,26 @@ impl App {
     fn clip_wanted(&mut self) {
         match self.views.clips.as_mut().and_then(Clips::take) {
             Some(Want::Copy(what)) => sources::clips::put(self.windows.input, &what),
-            Some(Want::Drag(_)) | None => {}
+            Some(Want::Drag(what)) => self.dragging = crate::drag::start(self.windows.input, &what),
+            None => {}
+        }
+    }
+
+    /// What was dragged out is let go, wherever that was.
+    fn dropped(&mut self) -> Result<()> {
+        self.dragging = false;
+        self.unpress()?;
+        self.left_island()
+    }
+
+    /// Forgets that the button was held, which others are told of now.
+    fn unpress(&mut self) -> Result<()> {
+        (self.pressed, self.spent, self.press) = (false, false, None);
+        #[cfg(target_os = "linux")]
+        os::let_go();
+        match self.views.clips.as_ref().and_then(|v| v.bead()) {
+            Some(bead) => bead.let_go(&self.ui),
+            None => Ok(()),
         }
     }
 
@@ -2290,6 +2313,8 @@ impl App {
     }
 
     fn down(&mut self, x: f32, y: f32) -> Result<()> {
+        // Nothing can be dragged still when the button goes down.
+        self.dragging = false;
         self.pressed = true;
         self.pull = Pull::default();
         if !matches!(self.state.view(), View::Expanded(_)) {
@@ -2329,6 +2354,9 @@ impl App {
     }
 
     fn moved(&mut self, x: f32, y: f32) -> Result<()> {
+        if self.dragging {
+            return Ok(());
+        }
         if let (Some(from), Some(at)) = (self.press, os::pointer()) {
             let by = |a: i32, b: i32| (a - b) as f32 / self.ui.scale;
             self.pull.drag((by(from.0, at.0), by(from.1, at.1)), Instant::now());
@@ -2338,6 +2366,11 @@ impl App {
         // Settings light up the row under the pointer.
         if self.pressed || self.state.view() == View::Expanded(Kind::Menu) {
             self.offer(Pointer::Move, x, y)?;
+            if self.dragging {
+                // The island makes way for where it is dropped.
+                self.unpress()?;
+                return self.left_island();
+            }
         }
         // Closing brings the bar back under a pointer that did not move.
         let at = os::pointer();
@@ -2495,6 +2528,9 @@ impl App {
     }
 
     fn up(&mut self, x: f32, y: f32) -> Result<()> {
+        if self.dragging {
+            return Ok(());
+        }
         let asked = self.views.ai.as_ref().is_some_and(Ai::has_asks);
         self.offer(Pointer::Up, x, y)?;
         // Of whichever view, as another one may be on show by now.

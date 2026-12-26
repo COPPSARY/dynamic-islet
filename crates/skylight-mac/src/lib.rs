@@ -15,6 +15,7 @@
 
 pub mod board;
 pub mod cf;
+pub mod dragging;
 mod comp;
 /// Implemented by every compositor object.
 pub use comp::Wrap;

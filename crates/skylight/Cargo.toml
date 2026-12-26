@@ -119,5 +119,9 @@ ureq = "3"
 sha2 = "0.10"
 xkeysym = "0.2"
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Moves the pointer on a screen that nobody sees.
+x11rb = { version = "0.13", features = ["xtest"] }
+
 [build-dependencies]
 embed-resource = "3"

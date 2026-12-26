@@ -223,6 +223,9 @@ unsafe extern "system" fn input_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> L
         }
         WM_APP => with(App::drain),
         window::WM_AGAIN => with(|a| a.open_settings(Page::Look)),
+        // Not inside `with`, as this lasts until it is dropped.
+        #[cfg(windows)]
+        crate::drag::WM_DRAG => { crate::drag::run(h); None }
         WM_HOTKEY => with(|a| a.key(w.0)),
         WM_RBUTTONUP => with(App::settings),
         WM_TIMER => with(|a| a.timer(w.0)),

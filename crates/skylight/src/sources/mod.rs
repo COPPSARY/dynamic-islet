@@ -90,6 +90,8 @@ pub enum Event {
     Clip(Box<clips::Clip>),
     /// What was saved because it is pinned, or None if it could not be read.
     Pins(Option<Vec<clips::Clip>>),
+    /// What was dragged out of the island is let go.
+    Dropped,
     /// About a newer version of this app.
     Update(update::News),
     /// Master volume or output device changed.
