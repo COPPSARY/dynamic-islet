@@ -194,11 +194,14 @@ impl Clips {
     pub fn clear_all(&mut self, ui: &Ui) -> Result<()> {
         self.history.clear();
         (self.copied, self.held, self.full) = (None, None, false);
-        if self.saving != Saving::Off {
-            // Also when it is still being read, or could not be.
-            let gone = pins::forget(&pins::folder()).is_ok();
-            self.saving = if gone { Saving::On } else { Saving::Broken };
-        }
+        // Also when that is still being read, could not be, or is switched off
+        // while some are left from before.
+        let gone = pins::forget(&pins::folder()).is_ok();
+        self.saving = match (gone, self.saving) {
+            (false, _) => Saving::Broken,
+            (true, Saving::Off) => Saving::Off,
+            (true, _) => Saving::On,
+        };
         self.changed(ui)
     }
 
@@ -280,7 +283,7 @@ impl Clips {
             return Ok(());
         }
         let (count, width) = (self.found.len(), self.wide_card);
-        let label = if self.sure { tr("Clear everything?") } else { tr("Clear") };
+        let label = if self.sure { tr("Clear everything?") } else { tr("Clear all") };
         let look = style(12.5, 600.0, Align::Center);
         self.clear = if self.empty() { 0.0 } else { ui.text.width(label, look)? + CLEAR.2 * 2.0 };
         self.card.resize(ui, (width, tall(count)))?;

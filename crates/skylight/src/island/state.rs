@@ -18,6 +18,8 @@ pub enum Kind {
     Focus,
     /// Tasks for today.
     Todo,
+    /// What was copied lately.
+    Clips,
     /// Memory in use.
     Memory,
     /// Cards of plugins.

@@ -39,6 +39,7 @@ pub enum Page {
     System,
     Focus,
     Todo,
+    Clips,
     Plugins,
     /// The settings of one of them.
     Plugin,
@@ -186,6 +187,9 @@ pub enum Pick {
     Page(Page),
     Focus,
     Todo,
+    Clips,
+    ClipSave,
+    ClipClear,
     BarClock,
     BarDate,
     BarAi,
