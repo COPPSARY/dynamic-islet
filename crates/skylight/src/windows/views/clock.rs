@@ -8,6 +8,16 @@ fn twelve_hours() -> bool {
     len > 0 && value[0] == u16::from(b'0')
 }
 
+/// The day a week begins on, counted from Sunday.
+pub(super) fn first_day() -> usize {
+    use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK};
+    let mut value = [0u16; 2];
+    let len = unsafe { GetLocaleInfoEx(windows::core::PCWSTR::null(), LOCALE_IFIRSTDAYOFWEEK, Some(&mut value)) };
+    // Windows counts from Monday.
+    let from_monday = if len > 0 { value[0].saturating_sub(u16::from(b'0')) } else { 0 };
+    (usize::from(from_monday) + 1) % 7
+}
+
 /// Unix seconds as local date and time.
 fn local(at: i64) -> Option<SYSTEMTIME> {
     use windows::Win32::System::Time::*;
