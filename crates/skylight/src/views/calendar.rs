@@ -2,6 +2,7 @@
 //! network.
 
 use super::clock::{day, first_day};
+use super::due::{self, Repeat};
 use super::parts::{self, icon};
 use super::touch::Bead;
 use super::{left, Activity, Column, Form, Pointer, EXPANDED_WIDTH as W, PILL};
@@ -30,10 +31,11 @@ const NEAR: f32 = 16.0;
 const STEP: f32 = 48.0;
 const MARK: f32 = 13.0;
 const BACK: Style = style(12.0, 600.0, Align::Center);
+const DOT: f32 = 1.8;
 const RED: (f32, f32, f32) = (1.0, 0.27, 0.23);
 
-const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS: [&str; 12] = [
+pub const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+pub const MONTHS: [&str; 12] = [
     "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
 ];
 
@@ -90,6 +92,11 @@ impl Month {
         })
     }
 
+    /// One of its days, counted from the first one of 1970.
+    fn day(self, day: i32) -> i64 {
+        due::days(self.year(), self.index() as u32 + 1, day as u32)
+    }
+
     fn title(self) -> String {
         fill(tr("{month} {year}"), &[("month", &tr(MONTHS[self.index()])), ("year", &self.year())])
     }
@@ -103,7 +110,7 @@ fn read(date: &str) -> Option<(Month, i32)> {
 }
 
 /// How many months to go on after scrolling `by`, with what is left in `rest`.
-fn turn(rest: &mut f32, by: f32) -> i32 {
+pub fn turn(rest: &mut f32, by: f32) -> i32 {
     if *rest * by < 0.0 {
         *rest = 0.0;
     }
@@ -126,6 +133,8 @@ pub struct Calendar {
     shown: Month,
     /// The day a week begins on, from 0 for Sunday.
     first: usize,
+    /// Days with a reminder, and how each comes back.
+    marks: Vec<(i64, Repeat)>,
     /// Scrolled, but short of a month.
     rest: f32,
     form: Form,
@@ -149,6 +158,7 @@ impl Calendar {
             today,
             shown: today.0,
             first: 0,
+            marks: vec![],
             rest: 0.0,
             form: Form::Hidden,
             back: Bead::button(ui, &card.visual.cast()?)?,
@@ -176,6 +186,15 @@ impl Calendar {
         self.draw(ui)
     }
 
+    /// The days that get a dot.
+    pub fn mark(&mut self, ui: &Ui, marks: Vec<(i64, Repeat)>) -> Result<()> {
+        if marks == self.marks {
+            return Ok(());
+        }
+        self.marks = marks;
+        self.draw(ui)
+    }
+
     fn show(&mut self, ui: &Ui, month: Month) -> Result<()> {
         if month == self.shown {
             return Ok(());
@@ -191,6 +210,7 @@ impl Calendar {
         let (width, shown, today, first) = (self.wide_card, self.shown, self.today, self.first);
         self.card.resize(ui, (width, TALL))?;
         let arrows = arrows(width);
+        let marks = &self.marks;
         self.back_at = None;
         if shown == today.0 {
             self.back.hide()?;
@@ -228,6 +248,11 @@ impl Calendar {
                     heavy = 700.0;
                 }
                 c.text.draw(c.dc, &day.to_string(), style(13.5, heavy, Align::Center), (x, y, cell, ROW), &ink)?;
+                let on = month.day(day);
+                if marks.iter().any(|(from, repeat)| repeat.falls(*from, on)) {
+                    // On the mark of today it takes the colour of the number.
+                    c.disc((x + cell / 2.0, y + ROW - 5.0), DOT, &ink);
+                }
             }
             Ok(())
         })
