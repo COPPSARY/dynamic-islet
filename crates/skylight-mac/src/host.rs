@@ -173,12 +173,17 @@ fn owner(view: &AnyObject) -> Option<(usize, bool)> {
     find(|w| Retained::as_ptr(&w.view) == at || Retained::as_ptr(&w.window) == at, |w| (w.id, w.titled))
 }
 
-/// The pointer in the view, packed as a message carries it.
-fn spot(view: &AnyObject, event: &AnyObject) -> LPARAM {
-    let p: CGPoint = unsafe {
+/// Where in the view an event happened.
+fn within(view: &AnyObject, event: &AnyObject) -> CGPoint {
+    unsafe {
         let in_window: CGPoint = msg_send![event, locationInWindow];
         msg_send![view, convertPoint: in_window, fromView: std::ptr::null::<AnyObject>()]
-    };
+    }
+}
+
+/// The pointer in the view, packed as a message carries it.
+fn spot(view: &AnyObject, event: &AnyObject) -> LPARAM {
+    let p = within(view, event);
     let (x, y) = (p.x.floor() as i16 as u16, p.y.floor() as i16 as u16);
     LPARAM(((y as u32) << 16 | x as u32) as isize)
 }
@@ -206,6 +211,16 @@ extern "C-unwind" fn right_up(view: &AnyObject, _: Sel, event: &AnyObject) {
     mouse(view, event, WM_RBUTTONUP);
 }
 extern "C-unwind" fn mouse_moved(view: &AnyObject, _: Sel, event: &AnyObject) {
+    // The window with the keyboard hands its view every move, also one made
+    // far outside it, which would light up what is level with the pointer.
+    let p = within(view, event);
+    let bounds: CGRect = unsafe { msg_send![view, bounds] };
+    if (0.0..=bounds.size.width).contains(&p.x) && (0.0..=bounds.size.height).contains(&p.y) {
+        mouse(view, event, WM_MOUSEMOVE);
+    }
+}
+/// A drag is followed wherever it goes, as a slider or a pull needs.
+extern "C-unwind" fn mouse_dragged(view: &AnyObject, _: Sel, event: &AnyObject) {
     mouse(view, event, WM_MOUSEMOVE);
 }
 extern "C-unwind" fn ignore(_: &AnyObject, _: Sel, _: &AnyObject) {}
@@ -366,6 +381,9 @@ fn view_class() -> &'static AnyClass {
         b.add_method(sel!(isFlipped), yes as extern "C-unwind" fn(_, _) -> _);
         b.add_method(sel!(acceptsFirstResponder), yes as extern "C-unwind" fn(_, _) -> _);
         b.add_method(sel!(needsPanelToBecomeKey), no as extern "C-unwind" fn(_, _) -> _);
+        // A drag near the top is the view's own. The window is moved where the
+        // view asks for it, and nowhere else.
+        b.add_method(sel!(mouseDownCanMoveWindow), no as extern "C-unwind" fn(_, _) -> _);
         b.add_method(
             sel!(acceptsFirstMouse:),
             first as extern "C-unwind" fn(_, _, _) -> _,
@@ -376,7 +394,7 @@ fn view_class() -> &'static AnyClass {
         b.add_method(sel!(rightMouseUp:), right_up as extern "C-unwind" fn(_, _, _));
         b.add_method(sel!(mouseMoved:), mouse_moved as extern "C-unwind" fn(_, _, _));
         b.add_method(sel!(mouseEntered:), mouse_moved as extern "C-unwind" fn(_, _, _));
-        b.add_method(sel!(mouseDragged:), mouse_moved as extern "C-unwind" fn(_, _, _));
+        b.add_method(sel!(mouseDragged:), mouse_dragged as extern "C-unwind" fn(_, _, _));
         b.add_method(sel!(mouseExited:), ignore as extern "C-unwind" fn(_, _, _));
         b.add_method(sel!(scrollWheel:), scroll as extern "C-unwind" fn(_, _, _));
         b.add_method(sel!(keyDown:), key_down as extern "C-unwind" fn(_, _, _));

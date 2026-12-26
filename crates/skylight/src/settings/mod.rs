@@ -161,7 +161,9 @@ pub enum Item {
     /// A text of a plugin to type, or a secret. That shows only that it is there.
     Input { label: String, note: String, value: String, hint: String, secret: bool, target: Named },
     /// All pets, the one on the bar, and their nicknames.
-    Pets { now: Option<Animal>, names: Vec<(Animal, String)> },
+    /// `now` is the chosen one, and `at` the one with the glass on it, which is
+    /// another only while a press is dragged over them.
+    Pets { at: Option<Animal>, now: Option<Animal>, names: Vec<(Animal, String)> },
     /// All kinds of devices, to click on one and see how it comes in.
     Things,
     /// A shortcut, by its place in the settings.
@@ -235,7 +237,49 @@ fn presses(item: &Item) -> bool {
 
 /// The section at a place on the side.
 fn beside(x: f32, y: f32) -> Option<usize> {
-    (x < SIDE && y >= SIDE_Y).then(|| ((y - SIDE_Y) / TAB) as usize).filter(|i| *i < SECTIONS.len())
+    ((0.0..SIDE).contains(&x) && y >= SIDE_Y).then(|| ((y - SIDE_Y) / TAB) as usize).filter(|i| *i < SECTIONS.len())
+}
+
+/// What a press can be dragged along, to choose where it is let go.
+#[derive(Clone, Copy)]
+enum Along {
+    Side,
+    Tabs,
+    /// Pills or tiles on the page, by item.
+    Item(usize),
+}
+
+/// The one of these areas that is under the pointer, or else closest to it.
+fn closest(areas: impl Iterator<Item = Area>, (x, y): (f32, f32)) -> Option<usize> {
+    let away = |(left, top, w, h): Area| {
+        let (dx, dy) = ((left - x).max(x - left - w).max(0.0), (top - y).max(y - top - h).max(0.0));
+        dx * dx + dy * dy
+    };
+    areas.map(away).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).map(|a| a.0)
+}
+
+/// What an item has to choose one of, where each is and what it picks.
+fn tiles(item: &Item, r: Range<f32>) -> Vec<(Area, Pick)> {
+    match item {
+        // All of the row counts, above and below the pills too.
+        Item::Choice { options, what, .. } => choice_areas(options, 0.0)
+            .into_iter()
+            .enumerate()
+            .map(|(n, a)| ((a.0, r.start, a.2, r.end - r.start), Pick::Choose(*what, n)))
+            .collect(),
+        Item::Shapes { .. } => buttons(item, r.start),
+        Item::Pets { .. } => buttons(item, r.start).into_iter().filter(|b| matches!(b.1, Pick::Pet(_))).collect(),
+        Item::Themes { custom, .. } => (0..PRESETS.len())
+            .map(Pick::Theme)
+            .chain(custom.iter().map(|t| Pick::CustomTheme(t.id.clone())))
+            .enumerate()
+            .map(|(n, pick)| {
+                let tile = theme_tile_area(r.start, n);
+                ((tile.0, tile.1, tile.2, TILE.1), pick)
+            })
+            .collect(),
+        _ => vec![],
+    }
 }
 
 /// Width of a button, from the text in it.
@@ -327,7 +371,7 @@ fn buttons(item: &Item, y: f32) -> Vec<(Area, Pick)> {
             all
         }
         // With half of the space between them, so that it does not flicker.
-        Item::Pets { now, names } => (0..=Animal::ALL.len())
+        Item::Pets { now, names, .. } => (0..=Animal::ALL.len())
             .map(|n| (pet_tile(y, n), Pick::Pet(pet(n))))
             .map(|((x, y, w, h), pick)| ((x - 5.0, y - 5.0, w + 10.0, h + 10.0), pick))
             .chain(now.map(|pet| (naming(y, nickname(names, pet)).0, Pick::NamePet(pet))))
@@ -394,6 +438,8 @@ pub struct Settings {
     at: Option<(f32, f32)>,
     /// Slider being held, by item.
     held: Option<usize>,
+    /// What a press is choosing from, and the one it has reached.
+    sweep: Option<(Along, usize)>,
     /// The list that is open, by item.
     unfolded: Option<usize>,
     /// Shortcut waiting for its keys.
@@ -499,7 +545,7 @@ impl Settings {
         let frame = Frame::open(ui, proc, SIZE, glass::ROUND, &root)?;
         Ok(Self {
             frame, glass, seen: None, page: Page::Look, last: std::array::from_fn(|i| SECTIONS[i].tabs[0].0), title: "", items: vec![], theme: Theme::default(), scroll: 0.0,
-            at: None, held: None, unfolded: None, listening: None, trouble: None, sheet, under, text, over, fold, folded: true, live: Live::default(), bead, wash, side, head, thumbs, ask, tall: 0.0, washed: None, asked: false, pet: None, art: None, turned: None,
+            at: None, held: None, sweep: None, unfolded: None, listening: None, trouble: None, sheet, under, text, over, fold, folded: true, live: Live::default(), bead, wash, side, head, thumbs, ask, tall: 0.0, washed: None, asked: false, pet: None, art: None, turned: None,
             pictured: 0,
             samples: Default::default(),
             sky: None,
@@ -606,6 +652,9 @@ impl Settings {
 
     pub fn fill(&mut self, ui: &Ui, page: Page, items: Vec<Item>, theme: &Theme) -> Result<()> {
         let turned = page != self.page;
+        if matches!(self.sweep, Some((Along::Item(_), _))) && (turned || items.len() != self.items.len()) {
+            self.sweep = None;
+        }
         if turned {
             self.scroll = 0.0;
             self.held = None;
@@ -633,6 +682,7 @@ impl Settings {
             _ => tr(SECTIONS[section(page)].name),
         };
         self.items = items;
+        self.mark_item();
         self.theme = theme.clone();
         self.pictures(ui);
         self.scroll = self.scroll.min(self.longest());
@@ -778,13 +828,25 @@ impl Settings {
     }
 
     pub fn moved(&mut self, ui: &Ui, x: f32, y: f32) -> Result<Option<Pick>> {
+        if let Some((along, marked)) = self.sweep {
+            // Only the highlight goes along. Nothing changes until the press ends.
+            let down = if matches!(along, Along::Item(_)) { y + self.scroll } else { y };
+            let to = closest(self.choices(along).iter().map(|c| c.0), (x, down));
+            if let Some(to) = to.filter(|to| *to != marked) {
+                // What was lit below the press goes out, now that it has left.
+                self.at = None;
+                self.sweep = Some((along, to));
+                self.show_sweep(ui)?;
+            }
+            if let Along::Item(i) = along {
+                // The glass on a pill is pulled along by the finger.
+                self.live.drag(ui, &self.items[i], x)?;
+            }
+            return Ok(None);
+        }
         let was = self.lit();
         self.at = Some((x, y));
         if let Some(i) = self.held {
-            if let Item::Choice { .. } = &self.items[i] {
-                self.live.drag(ui, &self.items[i], x)?;
-                return Ok(self.nearest(i, x));
-            }
             return Ok(self.slide(i, x, false));
         }
         self.bead.follow(ui, (x, y + self.scroll))?;
@@ -836,14 +898,6 @@ impl Settings {
         ui.ease(&self.wash.visual, "Opacity", if area.is_some() { 1.0 } else { 0.0 }, if ui.motion { 110 } else { 1 })
     }
 
-    /// The option of a choice that is closest to the finger, if it is another one.
-    fn nearest(&self, i: usize, x: f32) -> Option<Pick> {
-        let Item::Choice { options, at, what, .. } = &self.items[i] else { return None };
-        let areas = choice_areas(options, 0.0);
-        let n = areas.iter().position(|a| x < a.0 + a.2).unwrap_or(areas.len() - 1);
-        (*at != Some(n)).then_some(Pick::Choose(*what, n))
-    }
-
     /// What looks different below the pointer: a section, a tab, a button or a
     /// tile on the page, or anything over it.
     fn lit(&self) -> Lit {
@@ -888,6 +942,12 @@ impl Settings {
 
     pub fn up(&mut self, ui: &Ui, x: f32) -> Result<Option<Pick>> {
         self.bead.let_go(ui)?;
+        if let Some((along, n)) = self.sweep.take() {
+            if let Along::Item(i) = along {
+                self.live.hold(ui, &self.items[i], false)?;
+            }
+            return Ok(self.choices(along).into_iter().nth(n).map(|c| c.1));
+        }
         let Some(i) = self.held.take() else { return Ok(None) };
         self.live.hold(ui, &self.items[i], false)?;
         Ok(self.slide(i, x, true))
@@ -903,15 +963,23 @@ impl Settings {
 
     pub fn down(&mut self, ui: &Ui, x: f32, y: f32) -> Result<Option<Pick>> {
         let (typing, open) = (self.typing, self.unfolded.is_some());
+        // In case the last press never ended.
+        self.sweep = None;
         let mut pick = self.hit(x, y);
         if pick.is_none() && typing && !self.typing {
             // Only to take the cursor out of the field.
             pick = Some(Pick::Search);
         }
+        if let Some((along, _)) = self.sweep {
+            self.show_sweep(ui)?;
+            if let Along::Item(i) = along {
+                self.live.hold(ui, &self.items[i], true)?;
+            }
+        }
         if let Some(i) = self.held {
             self.live.hold(ui, &self.items[i], true)?;
             self.point(ui)?;
-        } else if pick.is_some() && !open {
+        } else if pick.is_some() && self.sweep.is_none() && !open {
             self.press(ui)?;
         }
         Ok(pick)
@@ -987,33 +1055,48 @@ impl Settings {
             return Some(Pick::Search);
         }
         if x < SIDE {
-            return beside(x, y).map(|i| Pick::Page(self.last[i]));
+            // Chosen where the press ends, so that it can be dragged along first.
+            self.sweep = beside(x, y).map(|i| (Along::Side, i));
+            return None;
         }
         if inside(CLOSE, (x, y)) {
             return Some(Pick::Close);
         }
         if let Some(i) = tab_areas(self.page).into_iter().position(|a| inside(a, (x, y))) {
-            return Some(Pick::Page(tabs(self.page)[i].0));
+            self.sweep = Some((Along::Tabs, i));
+            return None;
         }
         if y < HEAD_Y - 12.0 || !(X..X + W).contains(&x) {
             return None;
         }
         let y = page;
-        let (i, from) = self.placed().find(|(_, _, r)| r.contains(&y)).map(|(i, _, r)| (i, r.start))?;
+        let (i, r) = self.placed().find(|(_, _, r)| r.contains(&y)).map(|(i, _, r)| (i, r))?;
+        let from = r.start;
+        // The bin on a theme and the tile to make one are buttons of their own.
+        if let Item::Themes { custom, .. } = &self.items[i] {
+            for (n, theme) in custom.iter().enumerate() {
+                if inside(delete_icon_area(theme_tile_area(from, PRESETS.len() + n)), (x, y)) {
+                    return Some(Pick::AskDeleteCustom(theme.id.clone(), theme.name.clone()));
+                }
+            }
+            let more = theme_tile_area(from, PRESETS.len() + custom.len());
+            if inside((more.0, more.1, more.2, TILE.1), (x, y)) {
+                return Some(Pick::OpenStudio);
+            }
+        }
+        // One of several is chosen where the press ends, as above.
+        if let Some(n) = tiles(&self.items[i], r).iter().position(|t| inside(t.0, (x, y))) {
+            self.sweep = Some((Along::Item(i), n));
+            return None;
+        }
         match &self.items[i] {
             Item::Row(row) => row.pick.clone(),
-            item @ (Item::Path(_) | Item::Link { .. } | Item::Plugin(_) | Item::Input { .. } | Item::Guide(_) | Item::StudioBar { .. } | Item::CustomRow { .. } | Item::RenameField { .. } | Item::Shapes { .. } | Item::Pets { .. }) => {
+            item @ (Item::Path(_) | Item::Link { .. } | Item::Plugin(_) | Item::Input { .. } | Item::Guide(_) | Item::StudioBar { .. } | Item::CustomRow { .. } | Item::RenameField { .. } | Item::Pets { .. }) => {
                 buttons(item, from).into_iter().find(|b| inside(b.0, (x, y))).map(|b| b.1)
             }
             Item::Slide { .. } if x >= X + W - INSET - SLIDER - 12.0 => {
                 self.held = Some(i);
                 self.slide(i, x, false)
-            }
-            Item::Choice { options, what, .. } => {
-                let n = choice_areas(options, 0.0).iter().position(|a| (a.0..a.0 + a.2).contains(&x))?;
-                let pick = Pick::Choose(*what, n);
-                self.held = Some(i);
-                Some(pick)
             }
             Item::List { options, .. } => {
                 if !inside(list_areas(options, from).0, (x, y)) {
@@ -1021,28 +1104,6 @@ impl Settings {
                 }
                 self.unfolded = Some(i);
                 Some(Pick::Quiet)
-            }
-            Item::Themes { custom, .. } => {
-                let total = PRESETS.len() + custom.len() + 1;
-                for n in 0..total {
-                    let tile = theme_tile_area(from, n);
-                    let full = (tile.0, tile.1, tile.2, TILE.1);
-                    if !inside(full, (x, y)) {
-                        continue;
-                    }
-                    if n < PRESETS.len() {
-                        return Some(Pick::Theme(n));
-                    }
-                    let custom_idx = n - PRESETS.len();
-                    if let Some(ct) = custom.get(custom_idx) {
-                        if inside(delete_icon_area(tile), (x, y)) {
-                            return Some(Pick::AskDeleteCustom(ct.id.clone(), ct.name.clone()));
-                        }
-                        return Some(Pick::CustomTheme(ct.id.clone()));
-                    }
-                    return Some(Pick::OpenStudio);
-                }
-                None
             }
             Item::Things => {
                 let (column, row) = (((x - X - INSET) / (PET.0 + 10.0)).floor(), ((y - from - INSET) / (PET.1 + 10.0)).floor());
@@ -1255,10 +1316,57 @@ impl Settings {
         drop(items);
         self.live = live;
         done?;
-        let at = SIDE_Y + section(self.page) as f32 * TAB;
-        self.thumbs[0].go(ui, (self.page != Page::Search).then_some((10.0, at + 3.0, SIDE - 20.0, TAB - 6.0)))?;
-        let tab = tabs(self.page).iter().position(|t| t.0 == self.page).map(|i| within(tab_areas(self.page)[i], 2.0));
+        self.mark(ui)
+    }
+
+    /// What can be chosen along that, where each one is and what it picks. Those
+    /// on the page are counted before any scrolling.
+    fn choices(&self, along: Along) -> Vec<(Area, Pick)> {
+        match along {
+            Along::Side => self.last.iter().enumerate().map(|(i, page)| ((0.0, SIDE_Y + i as f32 * TAB, SIDE, TAB), Pick::Page(*page))).collect(),
+            Along::Tabs => tab_areas(self.page).into_iter().zip(tabs(self.page)).map(|(a, t)| (a, Pick::Page(t.0))).collect(),
+            Along::Item(i) => self.placed().nth(i).map_or_else(Vec::new, |(_, item, r)| tiles(item, r)),
+        }
+    }
+
+    /// The pages that the glass on the side and the one on the tabs stand for.
+    fn marked(&self) -> (Page, Page) {
+        match self.sweep {
+            Some((Along::Side, i)) => (self.last[i], self.page),
+            Some((Along::Tabs, i)) => (self.page, tabs(self.page).get(i).map_or(self.page, |t| t.0)),
+            _ => (self.page, self.page),
+        }
+    }
+
+    /// Puts the highlight of an item where a press on it has got to. What is
+    /// chosen stays as it is.
+    fn mark_item(&mut self) {
+        let Some((Along::Item(i), n)) = self.sweep else { return };
+        match self.items.get_mut(i) {
+            Some(Item::Choice { at, .. }) => *at = Some(n),
+            Some(Item::Shapes { options, at }) => *at = options.get(n).map_or(*at, |o| o.0),
+            Some(Item::Pets { at, .. }) => *at = pets::pet(n),
+            Some(Item::Themes { active_preset, active_custom, custom }) => {
+                *active_preset = (n < PRESETS.len()).then_some(n);
+                *active_custom = n.checked_sub(PRESETS.len()).and_then(|n| custom.get(n)).map(|t| t.id.clone());
+            }
+            _ => {}
+        }
+    }
+
+    /// Puts the glass on the chosen section and tab.
+    fn mark(&self, ui: &Ui) -> Result<()> {
+        let (side, tab) = self.marked();
+        let at = SIDE_Y + section(side) as f32 * TAB;
+        self.thumbs[0].go(ui, (side != Page::Search).then_some((10.0, at + 3.0, SIDE - 20.0, TAB - 6.0)))?;
+        let tab = tabs(self.page).iter().position(|t| t.0 == tab).map(|i| within(tab_areas(self.page)[i], 2.0));
         self.thumbs[1].go(ui, tab)
+    }
+
+    /// Shows how far a press has got, without choosing anything yet.
+    fn show_sweep(&mut self, ui: &Ui) -> Result<()> {
+        self.mark_item();
+        self.draw(ui)
     }
 
 }
@@ -1266,6 +1374,45 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sidebar_ends_at_the_windows_edge() {
+        let y = SIDE_Y + TAB / 2.0;
+        assert_eq!(beside(SIDE / 2.0, y), Some(0));
+        assert_eq!(beside(-1.0, y), None);
+        assert_eq!(beside(SIDE, y), None);
+    }
+
+    #[test]
+    fn a_drag_reaches_what_is_closest_and_stops_at_the_ends() {
+        let rows = |at| closest((0..4).map(|i| (0.0, 100.0 + i as f32 * 40.0, 200.0, 40.0)), at);
+        assert_eq!(rows((50.0, 150.0)), Some(1));
+        assert_eq!(rows((-40.0, 150.0)), Some(1));
+        assert_eq!(rows((260.0, 150.0)), Some(1));
+        assert_eq!(rows((50.0, -20.0)), Some(0));
+        assert_eq!(rows((50.0, 900.0)), Some(3));
+        assert_eq!(closest(std::iter::empty(), (0.0, 0.0)), None);
+    }
+
+    #[test]
+    fn everything_to_choose_from_can_be_dragged_over() {
+        let pets = Item::Pets { at: None, now: Some(Animal::ALL[0]), names: vec![] };
+        let all = tiles(&pets, 100.0..600.0);
+        // One for each and one for none, without the button to name the pet.
+        assert_eq!(all.len(), Animal::ALL.len() + 1);
+        for (n, (area, pick)) in all.iter().enumerate() {
+            assert!(*pick == Pick::Pet(pets::pet(n)));
+            assert_eq!(closest(all.iter().map(|t| t.0), (area.0 + area.2 / 2.0, area.1 + area.3 / 2.0)), Some(n));
+        }
+
+        let themes = Item::Themes { active_preset: Some(0), active_custom: None, custom: vec![] };
+        assert_eq!(tiles(&themes, 0.0..600.0).len(), PRESETS.len());
+
+        let pills = Item::Choice { label: "Style".into(), note: String::new(), options: vec!["Island", "Notch"], at: Some(0), what: Which::Style };
+        let both = tiles(&pills, 100.0..158.0);
+        assert!(both[1].1 == Pick::Choose(Which::Style, 1));
+        assert_eq!((both[0].0 .1, both[0].0 .3), (100.0, 58.0));
+    }
 
     #[test]
     fn a_step_fits_without_scrolling() {

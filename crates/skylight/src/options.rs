@@ -538,7 +538,7 @@ impl App {
                 items.push(on(tr("Stretch when pulled"), c.stretchy, Pick::Stretchy, tr("Follows your fingers and springs back")));
             }
             Page::Pet => {
-                items.push(Item::Pets { now: c.pet, names: c.pet_names.clone() });
+                items.push(Item::Pets { at: c.pet, now: c.pet, names: c.pet_names.clone() });
                 if c.pet.is_some() {
                     items.push(on(tr("Pops up now and then"), c.visits, Pick::Visits, tr("Just to say hi. Not in calls or focus rounds")));
                     if c.visits {
