@@ -78,6 +78,16 @@ impl Ui {
         start(on, what, &s)
     }
 
+    /// Puts something in its place at once. Windows ignores `SetOffset` while a
+    /// spring still runs, even a stopped one, and leaves it where it was just
+    /// then. Only another animation takes over from a spring.
+    pub fn put<T: Param<CompositionObject>>(&self, on: T, to: Vector3) -> Result<()> {
+        let a = self.c.CreateVector3KeyFrameAnimation()?;
+        a.InsertKeyFrame(1.0, to)?;
+        a.SetDuration(ms(1))?;
+        start(on, "Offset", &a)
+    }
+
     /// For things that answer a finger, which swing a little more.
     pub fn lively<T: Param<CompositionObject>>(&self, on: T, what: &str, to: Vector3) -> Result<()> {
         let s = self.c.CreateSpringVector3Animation()?;
