@@ -20,6 +20,17 @@ macOS 13 or later, on Apple silicon or Intel.
 
 ## Install
 
+### With Homebrew
+
+```sh
+brew install --cask coppsary/tap/skylight
+```
+
+This also adds the `sky` command. Apple has not checked the app, so macOS still stops it the first
+time: allow it as in step 3 below. If you already have Skylight in Applications, delete it first.
+
+### With the disk image
+
 1. Download [skylight-macos.dmg](https://github.com/COPPSARY/skylight/releases/latest/download/skylight-macos.dmg) and open it.
 2. Drag Skylight onto Applications, and open it there.
 3. Apple has not checked the app, so macOS stops it the first time. Open **System Settings**, then
@@ -54,6 +65,15 @@ opens the download page. macOS may ask again for the permissions below, as Apple
 It does not at first. Turn on **Start at login** in the settings, under **General**.
 
 ## Remove
+
+Installed with Homebrew: run this. It also takes its entries out of the AI tools' settings. Add `--zap`
+to remove your settings too.
+
+```sh
+brew uninstall --cask skylight
+```
+
+Installed with the disk image:
 
 1. Run this, which takes its entries out of the AI tools' settings and turns off starting at login:
 

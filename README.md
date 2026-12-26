@@ -64,21 +64,35 @@ macOS and Linux need [a little](docs/macos.md#what-is-different) [more](docs/lin
 
 ### Windows
 
-Open [SkylightSetup.exe][exe]. No administrator rights needed. Windows may warn you, because the
+```sh
+winget install COPPSARY.Skylight
+```
+
+Or open [SkylightSetup.exe][exe]. No administrator rights needed. Windows may warn you, because the
 programs are not signed.
 
 [Full Windows guide](docs/windows.md): scripts, updating, removing, problems
 
 ### macOS
 
-Open [skylight-macos.dmg][dmg], drag Skylight onto Applications and open it there. macOS stops it the
+```sh
+brew install --cask coppsary/tap/skylight
+```
+
+Or open [skylight-macos.dmg][dmg], drag Skylight onto Applications and open it there. macOS stops it the
 first time: allow it in System Settings, under Privacy & Security, with **Open Anyway**.
 
 [Full macOS guide](docs/macos.md): permissions, the notch, what is different, removing, problems
 
 ### Linux
 
-Download [skylight-linux-x86_64.tar.gz][tar], then run this where you saved it. No root needed:
+On Arch Linux, install [skylight-bin](https://aur.archlinux.org/packages/skylight-bin) from the AUR:
+
+```sh
+yay -S skylight-bin
+```
+
+Elsewhere, download [skylight-linux-x86_64.tar.gz][tar], then run this where you saved it. No root needed:
 
 ```sh
 tar -xzf skylight-linux-x86_64.tar.gz

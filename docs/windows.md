@@ -17,6 +17,15 @@ Windows 11 on a 64-bit Intel or AMD computer. No administrator rights.
 
 ## Install
 
+### With winget
+
+```sh
+winget install COPPSARY.Skylight
+```
+
+It adds the `sky` command and opens at sign-in. Open it from the Start menu the first time.
+Update it with `winget upgrade COPPSARY.Skylight`, or from the island.
+
 ### With the setup
 
 1. Download [SkylightSetup.exe](https://github.com/COPPSARY/skylight/releases/latest/download/SkylightSetup.exe) and open it.
@@ -53,6 +62,7 @@ It does, unless you turn off **Start with Windows** in the settings, under **Gen
 
 ## Remove
 
+- Installed with winget: run `winget uninstall COPPSARY.Skylight`, or use **Installed apps**.
 - Installed with the setup: use **Installed apps** in the Windows settings.
 - Installed with the scripts: run `uninstall.ps1`. Add `-Settings` to remove your settings too.
 

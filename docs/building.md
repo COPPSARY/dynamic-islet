@@ -71,3 +71,15 @@ and `SHA256SUMS.txt` in it, under those names, and a tag such as `v1.2.3`.
 
 Publishing also updates the [website](https://coppsary.github.io/skylight.website/) a few minutes later. Its home page shows
 the first sentence of up to four points under **New**, so put what matters most first.
+
+Publishing also starts the [Packages](../.github/workflows/packages.yml) workflow, which sends the
+release to the stores. `packaging/publish.sh` fills in the version and checksums. A store is left out
+until its secret is set in the repository:
+
+| Store | Secret | Before the first time |
+|---|---|---|
+| Homebrew | `HOMEBREW_TAP_TOKEN`, which may write to the tap | Make the public repository `COPPSARY/homebrew-tap` |
+| AUR | `AUR_SSH_KEY` | Make an AUR account and add the public half of the key |
+| winget | `WINGET_TOKEN`, a classic token with `public_repo` | Its first pull request is checked by hand at `microsoft/winget-pkgs` |
+
+To send out a release that was published before, run the workflow by hand with its tag.
