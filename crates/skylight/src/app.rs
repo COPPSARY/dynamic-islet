@@ -157,6 +157,8 @@ enum Timer {
     Remind,
     /// Whether something was copied, where the system does not say.
     Clips,
+    /// What is told about an AI tool changes, or is over.
+    Step,
 }
 
 pub struct App {
@@ -461,7 +463,7 @@ pub fn run() -> Result<()> {
                 }
                 // If this fails, the switch in settings stays off and says why
                 // when clicked.
-                let _ = connect::renew(tool, a.config.commands);
+                let _ = connect::renew(tool, a.extra());
             } else if on && found {
                 a.pending.push(connect::Pending { tool, trouble: None });
             }
@@ -827,7 +829,7 @@ impl App {
         let split = self.split();
         let wanted = match view {
             _ if self.pet.is_none() => false,
-            View::Compact { .. } => true,
+            View::Compact { .. } | View::Step { .. } => true,
             View::Bar { .. } => split || self.extras.width() > 0.0 || self.parts(view) != (0.0, 0.0),
             View::Idle => split && !self.state.quiet,
             _ => false,
@@ -929,6 +931,7 @@ impl App {
             View::Idle if self.state.quiet => (IDLE.0, 0.0),
             View::Idle => IDLE,
             View::Compact { main, .. } => self.views.get(main).map_or(IDLE, |a| a.size(Form::Compact)),
+            View::Step { .. } => self.views.ai.as_ref().map_or(IDLE, |a| a.size(Form::Step)),
             View::Bar { .. } => {
                 let (music, ai) = self.parts(view);
                 // Split round a camera, they are counted in its two sides.
@@ -962,6 +965,7 @@ impl App {
         // A question or a piece of news takes the whole card.
         let news = self.views.ai.as_ref().is_some_and(Ai::has_news);
         self.state.paired = split && self.state.sides() == (true, true) && !news;
+        self.follow_steps();
         self.extras()?;
         // Split, they are part of the two sides, not a length of their own.
         let own = if split { 0.0 } else { self.extras.width() };
@@ -1008,6 +1012,7 @@ impl App {
                 View::Hidden | View::Idle => (None, None),
                 View::Compact { main, bubble } => (Some((main, Form::Compact)), bubble),
                 View::Expanded(kind) => (Some((kind, Form::Expanded)), None),
+                View::Step { bubble } => (Some((Kind::Ai, Form::Step)), bubble),
                 View::Bar { bubble, .. } => (None, bubble),
             };
             // Split and short, each side is half of the small pill, or with one
@@ -1060,13 +1065,14 @@ impl App {
         self.seam.show(&self.ui, halves)?;
 
         let open = matches!(view, View::Expanded(_));
+        let telling = matches!(view, View::Step { .. });
         // Split and closed, everything is in the row of the camera. Else it is
-        // below it.
-        let beside = split && !open;
+        // below it, as is a line of text, which cannot be split.
+        let beside = split && !open && !telling;
         let lift = if beside { (row(below) - PILL) / 2.0 } else { below };
         self.main.lower(&self.ui, lift)?;
         // The views stay in the middle of what the pet leaves them.
-        self.main.shift(&self.ui, if split { 0.0 } else { -den / 2.0 })?;
+        self.main.shift(&self.ui, if split && !telling { 0.0 } else { -den / 2.0 })?;
         self.bubble.hang(&self.ui, if beside { 0.0 } else { below })?;
         self.bubble.lower(&self.ui, if beside { lift } else { 0.0 })?;
         // Under the camera the closed bar keeps the pill's round, though the
@@ -1096,7 +1102,8 @@ impl App {
         self.start_x = start;
         if !open {
             self.rested = size.0;
-            if size.1 > 0.0 {
+            // A line that is there for a moment does not count as its width.
+            if size.1 > 0.0 && !telling {
                 self.usual = size.0;
             }
         }
@@ -1124,9 +1131,9 @@ impl App {
             self.geared = geared;
             self.gear.show(&self.ui, geared)?;
         }
-        let out = geared || matches!(view, View::Compact { bubble: Some(_), .. } | View::Bar { bubble: Some(_), .. });
+        let out = geared || matches!(view, View::Compact { bubble: Some(_), .. } | View::Bar { bubble: Some(_), .. } | View::Step { bubble: Some(_) });
         let long = match view {
-            View::Compact { bubble: Some(kind), .. } | View::Bar { bubble: Some(kind), .. } => {
+            View::Compact { bubble: Some(kind), .. } | View::Bar { bubble: Some(kind), .. } | View::Step { bubble: Some(kind) } => {
                 self.views.get(kind).map_or(PILL, |a| a.ball())
             }
             _ => PILL,
@@ -1151,7 +1158,7 @@ impl App {
 
         let from = left(wide) + shift;
         let bar = match view {
-            View::Compact { .. } | View::Bar { .. } => true,
+            View::Compact { .. } | View::Bar { .. } | View::Step { .. } => true,
             View::Idle => !self.state.quiet,
             _ => false,
         };
@@ -1464,9 +1471,15 @@ impl App {
         if let ai::Update::Activity(a) = &mut update {
             a.reply = a.reply.take().filter(|_| self.config.replies);
         }
+        if let ai::Update::Step(_, step) = &mut update {
+            if !self.config.step_files {
+                step.hide_file();
+            }
+        }
         if self.views.ai.is_none() {
             let mut view = Ai::new(&self.ui, &self.main, &self.bubble)?;
             view.numbers = self.config.numbers;
+            view.steps = self.config.steps;
             self.views.ai = Some(view);
         }
         let Some(view) = &mut self.views.ai else { return Ok(()) };
@@ -1499,6 +1512,18 @@ impl App {
         }
         self.shown = None;
         self.refresh()
+    }
+
+    /// Whether the closed island tells of a step now, and when to look again.
+    fn follow_steps(&mut self) {
+        // Over a window in the way only if alerts may do that too.
+        let hidden = self.unseen() || (self.state.away() && !self.config.alerts);
+        let wait = self.views.ai.as_ref().and_then(Ai::telling_for);
+        self.state.telling = !hidden && self.views.ai.as_ref().is_some_and(Ai::telling);
+        match wait {
+            Some(wait) => self.start(Timer::Step, wait + Duration::from_millis(10)),
+            None => self.stop(Timer::Step),
+        }
     }
 
     fn wanted(&self, tool: usize) -> bool {
@@ -2368,8 +2393,9 @@ impl App {
         }
         let den = self.den(view);
         match view {
-            View::Compact { bubble: Some(kind), .. } | View::Bar { bubble: Some(kind), .. } if beyond => Some(kind),
+            View::Compact { bubble: Some(kind), .. } | View::Bar { bubble: Some(kind), .. } | View::Step { bubble: Some(kind) } if beyond => Some(kind),
             View::Compact { main, .. } => Some(main),
+            View::Step { .. } => Some(Kind::Ai),
             View::Bar { music, ai, .. } => {
                 let edge = match self.camera.filter(|_| self.split()) {
                     // Split, the middle of the camera parts the two.
@@ -2574,7 +2600,9 @@ impl App {
         self.stop(Timer::Open);
         if let Some(view) = &mut self.views.ai {
             view.drop_asks();
+            view.hush();
         }
+        let told = matches!(self.state.view(), View::Step { .. });
         if matches!(self.state.view(), View::Expanded(_)) {
             self.state.close();
             self.parked = os::pointer();
@@ -2582,6 +2610,8 @@ impl App {
             self.start(Timer::Close, CALLED);
         } else if self.state.peeking() {
             self.state.peek(false);
+        } else if told && self.state.away() {
+            // Only the line was there, so it is all that goes.
         } else {
             self.state.hide();
         }
@@ -2809,6 +2839,12 @@ impl App {
             self.asked()?;
         } else if id == Timer::Desks as usize {
             self.desks()?;
+        } else if id == Timer::Step as usize {
+            self.stop(Timer::Step);
+            if let Some(view) = &mut self.views.ai {
+                view.tell_on(&self.ui)?;
+            }
+            self.refresh()?;
         } else if id == Timer::Alert as usize {
             // While being read or waiting for an answer, look again shortly.
             if self.hover || self.typing() || self.views.ai.as_ref().is_some_and(Ai::has_asks) {
@@ -2875,6 +2911,10 @@ impl App {
             self.later.push(Kind::Connect);
         }
         self.mind.stir(Instant::now());
+        // It comes before what a tool is doing, which is old news afterwards.
+        if let Some(view) = &mut self.views.ai {
+            view.hush();
+        }
         self.state.alert(kind);
         self.start(Timer::Alert, match kind {
             Kind::Status if self.views.status.as_ref().is_some_and(StatusView::is_github) => ALERT,

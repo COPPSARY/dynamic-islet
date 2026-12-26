@@ -47,6 +47,8 @@ pub enum View {
     /// Wide bar with a part for music and one for AI usage. The bubble holds
     /// anything else that is live.
     Bar { music: bool, ai: bool, bubble: Option<Kind> },
+    /// Closed, with a line about what an AI tool does in place of the bar.
+    Step { bubble: Option<Kind> },
     Expanded(Kind),
 }
 
@@ -77,6 +79,9 @@ pub struct State {
     pub paired: bool,
     /// The user's own things are on the wide bar.
     pub extra: bool,
+    /// There is something to tell about an AI tool at work. It is for whoever
+    /// just sent a prompt, so it also shows over the window in the way.
+    pub telling: bool,
 }
 
 impl State {
@@ -99,6 +104,9 @@ impl State {
     pub fn view(&self) -> View {
         if let Some(kind) = self.alert.or(self.expanded) {
             return View::Expanded(kind);
+        }
+        if self.telling && !self.hidden && !self.no_ai && !self.ai_off_bar {
+            return View::Step { bubble: self.live.iter().copied().find(|k| *k != Kind::Ai) };
         }
         if self.hidden || self.away() {
             return View::Hidden;
@@ -166,6 +174,7 @@ impl State {
     pub fn expand(&mut self, under: Option<Kind>) {
         match self.view() {
             View::Compact { main, .. } => self.expanded = under.or(Some(main)),
+            View::Step { .. } => self.expanded = under.or(Some(Kind::Ai)),
             View::Bar { music, ai, bubble } => {
                 let first = if music { Some(Kind::Music) } else if ai { Some(Kind::Ai) } else { bubble };
                 // With only the user's own things on it, what is ready.
@@ -313,6 +322,37 @@ impl Edge {
 mod tests {
     use super::*;
     use Kind::*;
+
+    #[test]
+    fn a_step_takes_the_place_of_the_bar_and_gives_way_to_all_else() {
+        for wide in [false, true] {
+            let mut s = with(&[Music, Ai]);
+            s.wide = wide;
+            let before = s.view();
+            s.telling = true;
+            assert_eq!(s.view(), View::Step { bubble: Some(Music) });
+            // Over a window in the way, but not where the user put it away.
+            s.tuck(true);
+            assert_eq!(s.view(), View::Step { bubble: Some(Music) });
+            s.tuck(false);
+            s.alert(Notice);
+            assert_eq!(s.view(), View::Expanded(Notice));
+            s.alert_over();
+            s.expand(None);
+            assert_eq!(s.view(), View::Expanded(Ai));
+            s.close();
+            s.hide();
+            assert_eq!(s.view(), View::Hidden);
+            s.reveal();
+            for off in [|s: &mut State| s.no_ai = true, |s: &mut State| s.ai_off_bar = true] {
+                off(&mut s);
+                assert!(!matches!(s.view(), View::Step { .. }));
+                (s.no_ai, s.ai_off_bar) = (false, false);
+            }
+            s.telling = false;
+            assert_eq!(s.view(), before);
+        }
+    }
 
     fn with(kinds: &[Kind]) -> State {
         let mut s = State::default();

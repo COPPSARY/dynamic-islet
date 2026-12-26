@@ -33,6 +33,7 @@ pub mod plugin;
 pub mod reminder;
 pub mod run;
 pub mod status;
+mod telling;
 pub mod tick;
 pub mod todo;
 pub mod touch;
@@ -92,6 +93,8 @@ pub enum Form {
     /// The small pill spread round a camera, from one canvas x to another:
     /// what it has on the left at one end, the rest at the other.
     Wings(f32, f32),
+    /// As high as the small pill, with a line about what a tool does.
+    Step,
     Expanded,
 }
 

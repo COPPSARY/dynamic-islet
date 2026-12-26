@@ -308,8 +308,8 @@ impl Plugins {
         let logo = card.logo.as_ref().filter(|_| card.icon.is_empty());
         match self.form {
             // Nobody sees it then.
-            Form::Hidden | Form::Bar(_) | Form::Wings(..) if !card.live => Ok(()),
-            Form::Hidden | Form::Bar(_) | Form::Wings(..) => self.bubble.redraw(ui, |c| {
+            Form::Hidden | Form::Bar(_) | Form::Wings(..) | Form::Step if !card.live => Ok(()),
+            Form::Hidden | Form::Bar(_) | Form::Wings(..) | Form::Step => self.bubble.redraw(ui, |c| {
                 let middle = (PILL / 2.0, PILL / 2.0);
                 if let Some(logo) = logo {
                     return parts::logo(ui, c, logo, middle, 24.0);

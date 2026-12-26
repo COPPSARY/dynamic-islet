@@ -186,7 +186,7 @@ impl Call {
             h => format!("{h}:{:02}:{:02}", long / 60 % 60, long % 60),
         };
         match self.form {
-            Form::Hidden | Form::Bar(_) | Form::Wings(..) => {
+            Form::Hidden | Form::Bar(_) | Form::Wings(..) | Form::Step => {
                 self.bubble.redraw(ui, |c| tinted(c, glyph, (PILL / 2.0, PILL / 2.0), 20.0, tint, 1.0))
             }
             Form::Compact => self.pill.redraw(ui, |c| {

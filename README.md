@@ -25,7 +25,7 @@ when you point at it, and gets out of the way of your windows.
 ## Features
 
 - **Music:** controls, synced lyrics, every player in one place, and a volume for each app.
-- **AI tools:** usage limits, sessions and replies. Answer questions and permission requests from the island.
+- **AI tools:** usage limits, sessions, replies and what they are doing. Answer questions and permission requests from the island.
 - **Builds and tests:** put `sky` in front of a command to see when it passes or fails.
 - **Calls:** time, volume and mute while your microphone is in use, and who is talking.
 - **Alerts:** battery, low memory, Bluetooth devices that move as they connect, with the battery of each earbud and the case, and notifications from the apps you pick.
@@ -147,7 +147,8 @@ The [user guide](docs/guide.md) has the rest.
 
 **AI tools.** Replies of finished sessions, questions, and commands waiting for your permission, go from the
 tool to the island on this PC only. What you write back goes only to the tool you answer. All of it
-is kept in memory, never saved. Prompts and account tokens are never passed on. Settings can turn reply text off, or hide
+is kept in memory, never saved. Prompts and account tokens are never passed on. Of what a tool is doing, only the kind of step and
+the name of the file are passed on, never the command, the search or the whole path. Settings can turn that or reply text off, or hide
 the island from screen sharing (not on Linux).
 
 **Voice chat.** The voice chat app tells the island who is in your channel and who is talking. This is

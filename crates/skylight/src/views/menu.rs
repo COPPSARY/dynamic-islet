@@ -217,6 +217,9 @@ pub enum Pick {
     /// Ask here before each command of the third tool.
     Commands,
     Replies,
+    /// What the AI tools are doing, and in which file.
+    Steps,
+    StepFiles,
     /// AI usage in the bar.
     Usage,
     Numbers,

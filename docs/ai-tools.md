@@ -3,6 +3,7 @@
 [← Back to the README](../README.md) · [User guide](guide.md) · [Calls](calls.md)
 
 - [Usage](#usage)
+- [What a tool is doing](#what-a-tool-is-doing)
 - [Answer from the island](#answer-from-the-island)
 - [Connecting](#connecting)
 
@@ -12,6 +13,28 @@ The bar shows how much of the 5-hour limit each tool has used, as a percentage, 
 ring if you turn **Show usage as numbers** off. Open it for the
 weekly limit and a list of sessions. When a session finishes, a preview of its
 reply appears. Hover to read it all.
+
+## What a tool is doing
+
+Right after you send a prompt, the closed island says so for a few seconds, such as "Claude is working
+on my-site". When the tool goes on to do something, it says that instead: "Claude updating Hero.tsx",
+"running tests" or "searching the web". Then the bar is as it was, with the small sign that
+something is working.
+
+It does not come back for every step. In a long turn it says what the tool is at about every minute and a
+half at most. With several sessions of one tool, the folder is behind it. Questions, permission requests
+and other alerts go first.
+
+It also shows while the tool's own window is in front, and over a window in the island's place. The second
+follows **Alerts while hidden** in settings.
+
+- **Show what they are doing**, under "AI tools", turns it off.
+- **With the name of the file** leaves the name out: "Claude updating a file".
+
+When it shows depends on the tool. The hooked tool and the third tool tell each step as it begins, with one more entry
+in their settings, which is only there while this is on. It starts a small program for each step.
+The third tool waits for that program, which takes a moment; the hooked tool does not. The tool that keeps logs
+needs no entry, but its log is only looked at every few seconds, so there the line can come up to eight seconds late.
 
 ## Answer from the island
 
