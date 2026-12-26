@@ -93,7 +93,8 @@ It is built from the same code, and looks and works the same as on Windows, apar
 |---|---|
 | Where it sits | On a Mac with a notch: below the menu bar in Island style, hanging from the camera in Notch style. At the top edge otherwise |
 | Auto hide | Off at first, as app windows are nearly always under it |
-| Shortcuts | Control+Option+I, M and P |
+| Shortcuts | Control+Option+I, M, P and H |
+| Clipboard | macOS does not say when something was copied, so while the card is on, Skylight checks twice a second whether there is something new. macOS may ask whether Skylight may read what you copied from other apps |
 | Settings | Click the gear, or open the app again from Finder or Spotlight |
 | Notifications from other apps | Not available. macOS does not let an app read them |
 | Volume for each app | Not available. The main volume and the output can be changed |

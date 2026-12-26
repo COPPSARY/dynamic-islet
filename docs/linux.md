@@ -139,6 +139,7 @@ It looks and works the same as on Windows, but the desktop keeps some things fro
 | Glass | Clear instead of blurred on KDE Plasma, and elsewhere without the extension |
 | Screenshots | It cannot be left out of screenshots and screen sharing |
 | Shortcuts | Added to the custom shortcuts of GNOME, or the global shortcuts of KDE Plasma |
+| Clipboard | It hears of copies through X11. On Wayland, the desktop passes on what other apps copy, and some may only do so while an X11 window is in use |
 | Chat messages | No photo, and the desktop decides whether it shows a pop-up |
 | Voice chat sign-in | Kept in a file only you can read, but not encrypted |
 | Its own memory use | About 15 to 25 MB |
@@ -166,7 +167,7 @@ It looks and works the same as on Windows, but the desktop keeps some things fro
 | An update was not installed | The version you had is kept. Click **Open page**, download the package and install it. The new version may need a newer system than yours |
 | It covers the clock | Set **Auto hide** to **Always**, under **Island** |
 | The waveform is flat, or volume and calls do not work | Install the programs [above](#what-it-needs). Your sound has to run through PipeWire |
-| Shortcuts do nothing | They need KDE Plasma, or GNOME and `gsettings`. On another desktop, add a shortcut that runs `~/.local/share/Skylight/skylight --key 1`: 1 opens or closes, 2 is the next player, 3 plays or pauses |
+| Shortcuts do nothing | They need KDE Plasma, or GNOME and `gsettings`. On another desktop, add a shortcut that runs `~/.local/share/Skylight/skylight --key 1`: 1 opens or closes, 2 is the next player, 3 plays or pauses, 4 opens the clipboard |
 | `sky` is not found | Sign out and in again, or add `~/.local/bin` to your `PATH` |
 
 Something else? [Open an issue](https://github.com/COPPSARY/skylight/issues/new/choose), and say which
