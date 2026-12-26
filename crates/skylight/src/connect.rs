@@ -10,6 +10,12 @@ const EVENTS: [&str; 9] = [
     "SessionStart", "UserPromptSubmit", "PostToolUse", "PermissionRequest", "Notification", "Stop", "StopFailure",
     "Interrupt", "SessionEnd",
 ];
+/// Steps worth telling, which are told as they begin. Anything else does not
+/// start the hook program.
+const STEPS: &str = "Edit|MultiEdit|Write|NotebookEdit|Read|Bash|PowerShell|Grep|Glob|WebSearch|WebFetch|Task|Agent";
+/// The same for the third tool. Its commands are left out where they are asked
+/// about, so that only one entry of ours has a say in them.
+const AGENT_STEPS: &str = "write_to_file|replace_file_content|multi_replace_file_content|view_file|grep_search|find_by_name|list_dir|search_web|read_url_content";
 /// Our entry where a file has one entry for each program.
 const OURS: &str = "skylight";
 /// How long a tool lets the user think, and a finished session stay open for a
@@ -19,6 +25,15 @@ const REPLIES: u32 = 3600;
 /// What the terminal says when a reply comes in, in place of "Stop hook feedback".
 /// Versions that do not know the setting ignore it.
 const REPLIED: &str = "Reply from Skylight";
+
+/// What the user wants from the tools besides the usual.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Extra {
+    /// Ask on the island before each command of the third tool.
+    pub commands: bool,
+    /// Hear of each step as it begins.
+    pub steps: bool,
+}
 
 /// A tool still waiting for a choice, or for another try.
 pub struct Pending {
@@ -174,12 +189,12 @@ fn installed_commands_in(text: &str) -> Option<bool> {
 
 /// Connects a tool, or brings the entries of an older version up to date.
 /// For tool 2, any previously authorized command-interception policy in the
-/// tool's own settings file takes precedence over `commands` so editing
+/// tool's own settings file takes precedence over `extra` so editing
 /// `settings.txt` while Skylight is closed cannot alter command permissions.
-pub fn renew(tool: usize, commands: bool) -> io::Result<()> {
+pub fn renew(tool: usize, extra: Extra) -> io::Result<()> {
     let path = settings(tool);
     let exe = target().to_string_lossy().replace('\\', "/");
-    renew_at(&path, &exe, tool, commands, |current| {
+    renew_at(&path, &exe, tool, extra, |current| {
         // Elsewhere an installer brings a newer hook program; on a Mac the app does.
         if cfg!(target_os = "macos") || !current || !target().exists() {
             place()?;
@@ -192,44 +207,45 @@ pub fn renew(tool: usize, commands: bool) -> io::Result<()> {
 /// `place` is told whether the entries are current. It comes before the tool is
 /// pointed at the hook program, so one that fails is tried again the next time.
 fn renew_at(
-    path: &Path, exe: &str, tool: usize, fallback_commands: bool, place: impl FnOnce(bool) -> io::Result<()>,
+    path: &Path, exe: &str, tool: usize, extra: Extra, place: impl FnOnce(bool) -> io::Result<()>,
 ) -> io::Result<bool> {
     let text = fs::read_to_string(path).unwrap_or_default();
-    let effective_commands = if tool == 2 {
+    let commands = if tool == 2 {
         // Only preserve command interception when positively established from
         // the existing hook entry; never fall back to settings.txt during
         // startup renewal.
         installed_commands_in(&text).unwrap_or(false)
     } else {
-        fallback_commands
+        extra.commands
     };
+    let extra = Extra { commands, ..extra };
     let current = parse_settings_json(&text).is_some_and(|now| {
         let mut new = now.clone();
         remove(&mut new);
-        add(&mut new, exe, tool, effective_commands).is_ok() && new == now
+        add(&mut new, exe, tool, extra).is_ok() && new == now
     });
     place(current)?;
     if !current {
-        write(path, Some(exe), tool, effective_commands)?;
+        write(path, Some(exe), tool, extra)?;
         return Ok(true);
     }
     Ok(false)
 }
 
-pub fn set(tool: usize, on: bool, commands: bool) -> io::Result<()> {
+pub fn set(tool: usize, on: bool, extra: Extra) -> io::Result<()> {
     let exe = if on { Some(place()?) } else { None };
-    write(&settings(tool), exe.as_deref(), tool, commands)
+    write(&settings(tool), exe.as_deref(), tool, extra)
 }
 
 /// Takes our entries out of every tool.
 pub fn leave() {
     for tool in (0..TOOLS.len()).filter(|t| present(*t)) {
-        let _ = set(tool, false, false);
+        let _ = set(tool, false, Extra::default());
     }
 }
 
 /// Rewrites one settings file, with our entries for `exe` or without them.
-fn write(path: &Path, exe: Option<&str>, tool: usize, commands: bool) -> io::Result<()> {
+fn write(path: &Path, exe: Option<&str>, tool: usize, extra: Extra) -> io::Result<()> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -249,7 +265,7 @@ fn write(path: &Path, exe: Option<&str>, tool: usize, commands: bool) -> io::Res
     let mut all: Map<String, Value> = if body.trim().is_empty() { Map::new() } else { serde_json::from_str(body)? };
     remove(&mut all);
     if let Some(exe) = exe {
-        add(&mut all, exe, tool, commands)?;
+        add(&mut all, exe, tool, extra)?;
         // Not over the copy from before we first came.
         if path.exists() && !has_skylight_entry(&text, tool, false) {
             fs::write(path.with_extension("json.before-skylight"), &text)?;
@@ -300,13 +316,13 @@ fn place() -> io::Result<String> {
     Ok(to.to_string_lossy().replace('\\', "/"))
 }
 
-fn add(all: &mut Map<String, Value>, exe: &str, tool: usize, commands: bool) -> io::Result<()> {
+fn add(all: &mut Map<String, Value>, exe: &str, tool: usize, extra: Extra) -> io::Result<()> {
     let odd = || io::Error::other(tr("unexpected settings layout"));
     // For tools that take one line instead of a program and its arguments.
     let line = |mode: &str| if exe.contains(' ') { format!("\"{exe}\" {mode}") } else { format!("{exe} {mode}") };
     let run = |mode: &str, time: u32| json!({ "type": "command", "command": line(&format!("{mode} {tool}")), "timeout": time });
     if tool == 2 {
-        let asks = if commands { "^(ask_question|run_command)$" } else { "^ask_question$" };
+        let asks = if extra.commands { "^(ask_question|run_command)$" } else { "^ask_question$" };
         let ours = all.entry(OURS).or_insert_with(|| json!({})).as_object_mut().ok_or_else(odd)?;
         ours.entry("PreInvocation").or_insert_with(|| json!([])).as_array_mut().ok_or_else(odd)?.push(run("event", 5));
         ours.entry("PreToolUse")
@@ -314,6 +330,10 @@ fn add(all: &mut Map<String, Value>, exe: &str, tool: usize, commands: bool) -> 
             .as_array_mut()
             .ok_or_else(odd)?
             .push(json!({ "matcher": asks, "hooks": [run("ask", ASKS)] }));
+        if let Some(list) = ours["PreToolUse"].as_array_mut().filter(|_| extra.steps) {
+            let steps = if extra.commands { format!("^({AGENT_STEPS})$") } else { format!("^({AGENT_STEPS}|run_command)$") };
+            list.push(json!({ "matcher": steps, "hooks": [run("step", 5)] }));
+        }
         ours.entry("Stop").or_insert_with(|| json!([])).as_array_mut().ok_or_else(odd)?.push(run("reply", ASKS));
         return Ok(());
     }
@@ -335,6 +355,9 @@ fn add(all: &mut Map<String, Value>, exe: &str, tool: usize, commands: bool) -> 
             _ => json!({ "type": "command", "command": exe, "args": ["event"], "async": true }),
         };
         push(event, json!({ "hooks": [entry] }))?;
+    }
+    if extra.steps {
+        push("PreToolUse", json!({ "matcher": STEPS, "hooks": [{ "type": "command", "command": exe, "args": ["step"], "async": true }] }))?;
     }
     // Never replace a status line the user made.
     if !all.contains_key("statusLine") {
@@ -415,6 +438,10 @@ fn remove(all: &mut Map<String, Value>) {
 mod tests {
     use super::*;
 
+    const NONE: Extra = Extra { commands: false, steps: false };
+    const ASKED: Extra = Extra { commands: true, steps: false };
+    const STEPPED: Extra = Extra { commands: false, steps: true };
+
     #[test]
     fn only_failed_tools_still_need_an_answer() {
         let mut pending: Vec<_> = (0..3).map(|tool| Pending { tool, trouble: None }).collect();
@@ -445,7 +472,7 @@ mod tests {
             "statusLine": { "type": "command", "command": "my-line" }
         }));
         let mut all = mine.clone();
-        add(&mut all, "C:/x/skylight-hook.exe", 0, false).unwrap();
+        add(&mut all, "C:/x/skylight-hook.exe", 0, NONE).unwrap();
         assert_eq!(all["hooks"]["Stop"].as_array().unwrap().len(), 2);
         assert_eq!(all["statusLine"]["command"], "my-line");
         remove(&mut all);
@@ -459,18 +486,18 @@ mod tests {
         let file = dir.join("settings.json");
         let mine = "{\n  \"theme\": \"dark\"\n}\n";
         fs::write(&file, mine).unwrap();
-        write(&file, Some("C:/x/skylight-hook.exe"), 0, false).unwrap();
+        write(&file, Some("C:/x/skylight-hook.exe"), 0, NONE).unwrap();
         assert!(has_skylight_entry(&fs::read_to_string(&file).unwrap(), 0, false));
         assert_eq!(fs::read_to_string(dir.join("settings.json.before-skylight")).unwrap(), mine);
-        write(&file, None, 0, false).unwrap();
+        write(&file, None, 0, NONE).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), mine);
         for odd in ["", "\u{feff}{}"] {
             fs::write(&file, odd).unwrap();
-            write(&file, Some("C:/x/skylight-hook.exe"), 0, false).unwrap();
+            write(&file, Some("C:/x/skylight-hook.exe"), 0, NONE).unwrap();
             assert!(has_skylight_entry(&fs::read_to_string(&file).unwrap(), 0, false));
         }
         fs::write(&file, "{ // not plain json").unwrap();
-        assert!(write(&file, Some("x/skylight-hook.exe"), 0, false).is_err());
+        assert!(write(&file, Some("x/skylight-hook.exe"), 0, NONE).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), "{ // not plain json");
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -479,11 +506,11 @@ mod tests {
     fn entries_from_the_old_name_are_replaced() {
         let mine = object(json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "my-own" }] }] } }));
         let (mut old, mut new) = (mine.clone(), mine.clone());
-        add(&mut old, "C:/x/island-hook.exe", 0, false).unwrap();
-        add(&mut new, "C:/y/skylight-hook.exe", 0, false).unwrap();
+        add(&mut old, "C:/x/island-hook.exe", 0, NONE).unwrap();
+        add(&mut new, "C:/y/skylight-hook.exe", 0, NONE).unwrap();
         remove(&mut old);
         assert_eq!(old, mine);
-        add(&mut old, "C:/y/skylight-hook.exe", 0, false).unwrap();
+        add(&mut old, "C:/y/skylight-hook.exe", 0, NONE).unwrap();
         assert_eq!(old, new);
     }
 
@@ -492,7 +519,7 @@ mod tests {
         let mut all = Map::new();
         for _ in 0..2 {
             remove(&mut all);
-            add(&mut all, "C:/x/skylight-hook.exe", 0, false).unwrap();
+            add(&mut all, "C:/x/skylight-hook.exe", 0, NONE).unwrap();
         }
         assert_eq!(all["hooks"].as_object().unwrap().len(), EVENTS.len());
         assert_eq!(all["hooks"]["Stop"].as_array().unwrap().len(), 1);
@@ -510,7 +537,7 @@ mod tests {
         ];
         for (tool, mine) in mine.into_iter().map(object).enumerate() {
             let mut all = mine.clone();
-            add(&mut all, "C:/a b/skylight-hook.exe", tool, false).unwrap();
+            add(&mut all, "C:/a b/skylight-hook.exe", tool, NONE).unwrap();
             assert!(Value::Object(all.clone()).to_string().contains("ask"));
             remove(&mut all);
             assert_eq!(all, mine);
@@ -520,7 +547,7 @@ mod tests {
     #[test]
     fn nothing_is_made_for_a_tool_that_was_never_connected() {
         let file = std::env::temp_dir().join(format!("skylight-none-{}", std::process::id())).join("hooks.json");
-        write(&file, None, 1, false).unwrap();
+        write(&file, None, 1, NONE).unwrap();
         assert!(!file.parent().unwrap().exists());
     }
 
@@ -528,9 +555,57 @@ mod tests {
     fn commands_are_asked_about_only_when_wanted() {
         for commands in [false, true] {
             let mut all = Map::new();
-            add(&mut all, "C:/x/skylight-hook.exe", 2, commands).unwrap();
+            add(&mut all, "C:/x/skylight-hook.exe", 2, Extra { commands, steps: true }).unwrap();
             assert_eq!(all[OURS]["PreToolUse"][0]["matcher"].as_str().unwrap().contains("run_command"), commands);
+            // Never two entries of ours for one call, and the wish is still read from the first.
+            assert_eq!(all[OURS]["PreToolUse"][1]["matcher"].as_str().unwrap().contains("run_command"), !commands);
+            assert_eq!(installed_commands_in(&Value::Object(all).to_string()), Some(commands));
         }
+    }
+
+    #[test]
+    fn steps_are_heard_only_when_wanted() {
+        for tool in [0, 2] {
+            let (mut with, mut without) = (Map::new(), Map::new());
+            add(&mut with, "C:/a b/skylight-hook.exe", tool, STEPPED).unwrap();
+            add(&mut without, "C:/a b/skylight-hook.exe", tool, NONE).unwrap();
+            let text = |all: &Map<String, Value>| Value::Object(all.clone()).to_string();
+            assert!(!text(&without).contains("step"), "tool {tool}");
+            assert!(text(&with).contains("step") && has_skylight_entry(&text(&with), tool, false), "tool {tool}");
+            remove(&mut with);
+            assert!(with.is_empty(), "tool {tool}");
+        }
+        // It runs beside the tool, which does not wait for it.
+        let mut all = Map::new();
+        add(&mut all, "C:/x/skylight-hook.exe", 0, STEPPED).unwrap();
+        assert_eq!(all["hooks"]["PreToolUse"][0]["hooks"][0]["async"], true);
+    }
+
+    #[test]
+    fn every_step_that_is_heard_says_something() {
+        for tool in STEPS.split('|').chain(AGENT_STEPS.split('|')).chain(["run_command"]) {
+            assert!(skylight_hook::step::step(tool, &json!({})).is_some(), "{tool}");
+        }
+    }
+
+    #[test]
+    fn switching_steps_on_and_off_leaves_the_rest_alone() {
+        let dir = std::env::temp_dir().join(format!("skylight-steps-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        let mine = json!({ "hooks": { "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "my-own" }] }] } });
+        fs::write(&file, mine.to_string()).unwrap();
+        let now = || serde_json::from_str::<Value>(&fs::read_to_string(&file).unwrap()).unwrap();
+        write(&file, Some("C:/x/skylight-hook.exe"), 0, NONE).unwrap();
+        let before = now();
+        assert!(renew_at(&file, "C:/x/skylight-hook.exe", 0, STEPPED, |_| Ok(())).unwrap());
+        assert_eq!(now()["hooks"]["PreToolUse"].as_array().unwrap().len(), 2);
+        // Nothing more to do at the next start.
+        assert!(!renew_at(&file, "C:/x/skylight-hook.exe", 0, STEPPED, |_| Ok(())).unwrap());
+        assert!(renew_at(&file, "C:/x/skylight-hook.exe", 0, NONE, |_| Ok(())).unwrap());
+        assert_eq!(now(), before);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -538,13 +613,13 @@ mod tests {
         // Genuine entries for all three tools and legacy island-hook name.
         for tool in 0..3 {
             let mut all = Map::new();
-            add(&mut all, "C:/a b/skylight-hook.exe", tool, false).unwrap();
+            add(&mut all, "C:/a b/skylight-hook.exe", tool, NONE).unwrap();
             let text = serde_json::to_string(&all).unwrap();
             assert!(has_skylight_entry(&text, tool, false), "tool {tool} new");
             assert!(has_skylight_entry(&text, tool, true), "tool {tool} old");
 
             let mut old = Map::new();
-            add(&mut old, "/usr/local/bin/island-hook", tool, false).unwrap();
+            add(&mut old, "/usr/local/bin/island-hook", tool, NONE).unwrap();
             let old_text = serde_json::to_string(&old).unwrap();
             assert!(!has_skylight_entry(&old_text, tool, false), "old must not satisfy connected()");
             assert!(has_skylight_entry(&old_text, tool, true), "old must satisfy present()");
@@ -585,22 +660,22 @@ mod tests {
         let file = dir.join("hooks.json");
 
         // User previously authorized tool 2 with commands = true (ask before run_command).
-        write(&file, Some("C:/old/skylight-hook.exe"), 2, true).unwrap();
+        write(&file, Some("C:/old/skylight-hook.exe"), 2, ASKED).unwrap();
         assert_eq!(installed_commands_in(&fs::read_to_string(&file).unwrap()), Some(true));
 
         // Even if settings.txt was externally edited to third_ai_tool_commands = no
         // while Skylight was closed, renew_at must preserve commands = true.
-        let changed = renew_at(&file, "C:/new/skylight-hook.exe", 2, false, |_| Ok(())).unwrap();
+        let changed = renew_at(&file, "C:/new/skylight-hook.exe", 2, NONE, |_| Ok(())).unwrap();
         assert!(changed);
         let after = fs::read_to_string(&file).unwrap();
         assert_eq!(installed_commands_in(&after), Some(true));
         assert!(after.contains("C:/new/skylight-hook.exe"));
-        assert!(!renew_at(&file, "C:/new/skylight-hook.exe", 2, false, |_| Ok(())).unwrap());
+        assert!(!renew_at(&file, "C:/new/skylight-hook.exe", 2, NONE, |_| Ok(())).unwrap());
 
         // Same invariant in reverse: authorized commands = false must not become true.
-        write(&file, Some("C:/new/skylight-hook.exe"), 2, false).unwrap();
+        write(&file, Some("C:/new/skylight-hook.exe"), 2, NONE).unwrap();
         assert_eq!(installed_commands_in(&fs::read_to_string(&file).unwrap()), Some(false));
-        assert!(!renew_at(&file, "C:/new/skylight-hook.exe", 2, true, |_| Ok(())).unwrap());
+        assert!(!renew_at(&file, "C:/new/skylight-hook.exe", 2, ASKED, |_| Ok(())).unwrap());
         assert_eq!(installed_commands_in(&fs::read_to_string(&file).unwrap()), Some(false));
 
         fs::remove_dir_all(&dir).unwrap();
@@ -612,15 +687,15 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("settings.json");
-        write(&file, Some("C:/old/skylight-hook.exe"), 0, false).unwrap();
+        write(&file, Some("C:/old/skylight-hook.exe"), 0, NONE).unwrap();
         let before = fs::read_to_string(&file).unwrap();
 
-        assert!(renew_at(&file, "C:/new/skylight-hook.exe", 0, false, |_| Err(io::Error::other("disk full"))).is_err());
+        assert!(renew_at(&file, "C:/new/skylight-hook.exe", 0, NONE, |_| Err(io::Error::other("disk full"))).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), before);
 
         // The next start still sees that there is something to do.
         let mut told = None;
-        assert!(renew_at(&file, "C:/new/skylight-hook.exe", 0, false, |current| { told = Some(current); Ok(()) }).unwrap());
+        assert!(renew_at(&file, "C:/new/skylight-hook.exe", 0, NONE, |current| { told = Some(current); Ok(()) }).unwrap());
         assert_eq!(told, Some(false));
         assert!(fs::read_to_string(&file).unwrap().contains("C:/new/skylight-hook.exe"));
         fs::remove_dir_all(&dir).unwrap();
@@ -643,7 +718,7 @@ mod tests {
         fs::write(&file, serde_json::to_string_pretty(&missing_pre_tool_use).unwrap()).unwrap();
         assert!(has_skylight_entry(&fs::read_to_string(&file).unwrap(), 2, true));
         assert_eq!(installed_commands_in(&fs::read_to_string(&file).unwrap()), None);
-        assert!(renew_at(&file, "C:/new/skylight-hook.exe", 2, true, |_| Ok(())).unwrap());
+        assert!(renew_at(&file, "C:/new/skylight-hook.exe", 2, ASKED, |_| Ok(())).unwrap());
         assert_eq!(installed_commands_in(&fs::read_to_string(&file).unwrap()), Some(false));
 
         // Case 2: PreToolUse exists with an unrecognized matcher.
@@ -657,13 +732,13 @@ mod tests {
         });
         fs::write(&file, serde_json::to_string_pretty(&unrecognized).unwrap()).unwrap();
         assert_eq!(installed_commands_in(&fs::read_to_string(&file).unwrap()), None);
-        assert!(renew_at(&file, "C:/new/skylight-hook.exe", 2, true, |_| Ok(())).unwrap());
+        assert!(renew_at(&file, "C:/new/skylight-hook.exe", 2, ASKED, |_| Ok(())).unwrap());
         assert_eq!(installed_commands_in(&fs::read_to_string(&file).unwrap()), Some(false));
 
         // Case 3: malformed JSON fails safely without overwriting the file.
         let broken = "{ // broken";
         fs::write(&file, broken).unwrap();
-        assert!(renew_at(&file, "C:/new/skylight-hook.exe", 2, true, |_| Ok(())).is_err());
+        assert!(renew_at(&file, "C:/new/skylight-hook.exe", 2, ASKED, |_| Ok(())).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), broken);
 
         fs::remove_dir_all(&dir).unwrap();
@@ -677,7 +752,7 @@ mod tests {
                 "PreInvocation": [{ "type": "command", "command": "my-own-hook" }]
             }
         }));
-        add(&mut all, "C:/x/skylight-hook.exe", 2, false).unwrap();
+        add(&mut all, "C:/x/skylight-hook.exe", 2, NONE).unwrap();
         remove(&mut all);
         assert_eq!(all[OURS]["custom_note"], "keep me");
         assert!(all[OURS].get("PreToolUse").is_none());

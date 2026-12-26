@@ -436,7 +436,7 @@ pub fn run() -> Result<()> {
                 }
                 // If this fails, the switch in settings stays off and says why
                 // when clicked.
-                let _ = connect::renew(tool, a.config.commands);
+                let _ = connect::renew(tool, a.extra());
             } else if on && found {
                 a.pending.push(connect::Pending { tool, trouble: None });
             }
@@ -1426,9 +1426,15 @@ impl App {
         if let ai::Update::Activity(a) = &mut update {
             a.reply = a.reply.take().filter(|_| self.config.replies);
         }
+        if let ai::Update::Step(_, step) = &mut update {
+            if !self.config.step_files {
+                step.hide_file();
+            }
+        }
         if self.views.ai.is_none() {
             let mut view = Ai::new(&self.ui, &self.main, &self.bubble)?;
             view.numbers = self.config.numbers;
+            view.steps = self.config.steps;
             self.views.ai = Some(view);
         }
         let Some(view) = &mut self.views.ai else { return Ok(()) };

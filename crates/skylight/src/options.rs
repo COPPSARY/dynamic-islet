@@ -119,9 +119,31 @@ impl App {
         if i == 1 { self.config.logged } else { connect::connected(i) }
     }
 
+    /// What the user wants from the tools besides the usual.
+    pub(super) fn extra(&self) -> connect::Extra {
+        connect::Extra { commands: self.config.commands, steps: self.config.steps }
+    }
+
+    /// Brings the island and the connected tools in line with the switches for
+    /// steps. While they are off the hook program is not started for them.
+    fn set_steps(&mut self) -> Option<String> {
+        if let Some(view) = &mut self.views.ai {
+            view.steps = self.config.steps;
+            view.hush();
+        }
+        let mut trouble = None;
+        for tool in (0..ai::TOOLS.len()).filter(|t| *t != 1 && connect::connected(*t)) {
+            if let Err(e) = connect::renew(tool, self.extra()) {
+                trouble = Some(fill(tr("{} was not changed: {e}"), &[("", &ai::name(ai::TOOLS[tool])), ("e", &e)]));
+            }
+        }
+        trouble
+    }
+
     /// A choice on the card or in either settings page.
     pub(super) fn set_tool(&mut self, i: usize, on: bool) -> Result<Option<String>> {
-        let write = || connect::set(i, on, self.config.commands);
+        let extra = self.extra();
+        let write = || connect::set(i, on, extra);
         if let Some(why) = connect::change(&mut self.pending, i, on, write) {
             return Ok(Some(why));
         }
@@ -194,6 +216,12 @@ impl App {
                     rows.push(switch(tr("Show usage as numbers"), c.numbers, Pick::Numbers));
                 }
                 rows.push(switch(tr("Show replies"), c.replies, Pick::Replies));
+                let note = tr("On the bar, for a few seconds after you send a prompt");
+                rows.push(switch(tr("Show what they are doing"), c.steps, Pick::Steps).note(note.into()));
+                if c.steps {
+                    let note = tr("Such as Hero.tsx. Off, it only says that a file is changed");
+                    rows.push(switch(tr("With the name of the file"), c.step_files, Pick::StepFiles).note(note.into()));
+                }
                 rows
             }
             Page::System => {
@@ -1394,6 +1422,17 @@ impl App {
                     view.forget_replies();
                 }
             }
+            Pick::Steps => {
+                c.steps ^= true;
+                trouble = self.set_steps();
+            }
+            Pick::StepFiles => {
+                c.step_files ^= true;
+                // One with its file may be on the bar now.
+                if let Some(view) = &mut self.views.ai {
+                    view.hush();
+                }
+            }
             Pick::Usage => {
                 c.usage ^= true;
                 self.state.no_ai = !c.usage;
@@ -1445,7 +1484,8 @@ impl App {
                 launch::web(&folder.to_string_lossy());
             }
             Pick::Commands => {
-                let failed = connect::set(2, true, !c.commands).err();
+                let extra = connect::Extra { commands: !c.commands, steps: c.steps };
+                let failed = connect::set(2, true, extra).err();
                 trouble = failed.map(|e| fill(tr("{} was not changed: {e}"), &[("", &ai::name(ai::AGENT)), ("e", &e)]));
                 if trouble.is_none() {
                     c.commands ^= true;
@@ -1743,6 +1783,16 @@ impl App {
                 view.forget_replies();
             }
         }
+        if self.config.steps != before.steps {
+            if let Some(trouble) = self.set_steps() {
+                eprintln!("skylight: {trouble}");
+            }
+        }
+        if !self.config.step_files && before.step_files {
+            if let Some(view) = &mut self.views.ai {
+                view.hush();
+            }
+        }
         if !self.config.calls && before.calls {
             done = done.and(self.voice(None));
             done = done.and(self.call(None));
@@ -1779,7 +1829,7 @@ impl App {
     /// there may do that, but never add one. What went wrong stays on the
     /// tool's row until it is solved.
     pub(super) fn let_go(&mut self, tool: usize) {
-        self.disconnect_trouble[tool] = connect::set(tool, false, false).err().map(|err| {
+        self.disconnect_trouble[tool] = connect::set(tool, false, connect::Extra::default()).err().map(|err| {
             let message = disconnect_error_message(tool, &err);
             eprintln!("skylight: {message}");
             message

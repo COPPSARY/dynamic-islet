@@ -169,6 +169,9 @@ pub struct Config {
     pub lyrics_beside: bool,
     /// Show the text of AI replies, not only that they are finished.
     pub replies: bool,
+    /// Say on the bar what an AI tool is doing, and in which file.
+    pub steps: bool,
+    pub step_files: bool,
     /// Keep the island out of screenshots and screen sharing.
     pub private: bool,
     /// Look for newer versions of this app.
@@ -268,7 +271,7 @@ impl Default for Config {
             // A Mac keeps the island below the camera or the menu bar, where an
             // app window is nearly always under it.
             hide: if cfg!(target_os = "macos") { Hide::Off } else { Hide::Apps }, edge: true, alerts: true, motion: Motion::Windows, stretchy: true, single: true, power: true, devices: true, low: 20, memory: Memory::Open, pet: None, pet_names: vec![], visits: true, visit_minutes: 45, visit_done: false, visit_notice: false,
-            hide_when_idle: false, wide: true, lyrics: true, lyrics_beside: false, replies: true, private: false, updates: true, calls: true, numbers: true, offered: false, hooked: true, logged: true, agent: true, commands: false, usage: true, startup: true, focus: 25, rest: 5, quiet_break: false, focus_card: true, todo_card: false, plugin_news: true, plugin_auto: false, bar_icon: String::new(), bar_ai: true, bar_date: false, bar_clock: false, bar_battery: false, bar_tasks: false, shortcuts: true,
+            hide_when_idle: false, wide: true, lyrics: true, lyrics_beside: false, replies: true, steps: true, step_files: true, private: false, updates: true, calls: true, numbers: true, offered: false, hooked: true, logged: true, agent: true, commands: false, usage: true, startup: true, focus: 25, rest: 5, quiet_break: false, focus_card: true, todo_card: false, plugin_news: true, plugin_auto: false, bar_icon: String::new(), bar_ai: true, bar_date: false, bar_clock: false, bar_battery: false, bar_tasks: false, shortcuts: true,
             keys: ["Ctrl+Alt+I", "Ctrl+Alt+M", "Ctrl+Alt+P"].map(Into::into), lang: Lang::default(), font: None, favourite: None, notify: vec![], looks: vec![], discord_app: String::new(),
             github: false, github_checks: true, github_review_requests: true, github_reviews: true, github_merges: true }
     }
@@ -584,6 +587,8 @@ impl Config {
                 "lyrics" => c.lyrics = on,
                 "lyrics_beside" => c.lyrics_beside = on,
                 "replies" => c.replies = on,
+                "ai_steps" => c.steps = on,
+                "ai_step_files" => c.step_files = on,
                 "private" => c.private = on,
                 "look_for_updates" => c.updates = on,
                 "connect_ai_tool" => c.hooked = on,
@@ -780,6 +785,10 @@ impl Config {
              lyrics_beside = {}\n\
              # Show the text of AI replies. It is never saved.\n\
              replies = {}\n\
+             # Say on the bar what an AI tool is doing, for a few seconds after a prompt.\n\
+             ai_steps = {}\n\
+             # With the name of the file it is in. Neither is ever saved.\n\
+             ai_step_files = {}\n\
              # Leave the island out of screenshots and screen sharing.\n\
              private = {}\n\
              # Open the island when you sign in to Windows.\n\
@@ -848,6 +857,8 @@ impl Config {
             yes(self.lyrics),
             yes(self.lyrics_beside),
             yes(self.replies),
+            yes(self.steps),
+            yes(self.step_files),
             yes(self.private),
             yes(self.startup),
             yes(self.hooked),
@@ -1286,7 +1297,7 @@ fn valid_value(key: &str, value: &str) -> bool {
     const BOOLS: &[&str] = &[
         "theme_snow", "theme_tree", "notch", "notch_split", "split_long", "show_in_fullscreen", "stretchy", "swipe_moves_one",
         "top_edge", "alerts_while_hidden", "power_alerts", "bluetooth_alerts", "hide_when_idle", "wide", "lyrics", "lyrics_beside",
-        "replies", "private", "connect_ai_tool", "logged_ai_tool", "third_ai_tool", "third_ai_tool_commands", "usage",
+        "replies", "ai_steps", "ai_step_files", "private", "connect_ai_tool", "logged_ai_tool", "third_ai_tool", "third_ai_tool_commands", "usage",
         "start_with_windows", "usage_percent", "calls", "voice_chat_offered", "pause_music_on_break", "focus_on_island",
         "todo_on_island", "plugin_updates", "plugins_update_themselves", "bar_ai", "bar_date", "bar_clock", "bar_battery", "bar_tasks", "shortcuts", "look_for_updates", "pet_visits", "pet_after_ai", "pet_after_notifications",
         "todo_on_island", "bar_ai", "bar_date", "bar_clock", "bar_battery", "bar_tasks", "shortcuts",
@@ -1390,6 +1401,8 @@ mod tests {
             lyrics: false,
             lyrics_beside: true,
             replies: false,
+            steps: false,
+            step_files: false,
             private: true,
             updates: false,
             calls: false,
