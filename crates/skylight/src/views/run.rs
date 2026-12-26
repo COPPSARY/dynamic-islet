@@ -110,7 +110,7 @@ impl Runs {
         let time = format!("{}:{:02}", seconds / 60, seconds % 60);
         let width = self.wide_card;
         match self.form {
-            Form::Hidden | Form::Bar(_) | Form::Wings(..) => self.bubble.redraw(ui, |c| {
+            Form::Hidden | Form::Bar(_) | Form::Wings(..) | Form::Step => self.bubble.redraw(ui, |c| {
                 let middle = (PILL / 2.0, PILL / 2.0);
                 if !passed {
                     c.disc(middle, 12.0, &c.color(tint, 0.22)?);

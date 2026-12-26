@@ -3,6 +3,7 @@
 use super::draft::{self, Draft, Key, FIELD};
 use super::mascot::{self, Mascot};
 use super::parts::tinted;
+use super::telling::{self, Teller};
 use super::tick::Tick;
 use super::touch::Bead;
 use crate::i18n::{fill, tr};
@@ -17,7 +18,7 @@ use crate::ui::{Canvas, Layer, Ui};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 use windows::core::{Interface, Result};
-use windows::UI::Composition::ContainerVisual;
+use windows::UI::Composition::{CompositionObject, ContainerVisual};
 
 use super::clock::moment;
 
@@ -71,6 +72,17 @@ const SETTLE: Duration = Duration::from_millis(500);
 /// How far beside its button a finger may be let go.
 const NEAR: f32 = 16.0;
 const NEWS_X: f32 = PAD + 56.0;
+/// The line about a step: where it starts, the longest it gets, and the room for
+/// the ring behind it.
+const LINE_X: f32 = 35.0;
+const LINE: f32 = 340.0;
+const RING: f32 = 38.0;
+const WORDS: Style = style(13.5, 500.0, Align::Left);
+const NAME: Style = style(13.5, 650.0, Align::Left);
+/// Between two parts of it.
+const SPACE: f32 = 4.0;
+/// Milliseconds the ring takes to go round.
+const ROUND: u64 = 1100;
 /// Room for the line with what the user wrote.
 const SAID: f32 = 21.0;
 
@@ -389,6 +401,15 @@ pub struct Ai {
     form: Form,
     /// Usage in the bar as a number instead of a circle.
     pub numbers: bool,
+    /// Tell what the tools do.
+    pub steps: bool,
+    teller: Teller,
+    /// The line about it as last drawn, how long it is, and the ring that turns.
+    told: (usize, Vec<telling::Part>),
+    line_width: f32,
+    line: Layer,
+    round: Layer,
+    turning: bool,
     mark: Layer,
     ring: Layer,
     rows: Layer,
@@ -435,6 +456,14 @@ impl Ai {
             aim: None,
             form: Form::Hidden,
             numbers: false,
+            steps: true,
+            teller: Teller::default(),
+            told: (0, vec![]),
+            line_width: 0.0,
+            // Neither takes memory before it is needed.
+            line: blank((1.0, 1.0))?,
+            round: blank((1.0, 1.0))?,
+            turning: false,
             mark: blank((PILL, PILL))?,
             ring: blank((PILL, PILL))?,
             rows,
@@ -458,6 +487,8 @@ impl Ai {
             (&me.ring, left(COMPACT) + COMPACT - PILL - 1.0),
             (&me.rows, left(W)),
             (&me.banner, left(W)),
+            (&me.line, 0.0),
+            (&me.round, 0.0),
         ] {
             layer.visual.SetOffset(ui.v3((x, 0.0)))?;
             put.InsertAtTop(&layer.visual)?;
@@ -481,12 +512,118 @@ impl Ai {
                 self.desks.retain(|(d, _)| d.session != a.session);
             }
         }
+        self.hear(tool, &update, Instant::now());
         let news = self.model.apply(tool, update, ai::now());
         if let Some(card) = self.asks.front_mut() {
             card.shown.get_or_insert_with(Instant::now);
         }
         self.draw(ui)?;
         Ok(news)
+    }
+
+    /// Follows who begins, goes on and ends, for the line about it. The model
+    /// still has what was before.
+    fn hear(&mut self, tool: usize, update: &Update, now: Instant) {
+        let phase = |id: &str| self.model.session(tool, id).map(|s| s.phase);
+        match update {
+            // One that comes late must not speak for a session that waits.
+            Update::Step(id, step) if self.steps && phase(id) == Some(Phase::Working) => {
+                self.teller.step((tool, id.clone()), step.clone(), now);
+            }
+            Update::Activity(a) if a.phase == Phase::Working => {
+                let busy = matches!(phase(&a.session), Some(Phase::Working | Phase::Waiting));
+                // The third tool does not tell a prompt from what follows it.
+                if self.steps && (a.prompt || tool == AGENT && !busy) {
+                    self.teller.begin((tool, a.session.clone()), now);
+                }
+            }
+            Update::Activity(a) => self.teller.over(&(tool, a.session.clone()), now),
+            _ => {}
+        }
+    }
+
+    /// True while there is something to tell about a tool at work.
+    pub fn telling(&self) -> bool {
+        self.teller.told().is_some()
+    }
+
+    /// Until `tell_on` has something to do.
+    pub fn telling_for(&self) -> Option<Duration> {
+        self.teller.wait(Instant::now())
+    }
+
+    /// Goes on to what is told next, or ends it.
+    pub fn tell_on(&mut self, ui: &Ui) -> Result<()> {
+        self.teller.tick(Instant::now());
+        self.draw(ui)
+    }
+
+    /// Something else is on the island now, or this is not wanted any more.
+    pub fn hush(&mut self) {
+        self.teller.hush(Instant::now());
+    }
+
+    /// Writes the line, if it says something else than before.
+    fn draw_line(&mut self, ui: &Ui, afresh: bool) -> Result<()> {
+        let Some(told) = self.teller.told() else { return Ok(()) };
+        let (tool, id) = &told.who;
+        let Some(s) = self.model.session(*tool, id) else { return Ok(()) };
+        let among = self.model.tools[*tool].sessions.len() > 1;
+        let new = (*tool, telling::line(&label(*tool), told.step.as_ref(), &s.folder, among));
+        if new == self.told && !afresh {
+            return Ok(());
+        }
+        // Where each part is, until there is no more room.
+        let (mut places, mut x) = (vec![], 0.0);
+        for part in &new.1 {
+            let how = if part.bold { NAME } else { WORDS };
+            x += if part.apart && x > 0.0 { SPACE } else { 0.0 };
+            let wide = (ui.text.width(&part.text, how)?.ceil() + 1.0).min(LINE - x);
+            if wide <= 0.0 {
+                break;
+            }
+            places.push((part, how, x, wide));
+            x += wide;
+        }
+        self.line_width = x;
+        self.line.resize(ui, (x.max(1.0), PILL))?;
+        self.line.redraw(ui, |c| {
+            for (part, how, x, wide) in places {
+                let ink = c.white(if part.bold { 1.0 } else { 0.62 })?;
+                c.text.draw(c.dc, &part.text, how, (x, 0.0, wide, PILL), &ink)?;
+            }
+            Ok(())
+        })?;
+        self.round.resize(ui, (PILL, PILL))?;
+        self.round.redraw(ui, |c| {
+            let (middle, tint) = ((PILL / 2.0, PILL / 2.0), mascot::tint(new.0));
+            c.arc(middle, 7.5, 2.6, 1.0, &c.color(tint, 0.25)?)?;
+            c.arc(middle, 7.5, 2.6, 0.28, &c.color(tint, 1.0)?)
+        })?;
+        if self.form == Form::Step && !self.told.1.is_empty() && ui.motion {
+            self.line.pulse(ui)?;
+        }
+        self.told = new;
+        Ok(())
+    }
+
+    /// Puts the line and its ring in place.
+    fn place_line(&mut self, ui: &Ui, show: bool) -> Result<()> {
+        let from = left(self.size(Form::Step).0);
+        if show {
+            ui.put(&self.line.visual, ui.v3((from + LINE_X, 0.0)))?;
+            ui.put(&self.round.visual, ui.v3((from + LINE_X + self.line_width + (RING - PILL) / 2.0, 0.0)))?;
+        }
+        let turn = show && ui.motion;
+        if turn != self.turning {
+            self.turning = turn;
+            if turn {
+                return mascot::spin(ui, &self.round.visual.cast::<CompositionObject>()?, ROUND);
+            }
+            self.round.visual.StopAnimation(&"RotationAngleInDegrees".into())?;
+            self.round.visual.SetRotationAngleInDegrees(0.0)?;
+        }
+        Ok(())
     }
 
     /// True while a permission request is on screen.
@@ -515,6 +652,10 @@ impl Ai {
 
     pub fn expire(&mut self, ui: &Ui) -> Result<()> {
         self.model.expire(ai::now(), |pid| crate::sources::apps::exe(pid).is_some());
+        let told = self.teller.told().map(|t| t.who.clone());
+        if let Some(who) = told.filter(|(tool, id)| self.model.session(*tool, id).is_none()) {
+            self.teller.over(&who, Instant::now());
+        }
         self.draw(ui)
     }
 
@@ -646,6 +787,9 @@ impl Ai {
         if let Some(s) = self.model.tools[tool].sessions.iter_mut().find(|s| s.id == id) {
             s.said = Some(said);
         }
+        if self.steps {
+            self.teller.begin((tool, id), Instant::now());
+        }
         self.typing = false;
         self.reading = None;
         self.draw(ui)
@@ -738,6 +882,9 @@ impl Ai {
     /// The user switched this tool off.
     pub fn disconnect(&mut self, ui: &Ui, tool: usize) -> Result<()> {
         self.model.tools[tool] = Tool::default();
+        if self.teller.told().is_some_and(|t| t.who.0 == tool) {
+            self.hush();
+        }
         self.asks.retain(|c| c.ask.from != tool);
         self.desks.retain(|(d, _)| d.from != tool);
         self.news = None;
@@ -843,6 +990,8 @@ impl Ai {
         for i in self.model.known() {
             self.widths[i] = gauge(ui, self.numbers, i, &self.model.tools[i], now)?.2;
         }
+        self.draw_line(ui, false)?;
+        self.place_line(ui, self.form == Form::Step)?;
         self.place_mascots(ui)?;
         let middle = (PILL / 2.0, PILL / 2.0);
         let glyph = match self.model.top().and_then(|s| s.current(now)) {
@@ -881,6 +1030,7 @@ impl Ai {
                     None => Ok(()),
                 })
             }
+            Form::Step => Ok(()),
             Form::Bar(_) => {
                 for i in self.model.known() {
                     self.gauges[i].redraw(ui, |c| draw_gauge(c, self.numbers, i, &self.model.tools[i], now, &gauge(ui, self.numbers, i, &self.model.tools[i], now)?))?;
@@ -999,18 +1149,20 @@ impl Ai {
         for i in 0..TOOLS {
             let on = known.contains(&i);
             let tool = &self.model.tools[i];
-            let busy = tool.top().is_some_and(|s| s.phase == Phase::Working);
+            let telling = form == Form::Step;
+            let busy = telling || tool.top().is_some_and(|s| s.phase == Phase::Working);
             // A sign takes its place when the tool needs or finished something.
             let phase = tool.top().and_then(|s| s.current(now));
-            let sign = phase.is_some_and(|p| p != Phase::Working);
+            let sign = !telling && phase.is_some_and(|p| p != Phase::Working);
             let small = match form {
                 Form::Bar(from) => Some((from + 4.0 + x + 14.0, PILL / 2.0)),
                 Form::Compact if i == front => Some((left(COMPACT) + 1.0 + PILL / 2.0, PILL / 2.0)),
                 Form::Wings(from, _) if i == front => Some((from + 1.0 + PILL / 2.0, PILL / 2.0)),
+                Form::Step if i == self.told.0 => Some((left(self.size(form).0) + 1.0 + PILL / 2.0, PILL / 2.0)),
                 _ => None,
             }
             .filter(|_| on);
-            let tick = small.filter(|_| phase == Some(Phase::Done));
+            let tick = small.filter(|_| sign && phase == Some(Phase::Done));
             if let Some(at) = tick {
                 self.ticks[i].place(ui, at)?;
             }
@@ -1051,6 +1203,7 @@ impl Ai {
 
 impl Activity for Ai {
     fn repaint(&mut self, ui: &Ui) -> Result<()> {
+        self.draw_line(ui, true)?;
         self.draw(ui)
     }
 
@@ -1073,6 +1226,7 @@ impl Activity for Ai {
             }
             Form::Bar(_) => (10.0 + self.model.known().iter().map(|i| self.widths[*i]).sum::<f32>(), PILL),
             Form::Wings(from, to) => (to - from, PILL),
+            Form::Step => (LINE_X + self.line_width + RING, PILL),
             _ => (COMPACT, PILL),
         }
     }
@@ -1096,6 +1250,8 @@ impl Activity for Ai {
         }
         self.mark.show(ui, ends.is_some())?;
         self.ring.show(ui, ends.is_some())?;
+        self.line.show(ui, form == Form::Step)?;
+        self.round.show(ui, form == Form::Step)?;
         let banner = self.news.is_some() && self.asks.is_empty();
         self.rows.show(ui, open && !banner)?;
         self.banner.show(ui, open && banner)?;
