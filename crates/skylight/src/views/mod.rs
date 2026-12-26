@@ -12,6 +12,7 @@ pub mod connect;
 pub mod device;
 pub mod draft;
 pub mod due;
+pub mod edit;
 pub mod extras;
 pub mod focus;
 pub mod guide;
