@@ -325,6 +325,21 @@ pub const TRASH: Icon = Icon {
            M10.2 10.8 L10.2 16.2 M13.8 10.8 L13.8 16.2",
     pen: (0.0, 1.9),
 };
+/// Lines of text.
+pub const TEXT: Icon = Icon { fill: "", line: "M5 7 L19 7 M5 12 L19 12 M5 17 L13.4 17", pen: (0.0, 2.1) };
+/// Two links of a chain.
+pub const LINK: Icon = Icon {
+    fill: "", pen: (0.0, 2.0),
+    line: "M9.4 14.6 L14.6 9.4 \
+           M11.2 7.8 L13 6 C14.6 4.4 16.8 4.4 18.2 5.8 C19.6 7.2 19.6 9.4 18 11 L16.2 12.8 \
+           M12.8 16.2 L11 18 C9.4 19.6 7.2 19.6 5.8 18.2 C4.4 16.8 4.4 14.6 6 13 L7.8 11.2",
+};
+/// A pin seen from the side, and the same pressed in.
+const PIN_SHAPE: &str = "M9 4.4 L15 4.4 L14.2 10.4 L17 13.6 L7 13.6 L9.8 10.4 Z";
+pub const PIN: Icon = Icon { fill: PIN_SHAPE, line: "M12 13.6 L12 20", pen: (1.6, 1.9) };
+pub const PIN_LINE: Icon = Icon {
+    fill: "", line: "M9 4.4 L15 4.4 L14.2 10.4 L17 13.6 L7 13.6 L9.8 10.4 Z M12 13.6 L12 20", pen: (0.0, 1.7),
+};
 pub const PLUS: Icon = Icon {
     fill: "",
     line: "M12 5.2 L12 18.8 M5.2 12 L18.8 12",

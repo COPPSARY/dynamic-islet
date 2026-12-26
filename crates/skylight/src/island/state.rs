@@ -20,6 +20,8 @@ pub enum Kind {
     Todo,
     /// The month.
     Calendar,
+    /// What was copied lately.
+    Clips,
     /// Memory in use.
     Memory,
     /// Cards of plugins.

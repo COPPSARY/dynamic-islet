@@ -25,6 +25,8 @@ const WORDS: &[(&str, &str)] = &[
     ("Synced lyrics", "song words karaoke"),
     ("Work", "pomodoro timer minutes focus"),
     ("Break", "pomodoro timer minutes rest"),
+    ("Save pinned ones", "clipboard copy paste history keep store disk privacy"),
+    ("Clear everything", "clipboard copy paste history delete remove forget privacy"),
     ("Style", "notch island shape position"),
     ("Wide bar", "size width large"),
     ("Blur", "glass frosted"),

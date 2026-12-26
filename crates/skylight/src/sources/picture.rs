@@ -18,7 +18,7 @@ const SIDE: u32 = 1100;
 const HEAVY: u64 = 40 * 1024 * 1024;
 
 /// Premultiplied BGRA, and its size.
-type Pixels = (Vec<u8>, (u32, u32));
+pub type Pixels = (Vec<u8>, (u32, u32));
 
 pub struct Picture {
     pub art: Art,
@@ -172,9 +172,19 @@ pub fn custom_crop(src: &[u8], (sw, sh): (u32, u32), spot: crate::theme::Spot) -
 }
 
 /// Windows reads pictures only on a thread that was prepared for it.
-#[cfg(test)]
 pub fn prepare() {
     os::ready(false);
+}
+
+/// All of a picture, in its full size.
+#[cfg(windows)]
+pub fn whole(bytes: &[u8]) -> Option<Pixels> {
+    decode(bytes, u32::MAX).ok()
+}
+
+/// The square in the middle of something copied, small enough for a list.
+pub fn thumb(bytes: &[u8]) -> Option<(Vec<u8>, u32)> {
+    shrink(bytes, 64)
 }
 
 /// Deletes the copy of an icon that is not used any more.
@@ -211,7 +221,7 @@ pub fn logo_in(bytes: &[u8]) -> Option<(Vec<u8>, u32)> {
 }
 
 /// The size of a PNG, from its start.
-fn png(bytes: &[u8]) -> Option<(u32, u32)> {
+pub fn png(bytes: &[u8]) -> Option<(u32, u32)> {
     let size = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")?;
     let number = |at: usize| Some(u32::from_be_bytes(size.get(at..at + 4)?.try_into().ok()?));
     Some((number(0)?, number(4)?))

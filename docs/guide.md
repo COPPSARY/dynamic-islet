@@ -13,6 +13,7 @@
 - [Memory](#memory)
 - [Focus timer](#focus-timer)
 - [To-do](#to-do)
+- [Clipboard](#clipboard)
 - [Your own things on the bar](#your-own-things-on-the-bar)
 - [Builds and tests](#builds-and-tests)
 - [Shortcuts](#shortcuts)
@@ -260,6 +261,28 @@ the language of Skylight. It needs no account and no internet.
 
 **Add to island** (or **Add to notch**) under Calendar in settings takes the card off or puts it back.
 
+## Clipboard
+
+The last texts, links and pictures you copied. It is off at first: turn on **Add to island** (or **Add to notch**) under
+**Cards**, **Clipboard** in settings. From then on, what you copy is on the list. Press Ctrl+Alt+H, or open
+the island and swipe to it.
+
+| Do this | To |
+|---|---|
+| Click one | Copy it again, ready to paste |
+| Drag one out | Put it in another app. A picture dropped on a folder becomes a file |
+| Click its pin | Keep it at the top. Click again to let it go |
+| Click its cross | Remove it |
+| Type in the field | Search. Enter copies the first one found, Esc leaves the field |
+| Click **Clear all**, twice | Remove everything, also what is pinned |
+
+After Ctrl+Alt+H you can type at once. The list holds 50, up to 32 MB, and older ones make room for new ones. Up to 20 can be
+pinned. A text above 1 MB or a picture above 12 MB is left out, and so are files, and what a password manager marks as secret.
+
+The list is in memory only and gone when Skylight closes. To keep what is pinned, turn on **Save pinned ones**. They are
+then in the folder `clipboard`, beside the settings, and not encrypted, so do not pin a password. Turning it off deletes
+them. Turning only the card off, or removing Skylight without its settings, does not.
+
 ## Your own things on the bar
 
 Under **Bar** in settings you can put the time, the date, the battery, the number of tasks left and an
@@ -288,6 +311,7 @@ arguments can hold secrets.
 | Ctrl+Alt+I | Open or close |
 | Ctrl+Alt+M | Show the next player |
 | Ctrl+Alt+P | Play or pause |
+| Ctrl+Alt+H | Open the [clipboard](#clipboard), once its card is on |
 
 On a Mac it is Control+Option with the same letters. Change them under "Shortcuts" in settings, which also says when another app already
 uses one.
@@ -306,6 +330,7 @@ Click the gear beside the open island, or open Skylight again from your apps.
 | **Calls** | The microphone, and who is talking |
 | **Focus timer** | Its card, and the length of work and breaks |
 | **To-do** | Its card |
+| **Clipboard** | Its card, saving what is pinned, and clearing everything |
 | **Plugins** | Cards made by others. [More about them](plugins.md) |
 | **Bar** | Time, date, battery, tasks left and your own icon |
 | **Pet** | Which [pet](#pet) lives on the bar, if any |
