@@ -159,11 +159,13 @@ pub fn current() -> &'static Language {
     &LANGUAGES[ACTIVE.load(Ordering::Relaxed).min(LANGUAGES.len() - 1)]
 }
 
+/// What the hook puts before a command that runs without a sandbox.
+pub const SANDBOX: &str = "Outside the sandbox:\n";
+
 /// The hook's sandbox notice prefix, localized only where it is drawn.
 pub fn sandbox_text(s: &str) -> Cow<'_, str> {
-    const PREFIX: &str = "Outside the sandbox:\n";
-    if let Some(rest) = s.strip_prefix(PREFIX) {
-        if let Some(localized) = current().lookup(PREFIX) {
+    if let Some(rest) = s.strip_prefix(SANDBOX) {
+        if let Some(localized) = current().lookup(SANDBOX) {
             return Cow::Owned(format!("{localized}{rest}"));
         }
     }

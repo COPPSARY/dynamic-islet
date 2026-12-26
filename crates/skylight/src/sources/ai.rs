@@ -89,8 +89,8 @@ pub struct Ask {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Want {
     /// To use a tool, or to start on a plan. `whole` is false when `detail` is
-    /// only the beginning.
-    Leave { tool: String, detail: String, whole: bool, plan: bool },
+    /// only the beginning, and `shell` is true when it is a command.
+    Leave { tool: String, detail: String, whole: bool, plan: bool, shell: bool },
     Choice(Vec<Question>),
 }
 
@@ -300,6 +300,7 @@ fn want(v: &Value) -> Option<Want> {
     let Some(all) = v["questions"].as_array() else {
         return Some(Want::Leave {
             tool: text(&v["tool"])?, detail: text(&v["detail"])?, whole: v["whole"] == true, plan: v["plan"] == true,
+            shell: v["shell"] == true,
         });
     };
     let all: Option<Vec<Question>> = all.iter().map(|q| {
@@ -750,8 +751,8 @@ mod tests {
         let Some(Want::Choice(all)) = want(&q(2)) else { panic!() };
         assert_eq!((all[0].text.as_str(), all[0].options.len(), all[0].many), ("Which\u{25a1}?", 2, true));
         assert_eq!(want(&q(7)), None);
-        let leave = json!({ "tool": "Bash", "detail": "ls", "whole": true });
-        assert_eq!(want(&leave), Some(Want::Leave { tool: "Bash".into(), detail: "ls".into(), whole: true, plan: false }));
+        let leave = json!({ "tool": "Bash", "detail": "ls", "whole": true, "shell": true });
+        assert_eq!(want(&leave), Some(Want::Leave { tool: "Bash".into(), detail: "ls".into(), whole: true, plan: false, shell: true }));
     }
 
     #[test]
