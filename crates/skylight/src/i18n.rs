@@ -815,7 +815,21 @@ mod tests {
         for own in ["km", "km-KH", "km_KH.UTF-8", "KM"] {
             assert_eq!(LANGUAGES[pick_locale(own)].code, "km", "{own}");
         }
-        for other in ["en-US", "zh-TW", "zh-HK", "zh-Hant", "zh-Hant-CN", "ja-JP", ""] {
+        for (expected, locales) in [
+            ("hi", ["hi", "hi-IN", "hi_IN.UTF-8"]),
+            ("mr", ["mr", "mr-IN", "mr_IN.UTF-8"]),
+            ("gu", ["gu", "gu-IN", "gu_IN.UTF-8"]),
+            ("kn", ["kn", "kn-IN", "kn_IN.UTF-8"]),
+            ("ta", ["ta", "ta-IN", "ta_IN.UTF-8"]),
+            ("te", ["te", "te-IN", "te_IN.UTF-8"]),
+            ("el", ["el", "el-GR", "el_GR.UTF-8"]),
+            ("ja", ["ja", "ja-JP", "ja_JP.UTF-8"]),
+        ] {
+            for own in locales {
+                assert_eq!(LANGUAGES[pick_locale(own)].code, expected, "{own}");
+            }
+        }
+        for other in ["en-US", "zh-TW", "zh-HK", "zh-Hant", "zh-Hant-CN", "fr-FR", ""] {
             assert_eq!(LANGUAGES[pick_locale(other)].code, "en", "{other}");
         }
     }
