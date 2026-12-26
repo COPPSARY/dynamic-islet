@@ -28,6 +28,8 @@ pub enum Kind {
     Update,
     /// The pet comes by. Only as an alert.
     Pet,
+    /// A task that is due. Only as an alert.
+    Reminder,
     /// Settings.
     Menu,
 }

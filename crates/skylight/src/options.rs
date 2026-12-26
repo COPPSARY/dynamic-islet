@@ -1654,6 +1654,11 @@ impl App {
             self.state.set_ready(Kind::Todo, now.todo_card);
             // Closes it, should it be open.
             self.state.set_live(Kind::Todo, false);
+            if let Some(view) = self.views.reminder.as_mut().filter(|_| !now.todo_card) {
+                view.clear();
+                self.state.set_live(Kind::Reminder, false);
+            }
+            self.plan()?;
         }
         if now.calendar_card != before.calendar_card {
             self.state.set_ready(Kind::Calendar, now.calendar_card);
