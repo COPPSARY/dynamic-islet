@@ -197,7 +197,8 @@ impl Drag {
         let message = ClientMessageEvent::new(32, to.window, what, [self.board.window, a, b, c, d]);
         // Should it be gone, X says so later, which is not read as an answer.
         let _ = self.board.conn.send_event(false, to.tell, EventMask::NO_EVENT, message);
-        let _ = self.board.conn.flush();
+        // Until X has it, as the last one could be lost when the line is closed.
+        let _ = self.board.conn.sync();
     }
 
     /// Hands over what a window asks for.
@@ -430,14 +431,17 @@ mod tests {
         let Some(screen) = Screen::new() else { return };
         let app = App::new(&screen, 0);
         app.point(100, 100);
-        app.button(true);
-        let done = drag(&screen, What::Text("a".into()), None);
-        let from = app.hear().unwrap().1[0];
-        assert_eq!(app.hear().unwrap().0, app.atoms.XdndPosition);
-        app.say(from, app.atoms.XdndStatus, false);
-        app.button(false);
-        assert_eq!(app.hear().unwrap().0, app.atoms.XdndLeave);
-        assert!(!done.join().unwrap());
+        // Often, as what is said last must arrive every time.
+        for _ in 0..20 {
+            app.button(true);
+            let done = drag(&screen, What::Text("a".into()), None);
+            let from = app.hear().unwrap().1[0];
+            assert_eq!(app.hear().unwrap().0, app.atoms.XdndPosition);
+            app.say(from, app.atoms.XdndStatus, false);
+            app.button(false);
+            assert_eq!(app.hear().unwrap().0, app.atoms.XdndLeave);
+            assert!(!done.join().unwrap());
+        }
         // Nor on the bare desktop.
         app.point(700, 500);
         app.button(true);
