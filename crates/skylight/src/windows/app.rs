@@ -150,15 +150,15 @@ impl App {
         let _ = unsafe { KillTimer(Some(self.windows.input), timer as usize) };
     }
 
-    /// Pointer x inside the input window in DIPs, if it is over it.
-    pub(super) fn cursor(&self) -> Option<f32> {
+    /// Pointer inside the input window in DIPs, if it is over it.
+    pub(super) fn cursor(&self) -> Option<(f32, f32)> {
         let (mut p, mut r) = (POINT::default(), RECT::default());
         unsafe {
             GetCursorPos(&mut p).ok()?;
             GetWindowRect(self.windows.input, &mut r).ok()?;
         }
         let inside = p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
-        inside.then(|| (p.x - r.left) as f32 / self.ui.scale)
+        inside.then(|| ((p.x - r.left) as f32 / self.ui.scale, (p.y - r.top) as f32 / self.ui.scale))
     }
 }
 

@@ -224,10 +224,10 @@ impl App {
         self.refresh()
     }
 
-    /// Pointer x inside the input area in DIPs, if it is over it.
-    pub(super) fn cursor(&self) -> Option<f32> {
-        let (px, _) = self.inside(POINTER.get()?)?;
-        Some(px as f32 / self.ui.scale)
+    /// Pointer inside the input area in DIPs, if it is over it.
+    pub(super) fn cursor(&self) -> Option<(f32, f32)> {
+        let (x, y) = self.inside(POINTER.get()?)?;
+        Some((x as f32 / self.ui.scale, y as f32 / self.ui.scale))
     }
 
     /// A place on the main display, from the corner of the part of the island

@@ -120,6 +120,11 @@ pub trait Activity {
     fn scroll(&mut self, _: &Ui, _: f32) -> Result<bool> {
         Ok(false)
     }
+    /// Whether scrolling at this place, from the top left of the open view, is
+    /// for what is in it. Elsewhere it pulls the island.
+    fn scrolls_at(&self, _: f32, _: f32) -> bool {
+        true
+    }
     /// Draws everything again, after the words, the font or the ink changed.
     fn repaint(&mut self, ui: &Ui) -> Result<()>;
     /// Opens whatever this activity belongs to.

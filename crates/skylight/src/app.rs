@@ -2335,7 +2335,7 @@ impl App {
                 }
             }
         }
-        let under = self.cursor().and_then(|x| self.under(x));
+        let under = self.cursor().and_then(|(x, _)| self.under(x));
         self.state.expand(under);
         self.refresh()
     }
@@ -2524,9 +2524,12 @@ impl App {
         if !sideways && !self.pull.busy() {
             if let View::Expanded(kind) = self.state.view() {
                 // With two sides, the one under the pointer scrolls.
-                let at = self.cursor().map(|x| x + self.area.0 - self.start_x);
-                let kind = at.and_then(|x| self.side(x)).unwrap_or(kind);
-                if self.views.get(kind).map_or(Ok(false), |a| a.scroll(&self.ui, -delta * 0.4))? {
+                let top = self.below() + if self.state.peeking() { self.windows.top() } else { 0.0 };
+                let at = self.cursor().map(|(x, y)| (x + self.area.0 - self.start_x, y - top));
+                let kind = at.and_then(|(x, _)| self.side(x)).unwrap_or(kind);
+                let from = self.inset(kind);
+                let view = self.views.get(kind).filter(|a| at.is_none_or(|(x, y)| a.scrolls_at(x - from, y)));
+                if view.map_or(Ok(false), |a| a.scroll(&self.ui, -delta * 0.4))? {
                     // The rest of this gesture must not close the island.
                     self.pull.take(now);
                     return Ok(());

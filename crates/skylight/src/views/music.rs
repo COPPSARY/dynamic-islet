@@ -305,7 +305,7 @@ impl Music {
         let open = self.form == Form::Expanded;
         let put = |v: Visual, x: f32, y: f32| {
             let to = ui.v3((x, y));
-            if open { ui.spring_v3(&v, "Offset", to) } else { v.SetOffset(to) }
+            if open { ui.spring_v3(&v, "Offset", to) } else { ui.put(&v, to) }
         };
         let Column { from: x, width: w } = self.col;
         self.header.resize(ui, header_size(w))?;
@@ -1131,6 +1131,11 @@ impl Activity for Music {
         Ok(true)
     }
 
+    /// Only the words scroll, so the island can still be closed on the player.
+    fn scrolls_at(&self, x: f32, y: f32) -> bool {
+        on_words((x, y), self.col.width, self.beside.is_some(), self.tall)
+    }
+
     fn scroll(&mut self, ui: &Ui, by: f32) -> Result<bool> {
         if self.page != Page::Lyrics || self.waiting.is_some() || self.sheet.is_empty() {
             return Ok(false);
@@ -1141,6 +1146,12 @@ impl Activity for Music {
     fn open(&self) {
         launch::focus(&self.track.app);
     }
+}
+
+/// Whether a place on the open card is on the full lyrics: right of a player
+/// `w` wide, or between its two parts in a view `tall` high.
+fn on_words((x, y): (f32, f32), w: f32, beside: bool, tall: f32) -> bool {
+    if beside { x >= w } else { (SHEET_Y..tall - FOOT).contains(&y) }
 }
 
 /// App icon with rounded corners, dimmed towards the island's black.
@@ -1176,6 +1187,18 @@ mod tests {
         assert!(faces(&now) != faces(&[player(one.clone(), "Song", false)]));
         assert!(faces(&now) != faces(&[player(icon(), "Song", true)]));
         assert!(faces(&now) != faces(&[]));
+    }
+
+    #[test]
+    fn only_the_words_scroll() {
+        let half = super::super::SONG_WIDTH / 2.0;
+        // Beside the player, at any height.
+        assert!(on_words((half + 40.0, 20.0), half, true, 0.0));
+        assert!(!on_words((half - 40.0, 200.0), half, true, 0.0));
+        // Over it, neither the song above nor the buttons below them.
+        assert!(on_words((200.0, TOWER / 2.0), W, false, TOWER));
+        assert!(!on_words((200.0, HEADER_Y), W, false, TOWER));
+        assert!(!on_words((200.0, TOWER - 40.0), W, false, TOWER));
     }
 
     #[test]
