@@ -238,10 +238,21 @@ that went, either way. Five tasks show at once, and the rest scroll.
 The two arrows make a task daily. A daily task stays when ticked, and is unticked again the next day.
 Tasks you have not ticked stay until you do. Turning the list off keeps the tasks. They are in `todo.txt`, beside the settings.
 
+### Reminders
+
+Click the bell of a task to give it a time: a day, an hour, a minute, and whether it comes back every day, on
+weekdays or every week. The arrows move the minutes by five, and scrolling over a line by one. **Save** keeps it, and
+**Remove time** takes it away again.
+
+When the task is due the island opens with **Done** and **Later**, which says it again after 10 minutes. Without an
+answer it closes after a while, and the time of the task turns red in the list. What was due while the computer slept or was off is told
+once when you are back, and what was due under a fullscreen app when you leave it, unless the island shows there too.
+There are no reminders while the to-do list or Skylight is off.
+
 ## Calendar
 
 The month, to see which day a date is. Open the island and swipe to it, or click the date on the bar, which
-is under **Bar** in settings. The arrows, or scrolling over the days, go to other months, and **Today** goes back.
+is under **Bar** in settings. The arrows, or scrolling over the days, go to other months, and **Today** goes back. Days with a reminder have a dot.
 Scrolling over the title closes the island as usual.
 
 The week begins on the day your system is set to. On Linux that is the one of your locale (`LC_TIME`). The names are in
