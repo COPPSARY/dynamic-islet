@@ -34,10 +34,10 @@ These are optional. The installer names the missing ones, and the rest works wit
 
 ## Install
 
-### Arch Linux
+### Arch Linux (not published yet)
 
-Install [skylight-bin](https://aur.archlinux.org/packages/skylight-bin) from the AUR with a helper
-such as `yay`, then open Skylight from your apps:
+The `skylight-bin` package is not on the AUR yet. Once it is, install it with a helper such as `yay`,
+then open Skylight from your apps:
 
 ```sh
 yay -S skylight-bin

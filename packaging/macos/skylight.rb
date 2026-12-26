@@ -1,4 +1,5 @@
-# The Homebrew cask, for the tap. packaging/publish.sh fills in the @ words.
+# Published to COPPSARY/homebrew-tap by COPPSARY/skylight, from packaging/macos/skylight.rb.
+# Change it there.
 cask "skylight" do
   version "@VERSION@"
   sha256 "@SHA256_MACOS@"

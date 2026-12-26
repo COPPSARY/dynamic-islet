@@ -17,7 +17,9 @@ Windows 11 on a 64-bit Intel or AMD computer. No administrator rights.
 
 ## Install
 
-### With winget
+### With winget (not published yet)
+
+Skylight is not in winget yet. Once it is:
 
 ```sh
 winget install COPPSARY.Skylight

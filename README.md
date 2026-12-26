@@ -64,12 +64,10 @@ macOS and Linux need [a little](docs/macos.md#what-is-different) [more](docs/lin
 
 ### Windows
 
-```sh
-winget install COPPSARY.Skylight
-```
-
-Or open [SkylightSetup.exe][exe]. No administrator rights needed. Windows may warn you, because the
+Open [SkylightSetup.exe][exe]. No administrator rights needed. Windows may warn you, because the
 programs are not signed.
+
+Not published yet: `winget install COPPSARY.Skylight`.
 
 [Full Windows guide](docs/windows.md): scripts, updating, removing, problems
 
@@ -86,13 +84,7 @@ first time: allow it in System Settings, under Privacy & Security, with **Open A
 
 ### Linux
 
-On Arch Linux, install [skylight-bin](https://aur.archlinux.org/packages/skylight-bin) from the AUR:
-
-```sh
-yay -S skylight-bin
-```
-
-Elsewhere, download [skylight-linux-x86_64.tar.gz][tar], then run this where you saved it. No root needed:
+Download [skylight-linux-x86_64.tar.gz][tar], then run this where you saved it. No root needed:
 
 ```sh
 tar -xzf skylight-linux-x86_64.tar.gz
@@ -101,6 +93,8 @@ tar -xzf skylight-linux-x86_64.tar.gz
 
 On GNOME 45 or newer it also adds [a small extension](docs/linux.md#the-gnome-extension), so the island can hide
 over any window, blur what is behind its glass, and bring your player to the front. Sign out and in once to load it.
+
+Not published yet: the `skylight-bin` package for Arch Linux, on the AUR.
 
 [Full Linux guide](docs/linux.md): what it needs, what is different, updating, removing, problems
 
