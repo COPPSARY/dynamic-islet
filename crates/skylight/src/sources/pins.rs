@@ -19,10 +19,10 @@ pub fn folder() -> PathBuf {
 
 /// Reads them in the background and posts them, or None if they are there but
 /// cannot be read, so that they are not written over.
-pub fn open() {
-    std::thread::spawn(|| {
+pub fn open(folder: PathBuf) {
+    std::thread::spawn(move || {
         picture::prepare();
-        let clips = load(&folder()).map(|all| all.into_iter().filter_map(Clip::new).collect());
+        let clips = load(&folder).map(|all| all.into_iter().filter_map(Clip::new).collect());
         post(Event::Pins(clips.ok()));
     });
 }

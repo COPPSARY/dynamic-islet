@@ -13,6 +13,7 @@ use crate::shape::Shape;
 use crate::sources::clips::{Clip, What};
 use crate::sources::pins;
 use crate::ui::{Canvas, Layer, Ui};
+use std::path::PathBuf;
 use windows::core::Result;
 
 const PAD: f32 = 22.0;
@@ -88,6 +89,8 @@ pub struct Clips {
     wide_card: f32,
     history: History,
     saving: Saving,
+    /// Where what is pinned is saved.
+    folder: PathBuf,
     /// Those that fit to what was typed, in the order they are shown.
     found: Vec<u64>,
     draft: Draft,
@@ -117,6 +120,7 @@ impl Clips {
             wide_card: W,
             history: History::default(),
             saving: Saving::Off,
+            folder: pins::folder(),
             found: vec![],
             draft: Draft::default(),
             typing: false,
@@ -157,9 +161,9 @@ impl Clips {
     pub fn save_pins(&mut self, on: bool) {
         if on {
             self.saving = Saving::Reading;
-            pins::open();
+            pins::open(self.folder.clone());
         } else {
-            self.saving = if pins::forget(&pins::folder()).is_ok() { Saving::Off } else { Saving::Broken };
+            self.saving = if pins::forget(&self.folder).is_ok() { Saving::Off } else { Saving::Broken };
         }
     }
 
@@ -185,7 +189,7 @@ impl Clips {
 
     /// Saves what is pinned now.
     fn keep(&mut self) {
-        if self.saving == Saving::On && pins::save(&pins::folder(), &self.history.pinned()).is_err() {
+        if self.saving == Saving::On && pins::save(&self.folder, &self.history.pinned()).is_err() {
             self.saving = Saving::Broken;
         }
     }
@@ -196,7 +200,7 @@ impl Clips {
         (self.copied, self.held, self.full) = (None, None, false);
         // Also when that is still being read, could not be, or is switched off
         // while some are left from before.
-        let gone = pins::forget(&pins::folder()).is_ok();
+        let gone = pins::forget(&self.folder).is_ok();
         self.saving = match (gone, self.saving) {
             (false, _) => Saving::Broken,
             (true, Saving::Off) => Saving::Off,
@@ -496,6 +500,117 @@ mod tests {
         assert_eq!((end(ROWS), end(ROWS + 2)), (0.0, ROW * 2.0));
         // It never needs more room than there always is.
         assert!(tall(ROWS) < crate::window::CANVAS.1);
+    }
+
+    /// The open card with these, the last one on top, and what it is drawn on.
+    #[cfg(target_os = "linux")]
+    fn open(name: &str, texts: &[&str]) -> (Ui, Shape, Clips) {
+        let ui = Ui::new(windows::UI::Composition::Compositor::new().unwrap(), 1.0, false, None).unwrap();
+        let canvas = crate::window::CANVAS;
+        let main = Shape::new(&ui, canvas, canvas.0 / 2.0, (W, 260.0)).unwrap();
+        let mut card = Clips::new(&ui, &main, &main).unwrap();
+        // Never the one of whoever runs this.
+        card.folder = std::env::temp_dir().join(format!("skylight-card-{name}-{}", std::process::id()));
+        for text in texts {
+            card.add(&ui, Clip::new(What::Text((*text).into())).unwrap()).unwrap();
+        }
+        card.arrange(&ui, Form::Expanded).unwrap();
+        (ui, main, card)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn row(n: usize) -> f32 {
+        HEAD + (n as f32 + 0.5) * ROW
+    }
+
+    #[cfg(target_os = "linux")]
+    fn shown(card: &Clips) -> Vec<String> {
+        card.found.iter().map(|id| says(&card.history.get(*id).unwrap().clip)).collect()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn text(text: &str) -> What {
+        What::Text(text.into())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_click_copies_and_a_drag_takes_it_out() {
+        let (ui, _main, mut card) = open("click", &["one", "two", "three"]);
+        assert_eq!(shown(&card), ["three", "two", "one"]);
+        assert!(card.pointer(&ui, Pointer::Down, 100.0, row(1)).unwrap());
+        // A hand is never quite still.
+        card.pointer(&ui, Pointer::Move, 103.0, row(1) + 2.0).unwrap();
+        assert_eq!(card.take(), None);
+        card.pointer(&ui, Pointer::Up, 103.0, row(1)).unwrap();
+        assert_eq!((card.take(), card.take()), (Some(Want::Copy(text("two"))), None));
+
+        card.pointer(&ui, Pointer::Down, 100.0, row(2)).unwrap();
+        card.pointer(&ui, Pointer::Move, 100.0, row(2) + 20.0).unwrap();
+        assert_eq!(card.take(), Some(Want::Drag(text("one"))));
+        card.pointer(&ui, Pointer::Move, 100.0, row(2) + 90.0).unwrap();
+        card.pointer(&ui, Pointer::Up, 100.0, row(2) + 90.0).unwrap();
+        assert_eq!(card.take(), None);
+        // Below the last one is nothing.
+        assert!(!card.pointer(&ui, Pointer::Down, 100.0, 1000.0).unwrap());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_buttons_pin_and_remove() {
+        let (ui, _main, mut card) = open("buttons", &["one", "two", "three"]);
+        assert!(card.pointer(&ui, Pointer::Down, pin_x(W), row(2)).unwrap());
+        card.pointer(&ui, Pointer::Up, pin_x(W), row(2)).unwrap();
+        assert_eq!(shown(&card), ["one", "three", "two"]);
+        card.pointer(&ui, Pointer::Down, cross_x(W), row(1)).unwrap();
+        assert_eq!((shown(&card), card.take()), (vec!["one".to_string(), "two".into()], None));
+        // Nothing was saved, as nobody asked for it.
+        assert!(!card.folder.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn typing_finds_and_enter_copies() {
+        let (ui, _main, mut card) = open("typing", &["Apple pie", "banana", "apple"]);
+        // Not before the field has the keyboard.
+        card.key(&ui, b'p'.into()).unwrap();
+        assert_eq!(shown(&card).len(), 3);
+        card.search(&ui).unwrap();
+        for unit in "PIE".encode_utf16() {
+            card.key(&ui, unit).unwrap();
+        }
+        assert_eq!(shown(&card), ["Apple pie"]);
+        card.key(&ui, 13).unwrap();
+        assert_eq!(card.take(), Some(Want::Copy(text("Apple pie"))));
+        assert!(!card.typing());
+        // The cross in the field shows them all again.
+        card.pointer(&ui, Pointer::Down, W - PAD - 10.0, field(1) + 10.0).unwrap();
+        assert_eq!(shown(&card).len(), 3);
+        card.search(&ui).unwrap();
+        card.key(&ui, b'z'.into()).unwrap();
+        card.key(&ui, b'z'.into()).unwrap();
+        card.key(&ui, 13).unwrap();
+        assert_eq!((card.take(), card.typing()), (None, false));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn clearing_it_all_takes_two_presses() {
+        let (ui, _main, mut card) = open("clearing", &["one", "two"]);
+        card.saving = Saving::On;
+        card.pointer(&ui, Pointer::Down, pin_x(W), row(0)).unwrap();
+        assert!(card.folder.join("pinned.json").exists());
+        let press = |card: &mut Clips| card.pointer(&ui, Pointer::Down, W - PAD - 10.0, 20.0).unwrap();
+        assert!(press(&mut card));
+        assert_eq!(shown(&card).len(), 2);
+        // Anything else in between, and it asks anew.
+        card.pointer(&ui, Pointer::Down, 100.0, row(1)).unwrap();
+        assert!(press(&mut card));
+        assert_eq!(shown(&card).len(), 2);
+        assert!(press(&mut card));
+        assert!(card.empty() && !card.folder.exists());
+        // Without anything to clear there is no button.
+        assert!(!press(&mut card));
     }
 
     #[test]

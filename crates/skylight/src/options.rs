@@ -2102,6 +2102,9 @@ impl App {
             Some(view) => view.clear_all(&self.ui)?,
             None => drop(pins::forget(&pins::folder())),
         }
+        // Pictures that became files as they were dragged out.
+        #[cfg(target_os = "linux")]
+        crate::drag::tidy();
         self.clips_changed()
     }
 
