@@ -8,7 +8,7 @@ use super::{post, Event};
 use serde_json::{json, Value};
 use std::sync::{atomic::{AtomicBool, Ordering::Relaxed}, OnceLock};
 use std::thread::Thread;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -402,96 +402,216 @@ fn links(text: &str) -> String {
 const LOOK: Duration = Duration::from_secs(8);
 const LOOK_BUSY: Duration = Duration::from_secs(2);
 const TAIL: u64 = 192 * 1024;
+/// Enough of a log's end to find when it was last written to.
+const PEEK: u64 = 16 * 1024;
 /// A log untouched for this long belongs to a session that is not running.
 const STALE: i64 = 600;
+/// Every look goes through this many of the newest days.
+const DAYS: usize = 3;
+/// Seconds between looks at older days, for chats that are taken up again.
+const SWEEP: i64 = 60;
+/// Those left alone for longer than this are not looked at.
+const FORGOTTEN: i64 = 30 * 86_400;
 
 fn watch(root: &Path) {
-    // Size of every log at the last look, and which sessions are working.
-    let mut seen: HashMap<PathBuf, u64> = HashMap::new();
-    let mut busy: HashSet<PathBuf> = HashSet::new();
-    let mut first = true;
+    let mut watcher = Watcher::default();
     loop {
         if !FOLLOW.load(Relaxed) {
             // Begin afresh once it is wanted again.
-            seen.clear();
-            busy.clear();
-            first = true;
+            watcher = Watcher::default();
             std::thread::park();
             continue;
         }
-        let mut logs = logs(root);
-        logs.sort_by_key(|l| l.2);
-        let newest = logs.last().map(|l| l.0.clone());
-        for (path, size, at) in logs {
-            if seen.insert(path.clone(), size) == Some(size) {
-                continue;
-            }
-            let recent = now() - at < STALE;
-            // Old logs matter only for the last known limits.
-            if first && !recent && newest.as_ref() != Some(&path) {
-                continue;
-            }
-            let Ok(tail) = tail(&path, size) else { continue };
-            let found = scan(&tail, at);
+        for (path, found) in watcher.look(root, now()) {
             if let Some(limits) = found.limits {
                 post(Event::Ai(1, Update::Limits(limits)));
             }
-            let Some(phase) = found.phase.filter(|_| recent) else { continue };
-            if phase == Phase::Working { busy.insert(path.clone()) } else { busy.remove(&path) };
+            let Some(phase) = found.phase else { continue };
             let pids = running(LOGGED.trim_start_matches('.'));
             let (pids, owner) = lineage(pids, LOGGED);
             post(Event::Ai(1, Update::Activity(Activity {
                 session: thread(&path),
-                // What finished before we started is not news.
-                phase: if first && phase == Phase::Done { Phase::Idle } else { phase },
+                phase,
                 folder: folder(&path).unwrap_or_default(),
                 pids, owner,
                 reply: found.reply,
                 mark: None,
             })));
         }
-        first = false;
-        std::thread::park_timeout(if busy.is_empty() { LOOK } else { LOOK_BUSY });
+        std::thread::park_timeout(if watcher.busy() { LOOK_BUSY } else { LOOK });
     }
 }
 
-/// Path, size and time of recent logs. Folders are year/month/day, and a
-/// session keeps writing where it began, so look a few days back.
-fn logs(root: &Path) -> Vec<(PathBuf, u64, i64)> {
-    let last = |dir: &Path, n: usize| -> Vec<PathBuf> {
-        let mut all: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
-        all.sort();
-        all.split_off(all.len().saturating_sub(n))
-    };
-    let days = last(root, 2).into_iter().flat_map(|y| last(&y, 2)).flat_map(|m| last(&m, 3));
-    days.flat_map(|day| fs::read_dir(day).into_iter().flatten().flatten())
-        .filter_map(|e| {
-            let m = e.metadata().ok()?;
-            let at = m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
-            Some((e.path(), m.len(), at))
-        })
-        .collect()
+/// Path, size and time of a log.
+type Log = (PathBuf, u64, i64);
+
+#[derive(Default)]
+struct Watcher {
+    /// Size of every log at the last look.
+    seen: HashMap<PathBuf, u64>,
+    /// Last known phase of the sessions that did something.
+    phases: HashMap<PathBuf, Phase>,
+    /// Logs from older days that are in use.
+    older: Vec<PathBuf>,
+    /// When the older days were last looked at.
+    swept: Option<i64>,
 }
 
-fn tail(path: &Path, size: u64) -> std::io::Result<String> {
+impl Watcher {
+    fn busy(&self) -> bool {
+        self.phases.values().any(|p| *p == Phase::Working)
+    }
+
+    /// What is new in the logs since the last look, oldest first.
+    fn look(&mut self, root: &Path, now: i64) -> Vec<(PathBuf, Found)> {
+        let first = self.swept.is_none();
+        let mut logs = self.logs(root, now);
+        logs.sort_by_key(|l| l.2);
+        let newest = logs.last().map(|l| l.0.clone());
+        let mut news = vec![];
+        for (path, size, at) in logs {
+            let before = self.seen.insert(path.clone(), size);
+            if before == Some(size) {
+                continue;
+            }
+            // Old logs matter only for the last known limits.
+            if first && now - at >= STALE && newest.as_ref() != Some(&path) {
+                continue;
+            }
+            let Ok(text) = tail(&path, size, TAIL) else { continue };
+            let mut found = scan(&text, at.max(written(&text).unwrap_or(at)));
+            if now - found.at >= STALE {
+                found.phase = None;
+            } else if found.phase.is_none() {
+                // The turn began before this piece of the log.
+                let known = self.phases.get(&path).filter(|_| before.is_some_and(|b| b <= size && size - b <= TAIL));
+                match known {
+                    Some(phase) => found.phase = Some(*phase).filter(|p| *p == Phase::Working),
+                    None => (found.phase, found.reply, found.turn) = further(&path, size),
+                }
+            }
+            if let Some(phase) = found.phase {
+                self.phases.insert(path.clone(), phase);
+            }
+            // What finished before we started, or long ago, is not news.
+            if found.phase == Some(Phase::Done) && (first || found.turn.is_some_and(|t| now - t >= STALE)) {
+                found.phase = Some(Phase::Idle);
+            }
+            news.push((path, found));
+        }
+        news
+    }
+
+    /// The logs worth a look. A session keeps writing where it began, so one
+    /// from an older day can be in use too.
+    fn logs(&mut self, root: &Path, now: i64) -> Vec<Log> {
+        // Folders are year/month/day.
+        let mut days: Vec<_> = inside(root).iter().flat_map(|y| inside(y)).flat_map(|m| inside(&m)).collect();
+        let late = days.split_off(days.len().saturating_sub(DAYS));
+        let mut logs: Vec<Log> = late.iter().flat_map(|d| inside(d)).filter_map(measure).collect();
+        let first = self.swept.is_none();
+        if first {
+            for (path, size, at) in logs.iter_mut().filter(|l| now - l.2 >= STALE) {
+                // The system can be late to note the time of a file in use.
+                let said = tail(path, *size, PEEK).ok().and_then(|t| written(&t));
+                *at = said.map_or(*at, |t| t.max(*at));
+            }
+        }
+        if self.swept.is_some_and(|s| (now - s).abs() < SWEEP) {
+            logs.extend(self.older.iter().cloned().filter_map(measure));
+            return logs;
+        }
+        self.swept = Some(now);
+        let old: Vec<Log> = days.iter().flat_map(|d| older(d, now)).filter_map(measure).collect();
+        let used = |l: &&Log| now - l.2 < STALE || (!first && self.seen.get(&l.0) != Some(&l.1));
+        self.older = old.iter().filter(used).map(|l| l.0.clone()).collect();
+        logs.extend(old);
+        logs
+    }
+}
+
+fn seconds(m: &fs::Metadata) -> Option<i64> {
+    Some(m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64)
+}
+
+/// What a folder holds, in order.
+fn inside(dir: &Path) -> Vec<PathBuf> {
+    let mut all: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    all.sort();
+    all
+}
+
+/// What a folder of an older day holds, without what is long forgotten.
+fn older(dir: &Path, now: i64) -> Vec<PathBuf> {
+    let kept = |e: &fs::DirEntry| e.metadata().ok().and_then(|m| seconds(&m)).is_some_and(|at| now - at < FORGOTTEN);
+    fs::read_dir(dir).into_iter().flatten().flatten().filter(kept).map(|e| e.path()).collect()
+}
+
+/// Asks the file itself. What Windows lists for a folder stays as it was for as
+/// long as the tool keeps the file open. Chats that rest are packed into files
+/// of another kind, which are left out.
+fn measure(path: PathBuf) -> Option<Log> {
+    path.extension().filter(|e| *e == "jsonl")?;
+    let m = fs::metadata(&path).ok()?;
+    Some((path, m.len(), seconds(&m)?))
+}
+
+/// The end of a log, at most `most` bytes.
+fn tail(path: &Path, size: u64, most: u64) -> std::io::Result<String> {
     let mut file = File::open(path)?;
-    file.seek(SeekFrom::Start(size.saturating_sub(TAIL)))?;
+    file.seek(SeekFrom::Start(size.saturating_sub(most)))?;
     let mut bytes = vec![];
-    file.take(TAIL).read_to_end(&mut bytes)?;
+    file.take(most).read_to_end(&mut bytes)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Phase, reply and time of the last turn when it began before the usual tail.
+fn further(path: &Path, size: u64) -> (Option<Phase>, Option<String>, Option<i64>) {
+    for most in [TAIL * 4, TAIL * 16, TAIL * 64] {
+        let Ok(text) = tail(path, size, most) else { return (None, None, None) };
+        let found = scan(&text, 0);
+        if found.phase.is_some() || size <= most {
+            return (found.phase, found.reply, found.turn);
+        }
+    }
+    // Nothing ended in all of that, so it still goes on.
+    (Some(Phase::Working), None, None)
+}
+
+/// When the last event in a piece of log was written.
+fn written(text: &str) -> Option<i64> {
+    text.lines().rev().find_map(|l| unix(l.strip_prefix("{\"timestamp\":\"")?))
+}
+
+/// Unix seconds of a time such as `2026-12-20T16:18:30.360Z`.
+fn unix(time: &str) -> Option<i64> {
+    let part = |from: usize, to: usize| time.get(from..to)?.parse::<i64>().ok();
+    let (year, month, day) = (part(0, 4)?, part(5, 7)?, part(8, 10)?);
+    let (hour, minute, second) = (part(11, 13)?, part(14, 16)?, part(17, 19)?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // Years that begin in March have their leap day at the end.
+    let (y, m) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
+    let days = y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + day - 1 - 719_468;
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second)
 }
 
 #[derive(Default, Debug, PartialEq)]
 struct Found {
+    /// When the log was last written to.
+    at: i64,
     limits: Option<Limits>,
     phase: Option<Phase>,
+    /// When that phase began.
+    turn: Option<i64>,
     reply: Option<String>,
 }
 
 /// Latest limits, phase and reply in a piece of log. Unknown lines are
 /// skipped.
 fn scan(text: &str, at: i64) -> Found {
-    let (mut limits, mut phase, mut reply) = (None, None, None);
+    let (mut limits, mut phase, mut turn, mut reply) = (None, None, None, None);
     const TURNS: [&str; 3] = ["\"task_started\"", "\"task_complete\"", "\"turn_aborted\""];
     for line in text.lines().rev() {
         // Cheap test first: most lines are long and irrelevant.
@@ -527,11 +647,14 @@ fn scan(text: &str, at: i64) -> Found {
             }
             _ => {}
         }
+        if turn.is_none() && phase.is_some() {
+            turn = v["timestamp"].as_str().and_then(unix);
+        }
         if limits.is_some() && phase.is_some() {
             break;
         }
     }
-    Found { limits, phase, reply }
+    Found { at, limits, phase, turn, reply }
 }
 
 /// The session's own id, which ends the name of its log.
@@ -634,5 +757,165 @@ mod tests {
     #[test]
     fn names_come_from_the_folders() {
         assert!(TOOLS.iter().all(|t| name(t).chars().all(char::is_alphabetic) && name(t).starts_with(char::is_uppercase)));
+    }
+
+    #[test]
+    fn times_in_the_log_parse() {
+        assert_eq!(unix("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(unix("2024-02-29T12:00:00.5Z"), Some(1_709_208_000));
+        assert_eq!(unix("2026-12-20T16:18:30.360Z"), Some(1_797_783_510));
+        assert_eq!((unix("2026-13-01T00:00:00Z"), unix("soon")), (None, None));
+        // A piece of log can begin in the middle of a line.
+        let text = "04:05Z\"}\n{\"timestamp\":\"1970-01-01T00:01:00Z\"}\n{\"timest";
+        assert_eq!(written(text), Some(60));
+    }
+
+    /// 2026-12-20T12:00:00Z.
+    const NOON: i64 = 1_797_768_000;
+
+    /// A folder of logs, gone afterwards.
+    struct Logs(PathBuf);
+
+    impl Drop for Logs {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Logs {
+        fn new(label: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("skylight-test-logs-{label}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            Self(dir)
+        }
+
+        /// Opens a log for writing, as the tool does.
+        fn open(&self, day: &str, name: &str) -> (PathBuf, File) {
+            let dir = self.0.join("2026/12").join(day);
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join(name);
+            let file = File::options().create(true).append(true).open(&path).unwrap();
+            (path, file)
+        }
+    }
+
+    /// Writes an event of `minute` past `NOON`.
+    fn write(file: &mut File, minute: i64, kind: &str) {
+        use std::io::Write;
+        let line = format!("{{\"timestamp\":\"2026-12-20T12:{minute:02}:00.000Z\",\"payload\":{{\"type\":\"{kind}\"}}}}\n");
+        file.write_all(line.as_bytes()).unwrap();
+    }
+
+    fn fill(file: &mut File, minute: i64, bytes: u64) {
+        write(file, minute, &"x".repeat(bytes as usize));
+    }
+
+    fn date(file: &File, at: i64) {
+        file.set_modified(UNIX_EPOCH + Duration::from_secs(at as u64)).unwrap();
+    }
+
+    fn phases(watcher: &mut Watcher, logs: &Logs, minute: i64) -> Vec<Option<Phase>> {
+        watcher.look(&logs.0, NOON + minute * 60).into_iter().map(|(_, f)| f.phase).collect()
+    }
+
+    #[test]
+    fn a_log_that_stays_open_is_followed() {
+        let logs = Logs::new("open");
+        let (_, mut file) = logs.open("20", "a.jsonl");
+        write(&mut file, 0, "task_complete");
+        date(&file, NOON);
+        let mut watcher = Watcher::default();
+        assert_eq!(phases(&mut watcher, &logs, 30), [None]);
+        write(&mut file, 31, "task_started");
+        assert_eq!(phases(&mut watcher, &logs, 31), [Some(Phase::Working)]);
+        assert!(watcher.busy());
+        assert_eq!(phases(&mut watcher, &logs, 31), []);
+        write(&mut file, 32, "task_complete");
+        assert_eq!(phases(&mut watcher, &logs, 32), [Some(Phase::Done)]);
+        assert!(!watcher.busy());
+    }
+
+    #[test]
+    fn events_count_when_the_file_time_lags() {
+        let logs = Logs::new("lag");
+        let (_, mut file) = logs.open("20", "a.jsonl");
+        write(&mut file, 29, "task_started");
+        date(&file, NOON - 3 * 3600);
+        // At the start, and while running.
+        let mut watcher = Watcher::default();
+        assert_eq!(phases(&mut watcher, &logs, 30), [Some(Phase::Working)]);
+        write(&mut file, 40, "task_complete");
+        date(&file, NOON - 3 * 3600);
+        assert_eq!(phases(&mut watcher, &logs, 40), [Some(Phase::Done)]);
+    }
+
+    #[test]
+    fn sessions_that_stopped_long_ago_stay_away() {
+        let logs = Logs::new("stale");
+        for name in ["a.jsonl", "b.jsonl"] {
+            let (_, mut file) = logs.open("20", name);
+            write(&mut file, 0, "task_started");
+            date(&file, NOON);
+        }
+        // The newest is read all the same, for its limits.
+        assert_eq!(phases(&mut Watcher::default(), &logs, 30), [None]);
+    }
+
+    #[test]
+    fn packed_logs_are_left_out() {
+        let logs = Logs::new("packed");
+        for day in ["01", "18", "19", "20"] {
+            let (_, mut file) = logs.open(day, "a.jsonl.zst");
+            write(&mut file, 0, "task_started");
+            date(&file, NOON);
+        }
+        assert_eq!(phases(&mut Watcher::default(), &logs, 1), []);
+    }
+
+    #[test]
+    fn a_turn_longer_than_the_tail_is_found() {
+        let logs = Logs::new("long");
+        let (_, mut file) = logs.open("20", "a.jsonl");
+        write(&mut file, 0, "task_started");
+        fill(&mut file, 1, TAIL * 5);
+        date(&file, NOON + 60);
+        let mut watcher = Watcher::default();
+        assert_eq!(phases(&mut watcher, &logs, 1), [Some(Phase::Working)]);
+        // Each new line tells again that it works, which ends a wait.
+        write(&mut file, 2, "token_count");
+        date(&file, NOON + 120);
+        assert_eq!(phases(&mut watcher, &logs, 2), [Some(Phase::Working)]);
+        write(&mut file, 3, "task_complete");
+        fill(&mut file, 3, TAIL * 2);
+        date(&file, NOON + 180);
+        assert_eq!(phases(&mut watcher, &logs, 3), [Some(Phase::Done)]);
+        // Nothing runs, whatever else is written.
+        write(&mut file, 4, "token_count");
+        date(&file, NOON + 240);
+        assert_eq!(phases(&mut watcher, &logs, 4), [None]);
+    }
+
+    #[test]
+    fn a_chat_from_an_older_day_is_found() {
+        let logs = Logs::new("older");
+        let (path, mut file) = logs.open("01", "a.jsonl");
+        write(&mut file, 0, "task_complete");
+        date(&file, NOON);
+        for day in ["17", "18", "19", "20"] {
+            let (_, mut file) = logs.open(day, "b.jsonl");
+            write(&mut file, 0, "task_complete");
+            date(&file, NOON);
+        }
+        let mut watcher = Watcher::default();
+        phases(&mut watcher, &logs, 30);
+        // Opening it again is no news.
+        write(&mut file, 31, "session_meta");
+        date(&file, NOON + 31 * 60);
+        assert_eq!(phases(&mut watcher, &logs, 31), [Some(Phase::Idle)]);
+        // From then on it is looked at every time.
+        write(&mut file, 31, "task_started");
+        date(&file, NOON + 31 * 60);
+        let news = watcher.look(&logs.0, NOON + 31 * 60 + 2);
+        assert_eq!(news.iter().map(|(p, f)| (p.clone(), f.phase)).collect::<Vec<_>>(), [(path, Some(Phase::Working))]);
     }
 }
