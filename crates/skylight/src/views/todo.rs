@@ -3,7 +3,7 @@
 
 use super::clock::day;
 use super::draft::{self, Draft, Key, FIELD};
-use super::parts::{icon, tinted};
+use super::parts::{icon, tinted, title};
 use super::touch::Bead;
 use super::{left, Activity, Column, Form, Pointer, EXPANDED_WIDTH as W, PILL};
 use crate::config::Config;
@@ -384,17 +384,7 @@ impl Todo {
             self.undo.hide()?;
         }
         self.card.redraw(ui, |c| {
-            // A theme with marks of its own has a bolder title too.
-            let themed = crate::theme::cute() || crate::theme::angel();
-            let (size, heavy, title) = if themed {
-                // Angel's outline is pale, so its title is a shade deeper.
-                let (r, g, b) = crate::theme::line();
-                let colour = if crate::theme::angel() { (r * 0.7, g * 0.7, b * 0.8) } else { crate::theme::accent((r, g, b)) };
-                (16.5, 800.0, c.color(colour, 1.0)?)
-            } else {
-                (14.0, 650.0, c.white(0.95)?)
-            };
-            c.text.draw(c.dc, tr("To-do"), style(size, heavy, Align::Left), (PAD, 14.0, 160.0, 20.0), &title)?;
+            title(c, tr("To-do"), (PAD, 14.0, 160.0, 20.0))?;
             let note = match list.left() {
                 0 if count > 0 => tr("All done").into(),
                 0 => String::new(),

@@ -25,6 +25,7 @@ use crate::views::pet::{self, Pet};
 use crate::views::plugin::Plugins;
 use crate::views::run::Runs;
 use crate::views::status::{Status, StatusView};
+use crate::views::calendar::Calendar;
 use crate::views::todo::Todo;
 use crate::views::extras::{self, Extras, Part};
 use crate::views::visit::{self, Visit};
@@ -303,6 +304,7 @@ struct Views {
     connect: Option<Connect>,
     focus: Option<Focus>,
     todo: Option<Todo>,
+    calendar: Option<Calendar>,
     status: Option<StatusView>,
     memory: Option<Memory>,
     plugins: Option<Plugins>,
@@ -314,7 +316,7 @@ struct Views {
 impl Views {
     /// Every view there is.
     fn all(&mut self) -> impl Iterator<Item = &mut dyn Activity> {
-        let all: [Option<&mut dyn Activity>; 15] = [
+        let all: [Option<&mut dyn Activity>; 16] = [
             self.connect.as_mut().map(|v| v as _),
             self.music.as_mut().map(|v| v as _),
             self.ai.as_mut().map(|v| v as _),
@@ -324,6 +326,7 @@ impl Views {
             self.runs.as_mut().map(|v| v as _),
             self.focus.as_mut().map(|v| v as _),
             self.todo.as_mut().map(|v| v as _),
+            self.calendar.as_mut().map(|v| v as _),
             self.status.as_mut().map(|v| v as _),
             self.memory.as_mut().map(|v| v as _),
             self.plugins.as_mut().map(|v| v as _),
@@ -347,6 +350,7 @@ impl Views {
             Kind::Connect => self.connect.as_mut().map(|v| v as _),
             Kind::Focus => self.focus.as_mut().map(|v| v as _),
             Kind::Todo => self.todo.as_mut().map(|v| v as _),
+            Kind::Calendar => self.calendar.as_mut().map(|v| v as _),
             Kind::Status => self.status.as_mut().map(|v| v as _),
             Kind::Memory => self.memory.as_mut().map(|v| v as _),
             Kind::Plugin => self.plugins.as_mut().map(|v| v as _),
@@ -404,6 +408,8 @@ pub fn run() -> Result<()> {
         a.state.set_ready(Kind::Focus, a.config.focus_card);
         a.views.todo = Todo::new(&a.ui, &a.main, &a.bubble).ok();
         a.state.set_ready(Kind::Todo, a.config.todo_card);
+        a.views.calendar = Calendar::new(&a.ui, &a.main, &a.bubble).ok();
+        a.state.set_ready(Kind::Calendar, a.config.calendar_card);
         a.battery = power::read().map(power::Reading::level);
         a.load_icon();
         a.clock();
@@ -720,16 +726,19 @@ impl App {
         CANVAS.0 - music - ai - self.pet_room() - (GAP + ball + GAP) * 2.0
     }
 
-    /// Whether `x`, from the left end of the closed bar, is on the tasks count.
-    fn on_tasks(&mut self, view: View, x: f32) -> bool {
-        if !self.split() {
-            return self.extras.on_tasks(x);
-        }
-        if self.pad(view) == 0.0 {
-            return false;
-        }
-        let right = self.size(view).0 - self.den(view) - self.extras_right.width();
-        self.extras.on_tasks(x) || self.extras_right.on_tasks(x - right)
+    /// The card of the date or the tasks count, when `x`, from the left end of
+    /// the closed bar, is on one of them.
+    fn on_extras(&mut self, view: View, x: f32) -> Option<Kind> {
+        let kind = if !self.split() {
+            self.extras.under(x)
+        } else if self.pad(view) == 0.0 {
+            None
+        } else {
+            let right = self.size(view).0 - self.den(view) - self.extras_right.width();
+            self.extras.under(x).or_else(|| self.extras_right.under(x - right))
+        };
+        // The date can be there without its card.
+        kind.filter(|k| *k != Kind::Calendar || self.config.calendar_card)
     }
 
     /// Widths of the music and AI parts of the wide bar.
@@ -994,7 +1003,7 @@ impl App {
                 }
                 _ => (Form::Bar(first), Form::Bar(second)),
             };
-            for kind in [Kind::Music, Kind::Ai, Kind::Notice, Kind::Call, Kind::Run, Kind::Connect, Kind::Focus, Kind::Todo, Kind::Status, Kind::Memory, Kind::Plugin, Kind::Pet, Kind::Update, Kind::Menu] {
+            for kind in [Kind::Music, Kind::Ai, Kind::Notice, Kind::Call, Kind::Run, Kind::Connect, Kind::Focus, Kind::Todo, Kind::Calendar, Kind::Status, Kind::Memory, Kind::Plugin, Kind::Pet, Kind::Update, Kind::Menu] {
                 if let Some(a) = self.views.get(kind) {
                     let form = match (view, kind) {
                         (View::Bar { music: true, .. }, Kind::Music) => music_part,
@@ -2150,8 +2159,10 @@ impl App {
     fn under(&mut self, x: f32) -> Option<Kind> {
         let view = self.state.view();
         let beyond = x > self.size(view).0 + GAP / 2.0;
-        if matches!(view, View::Bar { .. }) && self.on_tasks(view, x) {
-            return Some(Kind::Todo);
+        if matches!(view, View::Bar { .. }) {
+            if let Some(kind) = self.on_extras(view, x) {
+                return Some(kind);
+            }
         }
         let den = self.den(view);
         match view {
@@ -2401,7 +2412,7 @@ impl App {
         let asked = self.views.ai.as_ref().is_some_and(Ai::has_asks);
         self.offer(Pointer::Up, x, y)?;
         // Of whichever view, as another one may be on show by now.
-        for kind in [Kind::Music, Kind::Ai, Kind::Focus, Kind::Todo, Kind::Call, Kind::Plugin] {
+        for kind in [Kind::Music, Kind::Ai, Kind::Focus, Kind::Todo, Kind::Calendar, Kind::Call, Kind::Plugin] {
             if let Some(bead) = self.views.get(kind).and_then(|a| a.bead()) {
                 bead.let_go(&self.ui)?;
             }
@@ -2586,6 +2597,9 @@ impl App {
             }
             self.sync_ai();
             if let Some(view) = &mut self.views.todo {
+                view.roll(&self.ui)?;
+            }
+            if let Some(view) = &mut self.views.calendar {
                 view.roll(&self.ui)?;
             }
             self.battery = power::read().map(power::Reading::level);

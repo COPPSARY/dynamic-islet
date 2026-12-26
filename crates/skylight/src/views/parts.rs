@@ -1,6 +1,7 @@
 //! Small animated parts shared by views.
 
 use crate::render::icons::{self, Icon};
+use crate::render::text::{style, Align};
 use crate::sources::levels::BANDS;
 use crate::sources::media::Art;
 use crate::sources::plugins::Logo;
@@ -32,6 +33,26 @@ pub fn tinted(
 ) -> Result<()> {
     let ink = c.color(tint, alpha)?;
     icons::draw(c.dc, icons::themed(icon), (at.0 - size / 2.0, at.1 - size / 2.0, size), &ink)
+}
+
+/// The colour of the marks and titles in a theme that has its own.
+pub fn theme_tint() -> Option<(f32, f32, f32)> {
+    let (r, g, b) = crate::theme::line();
+    if crate::theme::angel() {
+        // Its outline is pale, so this is a shade deeper.
+        Some((r * 0.7, g * 0.7, b * 0.8))
+    } else {
+        crate::theme::cute().then(|| crate::theme::accent((r, g, b)))
+    }
+}
+
+/// What a card is called, at its top. Bolder in a theme with marks of its own.
+pub fn title(c: &Canvas, text: &str, area: (f32, f32, f32, f32)) -> Result<()> {
+    let (size, heavy, ink) = match theme_tint() {
+        Some(tint) => (16.5, 800.0, c.color(tint, 1.0)?),
+        None => (14.0, 650.0, c.white(0.95)?),
+    };
+    c.text.draw(c.dc, text, style(size, heavy, Align::Left), area, &ink)
 }
 
 /// Rounded bar with a fill the compositor can move on its own.

@@ -54,6 +54,16 @@ fn localized_time(date: &AnyObject, tag: &str, meridiem_first: bool, meridiem_sp
     }
 }
 
+/// The day a week begins on, counted from Sunday.
+pub(super) fn first_day() -> usize {
+    let first: usize = unsafe {
+        let calendar: Retained<AnyObject> = msg_send![class!(NSCalendar), currentCalendar];
+        msg_send![&*calendar, firstWeekday]
+    };
+    // A Mac counts from 1.
+    first.saturating_sub(1) % 7
+}
+
 /// The local date, to tell one day from the next.
 pub(super) fn day(at: i64) -> String {
     unsafe {
