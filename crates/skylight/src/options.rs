@@ -614,6 +614,11 @@ impl App {
                 let card = switch(add, c.todo_card, Pick::Todo);
                 items.push(Item::Row(card.note(tr("Swipe sideways on the open card to find it, then type a task").into())));
             }
+            Page::Calendar => {
+                let add = if c.notch { tr("Add to notch") } else { tr("Add to island") };
+                let card = switch(add, c.calendar_card, Pick::Calendar);
+                items.push(Item::Row(card.note(tr("Swipe sideways on the open card to find it, or click the date on the bar").into())));
+            }
             Page::Plugins => {
                 let plain = |label: &str, note: &str| Item::Row(Row { label: label.into(), note: note.into(), end: End::Nothing, pick: None });
                 if let Some(trouble) = &trouble {
@@ -1357,6 +1362,7 @@ impl App {
             }
             Pick::Focus => c.focus_card ^= true,
             Pick::Todo => c.todo_card ^= true,
+            Pick::Calendar => c.calendar_card ^= true,
             Pick::BarClock => c.bar_clock ^= true,
             Pick::BarDate => c.bar_date ^= true,
             Pick::BarAi => {
@@ -1648,6 +1654,15 @@ impl App {
             self.state.set_ready(Kind::Todo, now.todo_card);
             // Closes it, should it be open.
             self.state.set_live(Kind::Todo, false);
+            if let Some(view) = self.views.reminder.as_mut().filter(|_| !now.todo_card) {
+                view.clear();
+                self.state.set_live(Kind::Reminder, false);
+            }
+            self.plan()?;
+        }
+        if now.calendar_card != before.calendar_card {
+            self.state.set_ready(Kind::Calendar, now.calendar_card);
+            self.state.set_live(Kind::Calendar, false);
         }
         if now.bar_icon != before.bar_icon {
             picture::forget_icon(&before.bar_icon);
