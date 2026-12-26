@@ -85,7 +85,7 @@ impl Settings {
 
     /// Has that pet move about in its place, or takes all of it away.
     pub(super) fn present(&mut self, ui: &Ui) -> Result<()> {
-        let chosen = self.placed().find_map(|(_, item, r)| if let Item::Pets { now, .. } = item { Some(chosen_area(r.start, *now)) } else { None });
+        let chosen = self.placed().find_map(|(_, item, r)| if let Item::Pets { at, .. } = item { Some(chosen_area(r.start, *at)) } else { None });
         let (Some((animal, y)), Some(chosen)) = (self.presented(), chosen) else {
             let Some(old) = self.pet.take() else { return Ok(()) };
             self.under.Children()?.Remove(&old.pane.root)?;

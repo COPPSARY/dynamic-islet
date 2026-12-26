@@ -8,7 +8,7 @@ impl Settings {
         let (Some(first), Some(last)) = (areas.first(), areas.last()) else { return Ok(()) };
         c.card((first.0, first.1, last.0 + last.2 - first.0, first.3), 14.0, &c.white(0.09)?);
         for (area, (page, name)) in areas.iter().zip(tabs(self.page)) {
-            let here = *page == self.page;
+            let here = *page == self.marked().1;
             let over = self.at.is_some_and(|at| inside(*area, at));
             let ink = c.white(if here { 1.0 } else if over { 0.85 } else { 0.65 })?;
             c.text.draw(c.dc, tr(name), style(13.5, 580.0, Align::Center), *area, &ink)?;
@@ -31,7 +31,7 @@ impl Settings {
         self.draw_find(c)?;
         for (i, s) in SECTIONS.iter().enumerate() {
             let y = SIDE_Y + i as f32 * TAB;
-            let over = self.at.is_some_and(|(x, at)| x < SIDE && (y..y + TAB).contains(&at));
+            let over = self.at.is_some_and(|(x, at)| beside(x, at) == Some(i));
             let here = i == section(self.page) && self.page != Page::Search;
             if over && !here {
                 c.card((10.0, y + 3.0, SIDE - 20.0, TAB - 6.0), 13.0, &c.white(0.06)?);
@@ -265,9 +265,11 @@ impl Settings {
                 }
                 Ok(())
             }
-            Item::Pets { now, names } => {
+            Item::Pets { at, now, names } => {
                 self.draw_stage(c, *now, names, y)?;
-                draw_pets(ui, c, *now, names, self.presented().and_then(|p| p.0), y)
+                // While a press is dragged over them, only where it is lights up.
+                let shown = if at == now { self.presented().and_then(|p| p.0) } else { *at };
+                draw_pets(ui, c, *at, names, shown, y)
             }
             Item::Things => {
                 for (n, (thing, (pixels, side))) in Thing::ALL.iter().zip(&self.things).enumerate() {
