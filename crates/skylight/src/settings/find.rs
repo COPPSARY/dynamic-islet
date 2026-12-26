@@ -35,6 +35,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Corners", "round square shape radius"),
     ("Time", "clock hour"),
     ("Date", "calendar day"),
+    ("Calendar", "month date week day"),
     ("Emoji", "icon logo symbol"),
     ("Keyboard shortcuts", "hotkey hotkeys keys"),
     ("Show AI usage", "tokens limit claude codex"),

@@ -25,6 +25,7 @@ use crate::views::pet::{self, Pet};
 use crate::views::plugin::Plugins;
 use crate::views::run::Runs;
 use crate::views::status::{Status, StatusView};
+use crate::views::calendar::Calendar;
 use crate::views::todo::Todo;
 use crate::views::extras::{self, Extras, Part};
 use crate::views::visit::{self, Visit};
@@ -303,6 +304,7 @@ struct Views {
     connect: Option<Connect>,
     focus: Option<Focus>,
     todo: Option<Todo>,
+    calendar: Option<Calendar>,
     status: Option<StatusView>,
     memory: Option<Memory>,
     plugins: Option<Plugins>,
@@ -314,7 +316,7 @@ struct Views {
 impl Views {
     /// Every view there is.
     fn all(&mut self) -> impl Iterator<Item = &mut dyn Activity> {
-        let all: [Option<&mut dyn Activity>; 15] = [
+        let all: [Option<&mut dyn Activity>; 16] = [
             self.connect.as_mut().map(|v| v as _),
             self.music.as_mut().map(|v| v as _),
             self.ai.as_mut().map(|v| v as _),
@@ -324,6 +326,7 @@ impl Views {
             self.runs.as_mut().map(|v| v as _),
             self.focus.as_mut().map(|v| v as _),
             self.todo.as_mut().map(|v| v as _),
+            self.calendar.as_mut().map(|v| v as _),
             self.status.as_mut().map(|v| v as _),
             self.memory.as_mut().map(|v| v as _),
             self.plugins.as_mut().map(|v| v as _),
@@ -347,6 +350,7 @@ impl Views {
             Kind::Connect => self.connect.as_mut().map(|v| v as _),
             Kind::Focus => self.focus.as_mut().map(|v| v as _),
             Kind::Todo => self.todo.as_mut().map(|v| v as _),
+            Kind::Calendar => self.calendar.as_mut().map(|v| v as _),
             Kind::Status => self.status.as_mut().map(|v| v as _),
             Kind::Memory => self.memory.as_mut().map(|v| v as _),
             Kind::Plugin => self.plugins.as_mut().map(|v| v as _),
@@ -404,6 +408,8 @@ pub fn run() -> Result<()> {
         a.state.set_ready(Kind::Focus, a.config.focus_card);
         a.views.todo = Todo::new(&a.ui, &a.main, &a.bubble).ok();
         a.state.set_ready(Kind::Todo, a.config.todo_card);
+        a.views.calendar = Calendar::new(&a.ui, &a.main, &a.bubble).ok();
+        a.state.set_ready(Kind::Calendar, a.config.calendar_card);
         a.battery = power::read().map(power::Reading::level);
         a.load_icon();
         a.clock();
@@ -994,7 +1000,7 @@ impl App {
                 }
                 _ => (Form::Bar(first), Form::Bar(second)),
             };
-            for kind in [Kind::Music, Kind::Ai, Kind::Notice, Kind::Call, Kind::Run, Kind::Connect, Kind::Focus, Kind::Todo, Kind::Status, Kind::Memory, Kind::Plugin, Kind::Pet, Kind::Update, Kind::Menu] {
+            for kind in [Kind::Music, Kind::Ai, Kind::Notice, Kind::Call, Kind::Run, Kind::Connect, Kind::Focus, Kind::Todo, Kind::Calendar, Kind::Status, Kind::Memory, Kind::Plugin, Kind::Pet, Kind::Update, Kind::Menu] {
                 if let Some(a) = self.views.get(kind) {
                     let form = match (view, kind) {
                         (View::Bar { music: true, .. }, Kind::Music) => music_part,
@@ -2401,7 +2407,7 @@ impl App {
         let asked = self.views.ai.as_ref().is_some_and(Ai::has_asks);
         self.offer(Pointer::Up, x, y)?;
         // Of whichever view, as another one may be on show by now.
-        for kind in [Kind::Music, Kind::Ai, Kind::Focus, Kind::Todo, Kind::Call, Kind::Plugin] {
+        for kind in [Kind::Music, Kind::Ai, Kind::Focus, Kind::Todo, Kind::Calendar, Kind::Call, Kind::Plugin] {
             if let Some(bead) = self.views.get(kind).and_then(|a| a.bead()) {
                 bead.let_go(&self.ui)?;
             }
@@ -2586,6 +2592,9 @@ impl App {
             }
             self.sync_ai();
             if let Some(view) = &mut self.views.todo {
+                view.roll(&self.ui)?;
+            }
+            if let Some(view) = &mut self.views.calendar {
                 view.roll(&self.ui)?;
             }
             self.battery = power::read().map(power::Reading::level);

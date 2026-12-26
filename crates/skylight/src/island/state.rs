@@ -18,6 +18,8 @@ pub enum Kind {
     Focus,
     /// Tasks for today.
     Todo,
+    /// The month.
+    Calendar,
     /// Memory in use.
     Memory,
     /// Cards of plugins.
