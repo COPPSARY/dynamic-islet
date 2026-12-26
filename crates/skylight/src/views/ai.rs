@@ -1,16 +1,17 @@
 //! AI tools: limits as rings, and what each session is doing.
 
+use super::command::{self, Kind, Row, WIDE};
 use super::draft::{self, Draft, Key, FIELD};
 use super::mascot::{self, Mascot};
 use super::parts::tinted;
 use super::tick::Tick;
 use super::touch::Bead;
-use crate::i18n::{fill, tr};
+use crate::i18n::{fill, sandbox_text, tr, SANDBOX};
 use crate::theme::ink;
 use super::{left, Activity, Column, Form, Pointer, EXPANDED_WIDTH as W, PILL};
 use crate::launch;
 use crate::render::icons;
-use crate::render::text::{style, Align, Style};
+use crate::render::text::{style, Align, Style, Text};
 use crate::shape::Shape;
 use crate::sources::ai::{self, Answer, Ask, Desk, Limit, Limits, Phase, Question, Update, Want};
 use crate::ui::{Canvas, Layer, Ui};
@@ -245,6 +246,9 @@ struct Card {
     since: i64,
     /// When it came to the front.
     shown: Option<Instant>,
+    /// What a tool wants to do, as it is drawn. Empty for plans and questions,
+    /// which wrap like other text.
+    rows: Vec<Row>,
     long: f32,
     from: f32,
     /// The end of the text has been on screen.
@@ -351,10 +355,31 @@ impl Card {
         false
     }
 
-    fn measure(&mut self, ui: &Ui, w: f32) -> Result<()> {
-        self.long = ui.text.height(&crate::i18n::sandbox_text(self.text()), BODY, w - PAD * 2.0)?;
+    fn measure(&mut self, on: &Text, w: f32) -> Result<()> {
+        let wide = w - PAD * 2.0;
+        (self.rows, self.long) = match &self.ask.want {
+            Want::Leave { tool, detail, plan: false, shell, .. } => {
+                let (notice, text) = match detail.strip_prefix(SANDBOX) {
+                    Some(rest) => (sandbox_text(SANDBOX), rest),
+                    None => ("".into(), detail.as_str()),
+                };
+                command::lay(on, &notice, text, command::escape(*shell, tool), wide)?
+            }
+            _ => (vec![], on.height(&sandbox_text(self.text()), BODY, wide)?),
+        };
         self.from = 0.0;
         self.read = self.long <= ASK_PAGE;
+        Ok(())
+    }
+
+    /// After the font or the language changed. The place in the text stays
+    /// unless that moved it.
+    fn again(&mut self, on: &Text, w: f32) -> Result<()> {
+        let (rows, long, from, read) = (std::mem::take(&mut self.rows), self.long, self.from, self.read);
+        self.measure(on, w)?;
+        if self.rows == rows && self.long == long {
+            (self.from, self.read) = (from, read);
+        }
         Ok(())
     }
 }
@@ -519,9 +544,9 @@ impl Ai {
     pub fn ask(&mut self, ui: &Ui, ask: Ask) -> Result<()> {
         let answers = if matches!(ask.want, Want::Choice(_)) { vec![Answer::default()] } else { vec![] };
         let mut card = Card {
-            ask, since: ai::now(), shown: None, long: 0.0, from: 0.0, read: false, answers, draft: Draft::default(),
+            ask, since: ai::now(), shown: None, rows: vec![], long: 0.0, from: 0.0, read: false, answers, draft: Draft::default(),
         };
-        card.measure(ui, self.col.width)?;
+        card.measure(&ui.text, self.col.width)?;
         self.asks.push_back(card);
         self.front(ui)
     }
@@ -614,7 +639,7 @@ impl Ai {
             self.typing = false;
             if !card.next() {
                 card.shown = Some(Instant::now());
-                card.measure(ui, self.col.width)?;
+                card.measure(&ui.text, self.col.width)?;
                 return self.draw(ui);
             }
             if let Some(card) = self.asks.pop_front() {
@@ -1044,6 +1069,9 @@ impl Ai {
 
 impl Activity for Ai {
     fn repaint(&mut self, ui: &Ui) -> Result<()> {
+        for card in &mut self.asks {
+            card.again(&ui.text, self.col.width)?;
+        }
         self.draw(ui)
     }
 
@@ -1127,7 +1155,7 @@ impl Activity for Ai {
         if resized {
             // Text wraps anew.
             for card in &mut self.asks {
-                card.measure(ui, col.width)?;
+                card.measure(&ui.text, col.width)?;
             }
             if let Some(reply) = self.open_reply().map(|(_, _, reply, _)| reply.to_owned()) {
                 self.long = ui.text.height(&reply, BODY, col.width - PAD * 2.0)?;
@@ -1365,12 +1393,44 @@ fn draw_ask(c: &Canvas, card: &Card, waiting: usize, typing: bool, width: f32) -
     c.text.draw(c.dc, &(what + &more), style(13.0, 500.0, Align::Left), (x, 35.0, w, 18.0), &c.color(ORANGE, 1.0)?)?;
     tinted(c, &icons::GO, (width - PAD - 8.0, 34.0), 22.0, ink(), 0.8)?;
     let h = card.page();
-    c.text.page(c.dc, &crate::i18n::sandbox_text(card.text()), BODY, (PAD, ASK_TOP, width - PAD * 2.0, h), card.from, &c.white(0.92)?)?;
+    if card.rows.is_empty() {
+        c.text.page(c.dc, &sandbox_text(card.text()), BODY, (PAD, ASK_TOP, width - PAD * 2.0, h), card.from, &c.white(0.92)?)?;
+    } else {
+        c.within((0.0, ASK_TOP, width, h), |c| draw_rows(c, card, h, width))?;
+    }
     thumb(c, ASK_TOP, h, card.long, card.from, width)?;
     if let Some(q) = card.question() {
         return draw_options(c, card, q, typing, width);
     }
     // The buttons lie on top of it.
+    Ok(())
+}
+
+/// The rows of a command that are on screen. Signs that a row goes on are drawn
+/// as shapes, so that they cannot be taken for a part of it.
+fn draw_rows(c: &Canvas, card: &Card, h: f32, width: f32) -> Result<()> {
+    let (text, notice, sign) = (c.white(0.92)?, c.color(ORANGE, 1.0)?, c.white(0.4)?);
+    for row in card.rows.iter().filter(|r| r.top + r.high > card.from && r.top < card.from + h) {
+        let (top, middle) = (ASK_TOP + row.top - card.from, ASK_TOP + row.top - card.from + row.high / 2.0);
+        let brush = if row.kind == Kind::Notice { &notice } else { &text };
+        c.text.page(c.dc, &row.text, BODY, (PAD + row.from(), top, WIDE, row.high), 0.0, brush)?;
+        if row.kind == Kind::More {
+            // Comes down from the row above and points at this one.
+            let (x, tip) = (PAD + 2.5, PAD + 10.0);
+            c.line((x, middle - 6.0), (x, middle), 1.4, &sign)?;
+            c.line((x, middle), (tip, middle), 1.4, &sign)?;
+            c.line((tip - 2.5, middle - 2.5), (tip, middle), 1.4, &sign)?;
+            c.line((tip - 2.5, middle + 2.5), (tip, middle), 1.4, &sign)?;
+        }
+        if row.torn {
+            // Goes down to the next row and back to the left.
+            let (x, tip) = (width - PAD - 1.0, width - PAD - 8.5);
+            c.line((x, middle - 6.0), (x, middle), 1.4, &sign)?;
+            c.line((x, middle), (tip, middle), 1.4, &sign)?;
+            c.line((tip + 2.5, middle - 2.5), (tip, middle), 1.4, &sign)?;
+            c.line((tip + 2.5, middle + 2.5), (tip, middle), 1.4, &sign)?;
+        }
+    }
     Ok(())
 }
 
@@ -1608,7 +1668,7 @@ mod tests {
     fn card(want: Want) -> Card {
         let answers = if matches!(want, Want::Choice(_)) { vec![Answer::default()] } else { vec![] };
         Card {
-            ask: Ask::sample(want), since: 0, shown: None, long: 20.0, from: 0.0, read: true, answers, draft: Draft::default(),
+            ask: Ask::sample(want), since: 0, shown: None, rows: vec![], long: 20.0, from: 0.0, read: true, answers, draft: Draft::default(),
         }
     }
 
@@ -1655,6 +1715,34 @@ mod tests {
         let leave = |whole| card(Want::Leave { tool: "Shell".into(), detail: "ls".into(), whole, plan: false, shell: true });
         assert!(leave(true).can_allow() && !leave(false).can_allow());
         assert_eq!(leave(true).press(W / 2.0, 100.0, W), Press::Nothing);
+    }
+
+    #[test]
+    fn a_command_is_allowed_once_all_of_it_was_seen() {
+        let on = Text::new(None).unwrap();
+        let ask = |detail: &str, plan| {
+            let mut c = card(Want::Leave { tool: "Bash".into(), detail: detail.into(), whole: true, plan, shell: !plan });
+            c.measure(&on, W).unwrap();
+            c
+        };
+        assert!(ask("ls; pwd", false).can_allow());
+        let mut long = ask(&"ls /tmp; ".repeat(20), false);
+        assert!(!long.can_allow());
+        // What counts is the height of what is drawn.
+        let end = long.rows.last().map(|r| r.top + r.high);
+        assert_eq!((long.rows.len(), Some(long.long)), (20, end));
+        // The same text drawn again is still read, and no longer when it moved.
+        (long.from, long.read) = (long.long - long.page(), true);
+        long.again(&on, W).unwrap();
+        assert!(long.can_allow() && long.from > 0.0);
+        long.again(&on, W * 0.2).unwrap();
+        assert!(!long.can_allow() && long.from == 0.0);
+        // The island's own words are not a part of the command.
+        let kinds: Vec<_> = ask("Outside the sandbox:\nls; pwd", false).rows.iter().map(|r| r.kind).collect();
+        assert_eq!(kinds, [Kind::Notice, Kind::Start, Kind::Start]);
+        // A plan wraps like any other text.
+        let plan = ask("1. Build; test && ship", true);
+        assert!(plan.rows.is_empty() && plan.long == on.height(plan.text(), BODY, W - PAD * 2.0).unwrap());
     }
 
     #[test]
