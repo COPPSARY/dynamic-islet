@@ -1652,7 +1652,7 @@ mod tests {
     #[test]
     fn a_question_is_never_simply_allowed() {
         assert!(!card(Want::Choice(vec![asked(false)])).can_allow());
-        let leave = |whole| card(Want::Leave { tool: "Shell".into(), detail: "ls".into(), whole, plan: false });
+        let leave = |whole| card(Want::Leave { tool: "Shell".into(), detail: "ls".into(), whole, plan: false, shell: true });
         assert!(leave(true).can_allow() && !leave(false).can_allow());
         assert_eq!(leave(true).press(W / 2.0, 100.0, W), Press::Nothing);
     }

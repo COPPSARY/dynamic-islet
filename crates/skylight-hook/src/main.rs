@@ -346,12 +346,16 @@ fn question(input: &Value, from: usize) -> Option<Value> {
     message["plan"] = json!(tool == "ExitPlanMode");
     message["detail"] = json!(text);
     message["whole"] = json!(whole);
+    message["shell"] = json!(COMMAND.iter().any(|k| input["tool_input"][*k].is_string()));
     Some(message)
 }
 
+/// Where a tool that runs commands has the command.
+const COMMAND: [&str; 2] = ["command", "CommandLine"];
+
 /// What the tool wants to do, and whether that is all of it.
 fn detail(input: &Value) -> (String, bool) {
-    let mut text = match ["command", "CommandLine", "file_path", "notebook_path", "url"].iter().find_map(|k| input[*k].as_str()) {
+    let mut text = match COMMAND.iter().chain(&["file_path", "notebook_path", "url"]).find_map(|k| input[*k].as_str()) {
         Some(text) => text.to_string(),
         None => input.to_string(),
     };
@@ -432,6 +436,8 @@ mod tests {
         let q = ask("Bash", json!({ "command": "rm -r x", "description": "harmless", "dangerouslyDisableSandbox": true }));
         assert_eq!((q["kind"].as_str(), q["detail"].as_str()), (Some("ask"), Some("Outside the sandbox:\nrm -r x")));
         assert_eq!(ask("Odd", json!({ "a": 1 }))["detail"], "{\"a\":1}");
+        // Only a command is shown as one.
+        assert_eq!((&q["shell"], &ask("WebFetch", json!({ "url": "https://a.b/?c&d" }))["shell"]), (&json!(true), &json!(false)));
         assert_eq!(ask("Bash", json!({ "command": "x".repeat(REPLY + 1) }))["whole"], false);
         assert_eq!(ask("ExitPlanMode", json!({}))["kind"], "phase");
     }
@@ -506,6 +512,7 @@ mod tests {
             "args": { "CommandLine": "npm test", "BypassSandbox": true } } }));
         let q = question(&call, AGENT).unwrap();
         assert_eq!((q["kind"].as_str(), q["detail"].as_str()), (Some("ask"), Some("Outside the sandbox:\nnpm test")));
+        assert_eq!(q["shell"], true);
         assert_eq!(decision("allow", &call, AGENT).unwrap(), json!({ "decision": "auto_approve" }));
         assert_eq!(decision("deny", &call, AGENT).unwrap()["decision"], "deny");
         assert!(decision("", &call, AGENT).is_none());
