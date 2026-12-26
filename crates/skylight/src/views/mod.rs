@@ -13,6 +13,7 @@ pub mod draft;
 pub mod extras;
 pub mod focus;
 pub mod guide;
+pub mod history;
 pub mod lyrics;
 pub mod mascot;
 pub mod memory;

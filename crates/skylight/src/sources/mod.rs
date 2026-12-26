@@ -11,6 +11,7 @@ pub mod apps;
 pub mod behind;
 pub mod bluetooth;
 pub mod calls;
+pub mod clips;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod fastpair;
 pub mod github;
