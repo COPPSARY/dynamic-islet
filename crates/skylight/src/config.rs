@@ -193,7 +193,7 @@ pub struct Config {
     /// play or pause.
     pub shortcuts: bool,
     pub keys: [String; 3],
-    /// Interface language: follows the system unless set to English or Chinese.
+    /// Interface language: `system` or an embedded language code (or alias).
     pub lang: Lang,
     /// Installed font family to use instead of the bundled one.
     pub font: Option<String>,
@@ -700,7 +700,7 @@ impl Config {
              key_open = {}\n\
              key_next_player = {}\n\
              key_play = {}\n\
-             # Interface language: system, english or chinese. System uses Chinese on a Simplified Chinese desktop.\n\
+             # Interface language: system or a language code (such as en or zh-CN).\n\
              language = {}\n\
              # Name of an installed font, or empty for the built-in one.\n\
              font = {}\n\
@@ -1141,7 +1141,7 @@ fn valid_value(key: &str, value: &str) -> bool {
         "animations" => matches!(value, "windows" | "on" | "off"),
         "low_battery" | "focus_minutes" | "break_minutes" => value.parse::<u32>().is_ok(),
         "memory" => matches!(value, "off" | "open" | "bar"),
-        "language" => matches!(value, "system" | "english" | "chinese"),
+        "language" => crate::i18n::valid_code(value),
         "discord_app" => value.is_empty() || discord_id(value).is_some(),
         _ => match slot(key) {
             Some((_, "_place")) => value.split_whitespace().count() == 3 && value.split_whitespace().all(|v| v.parse::<u32>().is_ok()),
@@ -1241,7 +1241,7 @@ mod tests {
             bar_tasks: true,
             shortcuts: false,
             keys: ["Win+F5".into(), String::new(), "Ctrl+Alt+P".into()],
-            lang: Lang::Chinese,
+            lang: Lang::Code("zh-CN"),
             font: Some("Some Font".into()),
             favourite: Some("Player.exe".into()),
             notify: vec!["Mail".into(), "Team Chat".into()],
@@ -1309,9 +1309,21 @@ mod tests {
 
     #[test]
     fn a_half_written_language_keeps_the_current_one() {
-        let current = Config { lang: Lang::Chinese, ..Config::default() };
+        let current = Config { lang: Lang::Code("zh-CN"), ..Config::default() };
         assert!(Config::update("language = chi\n", &current).is_none());
-        assert_eq!(Config::update("language = english\n", &current).unwrap().lang, Lang::English);
+        assert_eq!(Config::update("language = english\n", &current).unwrap().lang, Lang::Code("en"));
+        assert_eq!(Config::update("language = chinese\n", &current).unwrap().lang, Lang::Code("zh-CN"));
+        assert_eq!(Config::update("language = zh-CN\n", &current).unwrap().lang, Lang::Code("zh-CN"));
+
+        let legacy_zh = Config::parse("language = chinese\n");
+        assert_eq!(legacy_zh.lang, Lang::Code("zh-CN"));
+        let saved_zh = legacy_zh.text();
+        assert!(saved_zh.contains("language = chinese\n"), "expected legacy value preserved:\n{saved_zh}");
+        assert_eq!(Config::parse(&saved_zh).lang, Lang::Code("zh-CN"));
+
+        let legacy_en = Config::parse("language = english\n");
+        assert_eq!(legacy_en.lang, Lang::Code("en"));
+        assert!(legacy_en.text().contains("language = english\n"));
     }
 
     #[test]

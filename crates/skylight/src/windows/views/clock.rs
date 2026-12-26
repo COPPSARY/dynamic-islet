@@ -1,10 +1,5 @@
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 
-fn weekday_zh(day_of_week: u16) -> &'static str {
-    ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
-        .get(day_of_week as usize).copied().unwrap_or("")
-}
-
 /// Whether the user counts the hours to 12.
 fn twelve_hours() -> bool {
     use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_ITIME};
@@ -35,12 +30,17 @@ pub(super) fn day(at: i64) -> String {
 pub(super) fn date(at: i64) -> String {
     use windows::Win32::Globalization::*;
     let Some(local) = local(at) else { return String::new() };
-    if crate::i18n::chinese() {
-        return format!("{} {}日", weekday_zh(local.wDayOfWeek), local.wDay);
+    let lang = crate::i18n::current();
+    if let Some(custom) = crate::i18n::format_date(lang, local.wDayOfWeek as usize, local.wDay as u32, local.wMonth as u32) {
+        return custom;
     }
+    let locale_name = (!lang.is_base()).then(|| windows::core::HSTRING::from(lang.text_locale));
+    let locale = locale_name
+        .as_ref()
+        .map_or(windows::core::PCWSTR::null(), |s| windows::core::PCWSTR(s.as_ptr()));
     let mut text = [0u16; 40];
     let len = unsafe {
-        GetDateFormatEx(None, ENUM_DATE_FORMATS_FLAGS(0), Some(&local), windows::core::w!("ddd d"), Some(&mut text), None)
+        GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), Some(&local), windows::core::w!("ddd d"), Some(&mut text), None)
     };
     String::from_utf16_lossy(&text[..(len.max(1) - 1) as usize])
 }
@@ -50,13 +50,20 @@ pub(super) fn moment(at: i64, now: i64) -> String {
     use windows::Win32::Globalization::*;
     let Some(local) = local(at) else { return String::new() };
     let mut text = [0u16; 40];
-    let zh = crate::i18n::chinese();
-    let locale = if zh { windows::core::w!("zh-CN") } else { windows::core::PCWSTR::null() };
-    // Chinese words would bring their own hour style, so the user's is spelled out.
-    let shape = match zh {
-        false => windows::core::PCWSTR::null(),
-        true if twelve_hours() => windows::core::w!("tth:mm"),
-        true => windows::core::w!("HH:mm"),
+    let lang = crate::i18n::current();
+    // Respect the language's text_locale for every non-English language, keeping OS 12/24h preference.
+    let locale_name = (!lang.is_base()).then(|| windows::core::HSTRING::from(lang.text_locale));
+    let locale = locale_name
+        .as_ref()
+        .map_or(windows::core::PCWSTR::null(), |s| windows::core::PCWSTR(s.as_ptr()));
+    let shape = if lang.is_base() {
+        windows::core::PCWSTR::null()
+    } else {
+        match crate::i18n::win_time_shape(twelve_hours(), lang.meridiem_first) {
+            "tth:mm" => windows::core::w!("tth:mm"),
+            "h:mm tt" => windows::core::w!("h:mm tt"),
+            _ => windows::core::w!("HH:mm"),
+        }
     };
     unsafe {
         let len = GetTimeFormatEx(locale, TIME_NOSECONDS, Some(&local), shape, Some(&mut text));
@@ -64,8 +71,8 @@ pub(super) fn moment(at: i64, now: i64) -> String {
         if at - now < 20 * 3600 {
             return time;
         }
-        if zh {
-            return format!("{} {time}", weekday_zh(local.wDayOfWeek));
+        if let Some(custom) = crate::i18n::format_moment(lang, local.wDayOfWeek as usize, &time) {
+            return custom;
         }
         let len = GetDateFormatEx(
             locale, ENUM_DATE_FORMATS_FLAGS(0), Some(&local), windows::core::w!("ddd"), Some(&mut text), None,

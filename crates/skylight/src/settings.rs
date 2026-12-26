@@ -111,7 +111,7 @@ impl Item {
             Self::Head(title) if title.is_empty() => 16.0,
             Self::Head(_) => 40.0,
             Self::Row(r) if !r.note.is_empty() => 56.0,
-            Self::Choice { note, .. } if !note.is_empty() => 58.0,
+            Self::Choice { options, note, .. } => choice_layout(options, !note.is_empty()).height,
             Self::Link { .. } => LINK,
             Self::Plugin(p) => if p.about.text.is_empty() { 66.0 } else { 85.0 },
             Self::Guide(_) => GUIDE,
@@ -180,6 +180,72 @@ fn buttons(item: &Item, y: f32) -> Vec<(Area, Pick)> {
 /// Widths of the parts of a choice, from the text in them.
 fn parts(options: &[&str]) -> Vec<f32> {
     options.iter().map(|o| units(o) * 7.1 + 22.0).collect()
+}
+
+const CHOICE_MIN_LABEL: f32 = 140.0;
+const CHOICE_H: f32 = 30.0;
+const CHOICE_GAP: f32 = 6.0;
+
+struct ChoiceLayout {
+    wrapped: bool,
+    label_h: f32,
+    height: f32,
+    total: f32,
+    widths: Vec<f32>,
+}
+
+/// Keeps short choice groups on one segmented row and wraps larger groups under the label.
+fn choice_layout(options: &[&str], has_note: bool) -> ChoiceLayout {
+    let widths = parts(options);
+    let total: f32 = widths.iter().sum();
+    let row_max = W - INSET * 2.0;
+    let single_max = W - INSET * 3.0 - CHOICE_MIN_LABEL;
+    if total <= single_max {
+        let height = if has_note { 58.0 } else { 46.0 };
+        return ChoiceLayout { wrapped: false, label_h: height, height, total, widths };
+    }
+    let label_h = if has_note { 54.0 } else { 38.0 };
+    let mut x = 0.0;
+    let mut rows = 1usize;
+    for raw_w in &widths {
+        let w = raw_w.min(row_max);
+        if x > 0.0 && x + w > row_max {
+            rows += 1;
+            x = 0.0;
+        }
+        x += w + CHOICE_GAP;
+    }
+    let height = label_h + rows as f32 * CHOICE_H + (rows - 1) as f32 * CHOICE_GAP + 12.0;
+    ChoiceLayout { wrapped: true, label_h, height, total, widths }
+}
+
+/// Hit and draw rectangles for every option in a choice item starting at `from`.
+fn choice_boxes(options: &[&str], from: f32, has_note: bool) -> (ChoiceLayout, Vec<Area>) {
+    let layout = choice_layout(options, has_note);
+    let mut boxes = Vec::with_capacity(options.len());
+    if !layout.wrapped {
+        let mut left = X + W - INSET - layout.total;
+        let top = from + layout.height / 2.0 - CHOICE_H / 2.0;
+        for &w in &layout.widths {
+            boxes.push((left, top, w, CHOICE_H));
+            left += w;
+        }
+        return (layout, boxes);
+    }
+    let row_max = W - INSET * 2.0;
+    let mut x = X + INSET;
+    let mut row = 0usize;
+    for &raw_w in &layout.widths {
+        let w = raw_w.min(row_max);
+        if x > X + INSET && x + w > X + W - INSET {
+            row += 1;
+            x = X + INSET;
+        }
+        let top = from + layout.label_h + row as f32 * (CHOICE_H + CHOICE_GAP);
+        boxes.push((x, top, w, CHOICE_H));
+        x += w + CHOICE_GAP;
+    }
+    (layout, boxes)
 }
 
 pub struct Settings {
@@ -372,16 +438,9 @@ impl Settings {
                 self.held = Some(i);
                 self.slide(i, x, false)
             }
-            Item::Choice { options, what, .. } => {
-                let widths = parts(options);
-                let mut left = X + W - INSET - widths.iter().sum::<f32>();
-                for (n, w) in widths.iter().enumerate() {
-                    if (left..left + w).contains(&x) {
-                        return Some(Pick::Choose(*what, n));
-                    }
-                    left += w;
-                }
-                None
+            Item::Choice { options, note, what, .. } => {
+                let (_, boxes) = choice_boxes(options, from, !note.is_empty());
+                boxes.into_iter().position(|area| inside(area, (x, y))).map(|n| Pick::Choose(*what, n))
             }
             Item::Themes(_) => {
                 let column = ((x - X - INSET) / (TILE.0 + 12.0)).floor();
@@ -571,19 +630,27 @@ impl Settings {
                 Ok(())
             }
             Item::Choice { label, note, options, at, .. } => {
-                let widths = parts(options);
-                let all: f32 = widths.iter().sum();
-                self.label(c, label, note, y, h, W - INSET * 3.0 - all, white, 1.0)?;
-                let mut x = right - all;
-                c.card((x, middle - 15.0, all, 30.0), 9.0, &c.white(0.1)?);
-                for (n, (w, text)) in widths.iter().zip(options).enumerate() {
-                    let on = *at == Some(n);
-                    if on {
-                        c.card((x + 2.0, middle - 13.0, w - 4.0, 26.0), 7.5, &c.white(0.24)?);
+                let (layout, boxes) = choice_boxes(options, y, !note.is_empty());
+                if !layout.wrapped {
+                    self.label(c, label, note, y, h, W - INSET * 3.0 - layout.total, white, 1.0)?;
+                    let x = right - layout.total;
+                    c.card((x, middle - CHOICE_H / 2.0, layout.total, CHOICE_H), 9.0, &c.white(0.1)?);
+                    for (n, ((bx, by, bw, bh), text)) in boxes.iter().zip(options).enumerate() {
+                        let on = *at == Some(n);
+                        if on {
+                            c.card((bx + 2.0, by + 2.0, bw - 4.0, bh - 4.0), 7.5, &c.white(0.24)?);
+                        }
+                        let ink = c.white(if on { 1.0 } else { 0.65 })?;
+                        c.text.draw(c.dc, text, style(13.0, 560.0, Align::Center), (*bx, *by, *bw, *bh), &ink)?;
                     }
-                    let ink = c.white(if on { 1.0 } else { 0.65 })?;
-                    c.text.draw(c.dc, text, style(13.0, 560.0, Align::Center), (x, middle - 15.0, *w, 30.0), &ink)?;
-                    x += w;
+                    return Ok(());
+                }
+                self.label(c, label, note, y, layout.label_h, W - INSET * 2.0, white, 1.0)?;
+                for (n, ((bx, by, bw, bh), text)) in boxes.iter().zip(options).enumerate() {
+                    let on = *at == Some(n);
+                    c.card((*bx, *by, *bw, *bh), 8.0, &c.white(if on { 0.24 } else { 0.1 })?);
+                    let ink = c.white(if on { 1.0 } else { 0.72 })?;
+                    c.text.draw(c.dc, text, style(13.0, 560.0, Align::Center), (*bx + 4.0, *by, (*bw - 8.0).max(0.0), *bh), &ink)?;
                 }
                 Ok(())
             }
@@ -886,5 +953,35 @@ mod tests {
         assert!(ws[0] >= 2.0 * 13.0 + 16.0);
         assert!(ws[1] >= 4.0 * 13.0 + 16.0);
         assert_eq!(ws[2], 7.0 * 7.1 + 22.0);
+    }
+
+    #[test]
+    fn choice_wraps_when_many_options_or_long_names_do_not_fit() {
+        let (three, three_boxes) = choice_boxes(&["System", "English", "简体中文"], 100.0, false);
+        assert!(!three.wrapped);
+        assert_eq!(three.height, 46.0);
+        assert_eq!(three_boxes.len(), 3);
+
+        let many = ["System", "English", "Deutsch", "Español", "Français", "Italiano", "日本語", "한국어", "Português (Brasil)", "简体中文"];
+        let (layout, boxes) = choice_boxes(&many, 100.0, false);
+        assert!(layout.wrapped);
+        assert!(layout.height > 46.0);
+        assert_eq!(boxes.len(), many.len());
+        let left = X + INSET;
+        let right = X + W - INSET;
+        for (i, &(bx, by, bw, bh)) in boxes.iter().enumerate() {
+            assert!(bx >= left - 0.01 && bx + bw <= right + 0.01, "box {i} out of horizontal bounds: {bx}..{}", bx + bw);
+            assert!(by >= 100.0 && by + bh <= 100.0 + layout.height + 0.01, "box {i} out of vertical bounds");
+            for (j, &(ox, oy, ow, oh)) in boxes.iter().enumerate().skip(i + 1) {
+                let overlap_x = bx < ox + ow && bx + bw > ox;
+                let overlap_y = by < oy + oh && by + bh > oy;
+                assert!(!(overlap_x && overlap_y), "boxes {i} and {j} overlap");
+            }
+        }
+
+        let long_name = "Very Long Translated Language Name That Exceeds A Whole Settings Row Width Easily Beyond Limit";
+        let (clamped, clamped_boxes) = choice_boxes(&["System", long_name], 0.0, false);
+        assert!(clamped.wrapped);
+        assert!(clamped_boxes[1].2 <= W - INSET * 2.0 + 0.01);
     }
 }
