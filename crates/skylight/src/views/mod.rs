@@ -2,6 +2,7 @@
 //! the island hangs from the top and is centred horizontally.
 
 pub mod ai;
+pub mod calendar;
 pub mod call;
 #[cfg_attr(windows, path = "../windows/views/clock.rs")]
 #[cfg_attr(target_os = "macos", path = "../mac/views/clock.rs")]
