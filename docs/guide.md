@@ -181,6 +181,16 @@ To see all of them without connecting anything, open **System** in settings and 
 picture does not look like yours, choose their shape and colour there while they
 are connected.
 
+### Pull requests
+
+Skylight can tell you when a check on your GitHub pull request passes or fails, when someone reviews it or
+asks for your review, and when it is merged. Click the alert to open it in your browser.
+
+1. Install the [GitHub CLI](https://cli.github.com/) and run `gh auth login` once in a terminal.
+2. In the settings, under **Notifications**, turn on **GitHub pull requests**. It is off until you do.
+
+Checks, reviews, review requests and merges each have a switch of their own below it. Skylight looks every few minutes.
+
 ## Notifications
 
 Nothing from other apps is shown until you pick them under "Alerts" in
