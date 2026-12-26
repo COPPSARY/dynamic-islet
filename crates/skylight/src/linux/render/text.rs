@@ -74,9 +74,14 @@ impl Fonts {
         };
         // Pictures first for the symbols that are meant to be pictures.
         let pictures = (c >= '\u{1f000}').then(|| named("Noto Color Emoji")).flatten();
+        let first: [&str; 4] = if crate::i18n::current().code == "ja" {
+            ["Noto Sans", "Noto Sans CJK JP", "Noto Color Emoji", "DejaVu Sans"]
+        } else {
+            FIRST
+        };
         let found = pictures
             .filter(|id| covers(*id))
-            .or_else(|| FIRST.iter().filter_map(|n| named(n)).find(|id| covers(*id)))
+            .or_else(|| first.iter().filter_map(|n| named(n)).find(|id| covers(*id)))
             .or_else(|| db.faces().map(|f| f.id).find(|id| covers(*id)));
         let at = found.and_then(|id| self.load(id)).unwrap_or(MAIN);
         self.known.insert(c, at);
